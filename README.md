@@ -125,6 +125,51 @@ Schemas are what let an editor work with components it has never seen: an inspec
 
 For editors: `EditorCamera` (orthographic or perspective; pan, zoom-at-cursor, orbit, fit, with `zoom` in screen px per world unit), `AdaptiveGrid` (a grid that keeps its spacing readable at any zoom), `pickEntity(world, camera, x, y)` (the entity under a screen point) and `Renderer` (a `WebGLRenderer` that uses the device pixel ratio and can size itself to its parent). Also: `CameraRig`, voxel meshing, texture atlases, `AsteroidMesh`, `CubeSphereGeometry`, a starfield and a 3D particle system.
 
+## Desktop apps (`@n3rdw1z4rd/core/electron`)
+
+The Electron main process for turning a web build into a desktop app: the build served over its own `app://` origin (workers, `fetch` and localStorage behave as on the web), one window, one copy of the app at a time, links kept out of the window, localStorage written to disk before quitting, F11 for full screen, and optionally updating itself from the site the web build is on.
+
+```js
+// electron/main.mjs (package.json: "main": "electron/main.mjs")
+import { createDesktopApp } from "@n3rdw1z4rd/core/electron";
+
+createDesktopApp({
+    title: "My Game",
+    root: new URL("../dist/", import.meta.url),   // the Vite build
+    host: "my-game",                              // the page runs at app://my-game (its localStorage belongs to that)
+    profile: "game",                              // or "app": windowed, normal background throttling
+    update: { site: "https://my-game.example.com", api: 1 },
+});
+```
+
+The page gets `window.desktop`, typed and `undefined` in a browser:
+
+```ts
+import { desktop } from "@n3rdw1z4rd/core";
+
+if (desktop) {
+    quitButton.onclick = () => desktop.quit();
+    const { build } = await desktop.version();
+}
+```
+
+**Updating:** with `update` set, the app runs the newest complete build it has (one it downloaded, or the bundled one), then checks the site's `version.json`; if the site has a newer build that this app's `api` level can run, it downloads every file, checks each one's size and SHA-256, switches to it and reloads. Anything wrong and it carries on with what it has (see `desktop.log` in the app's user data folder). `--no-update` skips the check, `--bundled` runs the bundled build, `--windowed` starts windowed. Each build needs its `version.json`, from the `buildManifest()` Vite plugin:
+
+```ts
+// vite.config.ts
+import { buildId, buildManifest } from "@n3rdw1z4rd/core/vite";
+
+export default defineConfig({
+    base: "./",
+    define: { __BUILD_ID__: JSON.stringify(buildId()) },   // "0.7.0-6ae4707": package.json's version and the commit
+    plugins: [buildManifest({ needs: 1 })],
+});
+```
+
+**Packaging** (electron-builder): the packaged main process imports core at run time, so list `@n3rdw1z4rd/core` in `dependencies`, not `devDependencies`. On Linux, `"afterPack": "node_modules/@n3rdw1z4rd/core/dist/electron/after-pack.cjs"` wraps the executable to start with `--no-sandbox`, which it needs when Steam launches it.
+
+`npm run test:electron` runs a small app made with it in Electron (after `npm run build`; `xvfb-run -a npm run test:electron` without a display).
+
 ## Node graphs (`@n3rdw1z4rd/core/graph`)
 
 A graph document format, typed pins, node types (built-in or written as scripts) and a lazy, memoized evaluator. It has no DOM, so it runs in a page, a worker or Node.

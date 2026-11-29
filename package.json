@@ -46,6 +46,18 @@
                 "default": "./dist/vite.cjs"
             }
         },
+        "./electron": {
+            "import": {
+                "types": "./dist/electron/index.d.ts",
+                "default": "./dist/electron/index.js"
+            },
+            "require": {
+                "types": "./dist/electron.d.cts",
+                "default": "./dist/electron.cjs"
+            }
+        },
+        "./electron/preload.cjs": "./dist/electron/preload.cjs",
+        "./electron/after-pack.cjs": "./dist/electron/after-pack.cjs",
         "./css/*": "./dist/css/*",
         "./dist/*": "./dist/*",
         "./package.json": "./package.json"
@@ -63,6 +75,7 @@
         "prepublishOnly": "npm test && npm run build",
         "test:browser": "node scripts/test-browser.mjs",
         "test:browser:headless": "node scripts/test-browser-headless.mjs",
+        "test:electron": "node scripts/test-electron.mjs",
         "docs": "typedoc",
         "docs:watch": "typedoc --watch"
     },
@@ -85,7 +98,8 @@
         "procedural-generation",
         "pathfinding",
         "voxel",
-        "particle-system"
+        "particle-system",
+        "electron"
     ],
     "author": "",
     "license": "MIT",
@@ -98,15 +112,21 @@
         "heap-js": "^2.7.1"
     },
     "peerDependencies": {
-        "three": "^0.187.0"
+        "three": "^0.187.0",
+        "electron": ">=38"
     },
     "peerDependenciesMeta": {
         "three": {
             "optional": true
+        },
+        "electron": {
+            "optional": true
         }
     },
     "devDependencies": {
+        "@types/node": "^24.19.4",
         "@types/three": "^0.187.0",
+        "electron": "^45.5.0",
         "esbuild": "^0.28.2",
         "playwright-core": "^1.56.1",
         "three": "^0.187.0",
