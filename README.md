@@ -129,7 +129,7 @@ For editors: `EditorCamera` (orthographic or perspective; pan, zoom-at-cursor, o
 
 ### Voxels
 
-`buildVoxelGeometry(voxels, options)` meshes voxels into one geometry: hidden faces culled, same-looking faces merged into larger quads (greedy meshing) and per-vertex ambient occlusion. It meshes any `VoxelSource` (something with `get(x, y, z)`, `forEach()` and the `defaultValue` that means empty): a `Map3D` (sparse, unbounded), a `VoxelVolume` (dense, one byte per cell, 0 = empty, as in MagicVoxel's .vox files; from the main entry point, no three.js needed), or a view onto part of one.
+`buildVoxelGeometry(voxels, options)` meshes voxels into one geometry: hidden faces culled, same-looking faces merged into larger quads (greedy meshing) and per-vertex ambient occlusion. It meshes any `VoxelSource` (something with `get(x, y, z)`, `forEach()` and the `defaultValue` that means empty): a `Map3D` (sparse, unbounded), a `VoxelVolume` (dense, one byte per cell, 0 = empty and 1-255 palette indices, the same values as MagicaVoxel's .vox files; `width`/`height`/`depth` along x/y/z, so height is up with three.js's Y up; from the main entry point, no three.js needed), or a view onto part of one.
 
 ```ts
 import { VoxelVolume } from "@n3rdw1z4rd/core";
