@@ -5,7 +5,8 @@ import { Color } from '../color';
 import { ECS } from '../ecs';
 import { BoxGeometry, type Material, Mesh, MeshBasicMaterial, Object3D, Scene, Texture, Vector3 } from 'three';
 import { Random } from '../random';
-import { buildVoxelGeometry, VoxelGeometry, type VoxelSource } from '../three/voxel-geometry';
+import { buildVoxelGeometry, VoxelGeometry } from '../three/voxel-geometry';
+import { VoxelVolume, type VoxelSource } from '../voxel-volume';
 import { VoxelMesh } from '../three/voxel-mesh';
 import { radians } from '../math';
 import { CameraRig } from '../three/camera-rig';
@@ -465,6 +466,74 @@ export const regressionTests: TestSuite = {
 
         // nothing to mesh
         assert.equal(buildVoxelGeometry(new Map3D()).index!.count, 0);
+    },
+
+    'VoxelVolume: bounds, set/get, fill, views, resize; meshes like the same Map3D'() {
+        const v = new VoxelVolume(4, 3, 2);
+        assert.equal(v.data.length, 24);
+        assert.equal(v.indexOf(1, 2, 1), 1 + 4 * (2 + 3 * 1));
+
+        assert.ok(v.set(1, 2, 1, 7));
+        assert.ok(!v.set(1, 2, 1, 7), 'same value: unchanged');
+        assert.equal(v.get(1, 2, 1), 7);
+        assert.equal(v.data[v.indexOf(1, 2, 1)], 7);
+        assert.ok(!v.set(4, 0, 0, 1) && !v.set(-1, 0, 0, 1), 'outside: ignored');
+        assert.equal(v.get(4, 0, 0), 0);
+        assert.equal(v.get(0, -1, 0), 0);
+        assert.ok(v.set(1, 2, 1));
+        assert.equal(v.count(), 0);
+
+        // fill clips to the volume
+        v.fill({ x: -2, y: 1, z: 0, width: 4, height: 9, depth: 1 }, 3);
+        const cells: number[][] = [];
+        v.forEach((x, y, z, n) => cells.push([x, y, z, n]));
+        assert.deepEqual(cells, [[0, 1, 0, 3], [1, 1, 0, 3], [0, 2, 0, 3], [1, 2, 0, 3]]);
+        assert.equal(v.count(), 4);
+
+        const inBox: number[][] = [];
+        v.forEachIn({ x: 1, y: 0, z: 0, width: 10, height: 2, depth: 10 }, (x, y, z) => inBox.push([x, y, z]));
+        assert.deepEqual(inBox, [[1, 1, 0]]);
+
+        // views are live and read the whole volume
+        const view = v.view({ x: 0, y: 0, z: 0, width: 1, height: 3, depth: 2 });
+        v.set(0, 0, 1, 9);
+        const listed: number[][] = [];
+        view.forEach((x, y, z, n) => listed.push([x, y, z, n]));
+        assert.deepEqual(listed, [[0, 1, 0, 3], [0, 2, 0, 3], [0, 0, 1, 9]]);
+        assert.equal(view.get(1, 1, 0), 3);
+
+        // clone owns its data; resized moves and clips
+        const c = v.clone();
+        c.clear();
+        assert.equal(v.count(), 5);
+        const r = v.resized(2, 3, 3, { x: -1, y: 0, z: 1 });
+        assert.deepEqual([r.width, r.height, r.depth], [2, 3, 3]);
+        assert.equal(r.get(0, 1, 1), 3);
+        assert.equal(r.get(0, 0, 2), 0); // x = 0 - 1 fell off
+        assert.equal(r.count(), 2);
+
+        // size and data checks
+        let threw = 0;
+        try { new VoxelVolume(0, 1, 1); } catch { threw++; }
+        try { new VoxelVolume(2, 2, 2, new Uint8Array(7)); } catch { threw++; }
+        assert.equal(threw, 2);
+
+        // meshes exactly like the same voxels in a Map3D (and a chunk view like the same Map3D chunk with neighbors)
+        const N = 10;
+        const vol = new VoxelVolume(N, N, N);
+        const map = new Map3D();
+        for (let x = 0; x < N; x++) for (let y = 0; y < N; y++) for (let z = 0; z < N; z++) {
+            const r = Random.float(42, x, y, z);
+            if (r < 0.5) { vol.set(x, y, z, 1 + Math.floor(r * 8)); map.set(x, y, z, 1 + Math.floor(r * 8)); }
+        }
+        const buffers = (g: ReturnType<typeof buildVoxelGeometry>) => [g.attributes.position.array, g.attributes.normal.array, g.attributes.color.array, g.index!.array].map(a => [...a]);
+        assert.deepEqual(buffers(buildVoxelGeometry(vol)), buffers(buildVoxelGeometry(map)));
+
+        const box = { x: 5, y: 0, z: 0, width: 5, height: N, depth: N };
+        const half = new Map3D();
+        vol.forEachIn(box, (x, y, z, n) => half.set(x, y, z, n));
+        const viaNeighbor = buildVoxelGeometry(half, { neighbor: (x, y, z) => vol.get(x, y, z) || -1 });
+        assert.deepEqual(buffers(buildVoxelGeometry(vol.view(box))), buffers(viaNeighbor));
     },
 
     'buildVoxelGeometry: neighbor lookup, ambient occlusion, colors'() {
