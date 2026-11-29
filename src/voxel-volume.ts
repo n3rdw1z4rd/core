@@ -30,9 +30,11 @@ export interface VoxelBox {
 }
 
 /**
- * A dense, fixed-size box of voxels, one byte each: 0 is empty and 1-255 are palette indices, as
- * in MagicVoxel's .vox files. Cells run from (0, 0, 0) to (width - 1, height - 1, depth - 1);
- * reading outside them gives 0 and writing outside them does nothing.
+ * A dense, fixed-size box of voxels, one byte each: 0 is empty and 1-255 are palette indices (the
+ * same values as MagicaVoxel's .vox files). Cells run from (0, 0, 0) to (width - 1, height - 1,
+ * depth - 1): width along x, height along y, depth along z, so with three.js's Y up, height is up.
+ * (.vox files are Z-up: their models' y and z swap when read into a VoxelVolume this way.)
+ * Reading outside the cells gives 0 and writing outside them does nothing.
  *
  * Compared to {@link Map3D} (sparse and unbounded, any number per cell) it costs a byte per cell
  * whether or not it's filled, and lookups are plain array indexing: suited to models and chunks,
