@@ -2,33 +2,10 @@ import { BufferGeometry, Color, Float32BufferAttribute, Uint16BufferAttribute, U
 import { Map3D } from '../map3d';
 import { Random } from '../random';
 import type { ColorPalette } from '../color-palette';
+import { VoxelVolume, type VoxelSource } from '../voxel-volume';
 
-/**
- * Voxel data {@link buildVoxelGeometry} can mesh: anything that can look up a voxel and list the
- * solid ones. A {@link Map3D} is one as it is; a dense volume (e.g. a `Uint8Array` with 0 = empty,
- * as in MagicVoxel's .vox files) or a view onto part of a bigger volume (one chunk of it) can be
- * one too, without copying its voxels into a `Map3D` first.
- *
- * ```ts
- * // a 32^3 chunk of a dense 256^3 volume: faces are listed for the chunk's voxels only, but
- * // `get` reads the whole volume, so faces against neighbouring chunks are culled (no `neighbor` needed)
- * const chunk: VoxelSource = {
- *     defaultValue: 0,
- *     get: (x, y, z) => volume.get(x, y, z),       // 0 outside the volume
- *     forEach: (fn) => volume.forEachIn(box, fn),  // only the solid voxels inside the chunk
- * };
- * ```
- *
- * @category Voxels
- */
-export interface VoxelSource {
-    /** the value that means empty: `get()` returns it for empty cells, and `forEach()` never visits it */
-    readonly defaultValue: number,
-    /** value at integer (x, y, z); `defaultValue` where empty, including outside the data */
-    get(x: number, y: number, z: number): number,
-    /** calls `callback` once for each solid voxel to mesh (in any order: the output is sorted) */
-    forEach(callback: (x: number, y: number, z: number, value: number) => void): void,
-}
+// (VoxelSource lives in the main entry point, so code that doesn't use three.js can implement it; re-exported here)
+export type { VoxelSource } from '../voxel-volume';
 
 /**
  * Options for {@link buildVoxelGeometry} and {@link VoxelGeometry}.
@@ -271,8 +248,9 @@ function meshDense(
         if (values[n] !== empty) solid[i] = 1;
     }
 
-    // every other cell: a Map3D lists all it holds, so only `neighbor` can add to it; any other source is asked
-    const complete = voxels instanceof Map3D;
+    // every other cell: a Map3D or a whole VoxelVolume lists all it holds, so only `neighbor` can add
+    // to it; any other source (a view, say) is asked
+    const complete = voxels instanceof Map3D || voxels instanceof VoxelVolume;
 
     if (!complete || neighbor) {
         let i = 0;
