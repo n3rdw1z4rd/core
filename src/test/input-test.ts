@@ -341,6 +341,42 @@ export const inputTests: TestSuite = {
         assert.deepEqual(events, ['pressed', 'released']);
     },
 
+    'InputActionMap: updateOnInput fires onAction as keys go down and up, with no update() calls'() {
+        const { input, down, up } = setup({ updateOnInput: true, defaults: false });
+        const events: string[] = [];
+
+        input.actions.add('undo', [key('KeyZ', { ctrl: true })]);
+        input.actions.add('redo', [key('KeyZ', { ctrl: true, shift: true })]);
+        // (a binding's modifiers are a minimum, so Ctrl+Shift+Z is also Ctrl+Z: the event says what was held)
+        input.onAction('undo', 'pressed', ({ modifiers }) => events.push(modifiers.shift ? 'undo (shift held)' : 'undo'));
+        input.onAction('redo', 'pressed', () => events.push('redo'));
+
+        // the same shortcut twice in a row: both fire (each release is taken in, too)
+        down('ControlLeft', { ctrlKey: true });
+        down('KeyZ', { ctrlKey: true });
+        up('KeyZ');
+        down('KeyZ', { ctrlKey: true });
+        up('KeyZ');
+        down('ShiftLeft', { ctrlKey: true, shiftKey: true });
+        down('KeyZ', { ctrlKey: true, shiftKey: true });
+        up('KeyZ');
+        up('ShiftLeft');
+        up('ControlLeft');
+
+        assert.deepEqual(events, ['undo', 'undo', 'undo (shift held)', 'redo']);
+
+        // without it, nothing fires until update()
+        const plain = setup({ defaults: false });
+        let fired = 0;
+        plain.input.actions.add('undo', [key('KeyZ', { ctrl: true })]);
+        plain.input.onAction('undo', 'pressed', () => fired++);
+        plain.down('ControlLeft', { ctrlKey: true });
+        plain.down('KeyZ', { ctrlKey: true });
+        assert.equal(fired, 0);
+        plain.input.update();
+        assert.equal(fired, 1);
+    },
+
     async 'InputActionMap: captureBinding for rebinding menus'() {
         const { input, canvas, down } = setup();
 

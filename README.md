@@ -98,6 +98,8 @@ const move = controls.getVector("move_left", "move_right", "move_forward", "move
 
 Keyboard, mouse and pen, touch gestures, gamepads (each its own device for local multiplayer) and WebXR controllers (`controls.attachXR(session)`) all feed the same actions. `repeat` keeps a held action pressing again like a held key in a text field (`{ repeat: true }`; the `ui_*` directions repeat by default), `controls.gestures.events` says where the last frame's taps and swipes happened, `controls.actions.toJSON()` / `load()` save rebinds, and `controls.captureBinding()` waits for the next input for rebinding menus.
 
+Apps and editors without a frame loop can pass `updateOnInput: true`: `update()` then runs after every input event, so `onAction` callbacks fire as keys go down (`controls.onAction("undo", "pressed", undo)`). A binding's modifiers are a minimum (Ctrl+Shift+Z also counts as Ctrl+Z); the callback's `modifiers` say what was held.
+
 ## Three.js helpers (`@n3rdw1z4rd/core/three`)
 
 A scene `World` for editors and games: entities are three.js `Object3D`s (tracked by their `uuid`, so ids stay stable), components are declared with schemas, and the whole scene saves and loads as JSON.
