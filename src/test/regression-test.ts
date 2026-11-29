@@ -5,7 +5,7 @@ import { Color } from '../color';
 import { ECS } from '../ecs';
 import { BoxGeometry, type Material, Mesh, MeshBasicMaterial, Object3D, Scene, Texture, Vector3 } from 'three';
 import { Random } from '../random';
-import { buildVoxelGeometry } from '../three/voxel-geometry';
+import { buildVoxelGeometry, VoxelGeometry, type VoxelSource } from '../three/voxel-geometry';
 import { VoxelMesh } from '../three/voxel-mesh';
 import { radians } from '../math';
 import { CameraRig } from '../three/camera-rig';
@@ -356,6 +356,54 @@ export const regressionTests: TestSuite = {
         const cube = new Map3D();
         for (let x = 0; x < 16; x++) for (let y = 0; y < 16; y++) for (let z = 0; z < 16; z++) cube.set(x, y, z, 0);
         assert.equal(buildVoxelGeometry(cube).index!.count / 6, 6);
+    },
+
+    'buildVoxelGeometry: any VoxelSource (dense volume, chunk view) meshes like a Map3D'() {
+        // the same random blob, as a Map3D (-1 = empty, palette 0..1) and as a dense Uint8Array (0 = empty, palette 1..2, as in .vox)
+        const N = 8;
+        const blob = new Map3D();
+        const dense = new Uint8Array(N * N * N);
+        const at = (x: number, y: number, z: number) => x + N * (y + N * z);
+
+        for (let x = 0; x < N; x++) for (let y = 0; y < N; y++) for (let z = 0; z < N; z++) {
+            if (Random.float(7, x, y, z) < 0.5) {
+                const n = Random.float(8, x, y, z) < 0.5 ? 0 : 1;
+                blob.set(x, y, z, n);
+                dense[at(x, y, z)] = n + 1;
+            }
+        }
+
+        const inside = (x: number, y: number, z: number) => x >= 0 && y >= 0 && z >= 0 && x < N && y < N && z < N;
+        const volume = (x0: number, x1: number): VoxelSource => ({
+            defaultValue: 0,
+            get: (x, y, z) => inside(x, y, z) ? dense[at(x, y, z)] : 0,
+            forEach: (fn) => {
+                for (let z = 0; z < N; z++) for (let y = 0; y < N; y++) for (let x = x0; x < x1; x++) {
+                    const v = dense[at(x, y, z)];
+                    if (v) fn(x, y, z, v);
+                }
+            },
+        });
+
+        const a = buildVoxelGeometry(blob, { palette: [0xff0000, 0x00ff00] });
+        const b = buildVoxelGeometry(volume(0, N), { palette: [0, 0xff0000, 0x00ff00] });
+
+        for (const name of ['position', 'normal', 'color']) {
+            assert.deepEqual([...b.attributes[name].array], [...a.attributes[name].array]);
+        }
+        assert.deepEqual([...b.index!.array], [...a.index!.array]);
+
+        // two half-volume chunks whose get() sees the whole volume: no faces on the seam, so their
+        // greedy-less quads add up to exactly the whole volume's
+        const quads = (g: ReturnType<typeof buildVoxelGeometry>) => g.index!.count / 6;
+        const whole = quads(buildVoxelGeometry(volume(0, N), { greedy: false }));
+        const halves = quads(buildVoxelGeometry(volume(0, N / 2), { greedy: false })) + quads(buildVoxelGeometry(volume(N / 2, N), { greedy: false }));
+        assert.equal(halves, whole);
+
+        // VoxelGeometry takes any source, and still defaults to a Map3D
+        const g = new VoxelGeometry(volume(0, N));
+        assert.equal(g.index!.count, b.index!.count);
+        assert.ok(new VoxelGeometry().voxels instanceof Map3D);
     },
 
     'buildVoxelGeometry: neighbor lookup, ambient occlusion, colors'() {

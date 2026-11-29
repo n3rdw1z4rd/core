@@ -4,6 +4,33 @@ import { Random } from '../random';
 import type { ColorPalette } from '../color-palette';
 
 /**
+ * Voxel data {@link buildVoxelGeometry} can mesh: anything that can look up a voxel and list the
+ * solid ones. A {@link Map3D} is one as it is; a dense volume (e.g. a `Uint8Array` with 0 = empty,
+ * as in MagicVoxel's .vox files) or a view onto part of a bigger volume (one chunk of it) can be
+ * one too, without copying its voxels into a `Map3D` first.
+ *
+ * ```ts
+ * // a 32^3 chunk of a dense 256^3 volume: faces are listed for the chunk's voxels only, but
+ * // `get` reads the whole volume, so faces against neighbouring chunks are culled (no `neighbor` needed)
+ * const chunk: VoxelSource = {
+ *     defaultValue: 0,
+ *     get: (x, y, z) => volume.get(x, y, z),       // 0 outside the volume
+ *     forEach: (fn) => volume.forEachIn(box, fn),  // only the solid voxels inside the chunk
+ * };
+ * ```
+ *
+ * @category Voxels
+ */
+export interface VoxelSource {
+    /** the value that means empty: `get()` returns it for empty cells, and `forEach()` never visits it */
+    readonly defaultValue: number,
+    /** value at integer (x, y, z); `defaultValue` where empty, including outside the data */
+    get(x: number, y: number, z: number): number,
+    /** calls `callback` once for each solid voxel to mesh (in any order: the output is sorted) */
+    forEach(callback: (x: number, y: number, z: number, value: number) => void): void,
+}
+
+/**
  * Options for {@link buildVoxelGeometry} and {@link VoxelGeometry}.
  *
  * @category Voxels
@@ -46,11 +73,12 @@ const planeKey = (d: number, side: number, slice: number): number => (slice + 0x
 /**
  * Builds a mesh for the voxels in `voxels`: one quad per visible face, merged into larger quads
  * (`greedy`) and shaded with per-vertex ambient occlusion. A voxel's value is its palette index;
- * the map's default value means empty.
+ * the source's default value means empty. `voxels` is a {@link Map3D} or any other
+ * {@link VoxelSource}.
  *
- * Positions are in the map's own coordinates, so a chunk stored in chunk-local coordinates is
+ * Positions are in the source's own coordinates, so a chunk stored in chunk-local coordinates is
  * placed by positioning its mesh. Pass `neighbor` so faces against neighbouring chunks are culled
- * and their voxels count for ambient occlusion.
+ * and their voxels count for ambient occlusion (or give a source whose `get` already sees them).
  *
  * The geometry has position, normal and color attributes and an index; use a material with
  * `vertexColors: true`. The output is deterministic: the same voxels and options always produce
@@ -68,7 +96,7 @@ const planeKey = (d: number, side: number, slice: number): number => (slice + 0x
  * @returns `options.target` if given, otherwise a new geometry
  * @category Voxels
  */
-export function buildVoxelGeometry(voxels: Map3D, options: BuildVoxelGeometryOptions = {}): BufferGeometry {
+export function buildVoxelGeometry(voxels: VoxelSource, options: BuildVoxelGeometryOptions = {}): BufferGeometry {
     const palette = options.palette ?? [];
     const neighbor = options.neighbor;
     const includeHiddenFaces = options.includeHiddenFaces ?? false;
@@ -266,19 +294,20 @@ function cornerOcclusion(
  *
  * @category Voxels
  */
-export class VoxelGeometry extends BufferGeometry {
+export class VoxelGeometry<V extends VoxelSource = Map3D> extends BufferGeometry {
     type = 'VoxelGeometry';
 
-    /** voxel data (palette indices); the map's default value is empty */
-    voxels: Map3D;
+    /** voxel data (palette indices); the source's default value is empty */
+    voxels: V;
     /** meshing options used by every `update()` */
     options: Omit<BuildVoxelGeometryOptions, 'target'>;
 
-    /** Builds the geometry right away. */
-    constructor(voxels: Map3D = new Map3D(), options: Omit<BuildVoxelGeometryOptions, 'target'> = {}) {
+    /** Builds the geometry right away. Without `voxels`, starts from an empty {@link Map3D}. */
+    constructor(voxels?: V, options: Omit<BuildVoxelGeometryOptions, 'target'> = {}) {
         super();
 
-        this.voxels = voxels;
+        // (V defaults to Map3D, so leaving `voxels` out gives the Map3D the type promises)
+        this.voxels = voxels ?? (new Map3D() as unknown as V);
         this.options = options;
 
         this.update();
