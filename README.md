@@ -125,6 +125,22 @@ Schemas are what let an editor work with components it has never seen: an inspec
 
 For editors: `EditorCamera` (orthographic or perspective; pan, zoom-at-cursor, orbit, fit, with `zoom` in screen px per world unit), `AdaptiveGrid` (a grid that keeps its spacing readable at any zoom), `pickEntity(world, camera, x, y)` (the entity under a screen point) and `Renderer` (a `WebGLRenderer` that uses the device pixel ratio and can size itself to its parent). Also: `CameraRig`, voxel meshing, texture atlases, `AsteroidMesh`, `CubeSphereGeometry`, a starfield and a 3D particle system.
 
+### Voxels
+
+`buildVoxelGeometry(voxels, options)` meshes voxels into one geometry: hidden faces culled, same-looking faces merged into larger quads (greedy meshing) and per-vertex ambient occlusion. It meshes any `VoxelSource` (something with `get(x, y, z)`, `forEach()` and the `defaultValue` that means empty): a `Map3D` (sparse, unbounded), a `VoxelVolume` (dense, one byte per cell, 0 = empty, as in MagicVoxel's .vox files; from the main entry point, no three.js needed), or a view onto part of one.
+
+```ts
+import { VoxelVolume } from "@n3rdw1z4rd/core";
+import { buildVoxelGeometry } from "@n3rdw1z4rd/core/three";
+
+const model = new VoxelVolume(64, 64, 64);
+model.fill({ x: 0, y: 0, z: 0, width: 64, height: 1, depth: 64 }, 1);
+
+// one 32^3 chunk: faces against the rest of the model are culled, and it's shaded as part of it
+const chunk = buildVoxelGeometry(model.view({ x: 0, y: 0, z: 0, width: 32, height: 32, depth: 32 }), { palette });
+```
+
+For an editable model that rebuilds itself, use `VoxelMesh`.
 ## Desktop apps (`@n3rdw1z4rd/core/electron`)
 
 The Electron main process for turning a web build into a desktop app: the build served over its own `app://` origin (workers, `fetch` and localStorage behave as on the web), one window, one copy of the app at a time, links kept out of the window, localStorage written to disk before quitting, F11 for full screen, and optionally updating itself from the site the web build is on.
