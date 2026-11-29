@@ -406,6 +406,67 @@ export const regressionTests: TestSuite = {
         assert.ok(new VoxelGeometry().voxels instanceof Map3D);
     },
 
+    'buildVoxelGeometry: dense and sparse strategies build the same geometry, for any options'() {
+        const buffers = (g: ReturnType<typeof buildVoxelGeometry>) => ({
+            position: [...g.attributes.position.array],
+            normal: [...g.attributes.normal.array],
+            color: [...g.attributes.color.array],
+            index: [...g.index!.array],
+            indexType: g.index!.array.constructor.name,
+        });
+
+        const optionSets = [
+            {}, { greedy: false }, { ambientOcclusion: false }, { includeHiddenFaces: true },
+            { aoStrength: 0.2, palette: [0x123456, 0xabcdef, 0xff0000] }, { missingColor: 0x00ff00 },
+            { neighbor: (x: number, y: number, z: number) => (x + y + z) % 3 === 0 ? 1 : -1 },
+            { includeHiddenFaces: true, greedy: false, neighbor: () => 2 },
+        ];
+
+        for (let seed = 0; seed < 6; seed++) {
+            // a blob with negative coordinates, holes, and values that aren't all palette indices
+            const blob = new Map3D();
+            for (let x = -6; x < 6; x++) for (let y = -3; y < 7; y++) for (let z = -5; z < 4; z++) {
+                const r = Random.float(seed, x, y, z);
+                if (r < 0.45) blob.set(x, y, z, r < 0.1 ? -7 : r < 0.2 ? 300 : Math.floor(r * 6));
+            }
+
+            for (const options of optionSets) {
+                const dense = buffers(buildVoxelGeometry(blob, { ...options, strategy: 'dense' }));
+                const sparse = buffers(buildVoxelGeometry(blob, { ...options, strategy: 'sparse' }));
+                assert.deepEqual(dense, sparse);
+                assert.deepEqual(buffers(buildVoxelGeometry(blob, options)), dense);
+            }
+        }
+
+        // a chunk view (lists only its own voxels, get() sees the whole volume), both strategies
+        const N = 12;
+        const vol = new Uint8Array(N * N * N);
+        for (let i = 0; i < vol.length; i++) vol[i] = Random.float(99, i) < 0.5 ? 1 + (i % 3) : 0;
+        const get = (x: number, y: number, z: number) => x >= 0 && y >= 0 && z >= 0 && x < N && y < N && z < N ? vol[x + N * (y + N * z)] : 0;
+        const view: VoxelSource = {
+            defaultValue: 0, get,
+            forEach: (fn) => { for (let z = 4; z < 8; z++) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (get(x, y, z)) fn(x, y, z, get(x, y, z)); },
+        };
+        assert.deepEqual(buffers(buildVoxelGeometry(view, { strategy: 'dense' })), buffers(buildVoxelGeometry(view, { strategy: 'sparse' })));
+
+        // over 65535 vertices: 32-bit indices on both paths
+        const big = new Map3D();
+        for (let x = 0; x < 64; x += 2) for (let y = 0; y < 64; y += 2) for (let z = 0; z < 20; z += 2) big.set(x, y, z, 0);
+        const bigDense = buildVoxelGeometry(big, { strategy: 'dense' });
+        assert.ok(bigDense.attributes.position.count > 65535);
+        assert.deepEqual(buffers(bigDense), buffers(buildVoxelGeometry(big, { strategy: 'sparse' })));
+        assert.equal(bigDense.index!.array.constructor.name, 'Uint32Array');
+
+        // voxels far apart: 'auto' doesn't allocate their whole bounding box (that would be ~2^45 cells)
+        const far = new Map3D();
+        far.set(-60000, -60000, -60000, 0);
+        far.set(60000, 60000, 60000, 1);
+        assert.equal(buildVoxelGeometry(far).index!.count / 6, 12);
+
+        // nothing to mesh
+        assert.equal(buildVoxelGeometry(new Map3D()).index!.count, 0);
+    },
+
     'buildVoxelGeometry: neighbor lookup, ambient occlusion, colors'() {
         const one = new Map3D();
         one.set(0, 0, 0, 0);
