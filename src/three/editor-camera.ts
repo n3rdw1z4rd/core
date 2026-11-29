@@ -168,16 +168,24 @@ export class EditorCamera {
         this.update();
     }
 
-    /** Zooms by `factor`, keeping the world point under (sx, sy) fixed where possible. */
+    /**
+     * Zooms by `factor`, keeping the world point under (sx, sy) fixed: the point on the plane
+     * through `target` that faces the camera (in a 2D view, the XY plane at `target.z`). The
+     * target moves toward it, so an orbit afterwards turns around what was zoomed into.
+     */
     zoomAt(sx: number, sy: number, factor: number): void {
-        const before = this.screenToWorld(sx, sy);
-        this.zoom *= factor;
+        const next = MathUtils.clamp(this.zoom * factor, this.minZoom, this.maxZoom);
+        const f = next / this.zoom;
+        if (f === 1) return;
+
+        // (a plane facing the camera always meets the ray through the screen point)
+        this.plane.setFromNormalAndCoplanarPoint(this.camera.getWorldDirection(new Vector3()), this.target);
+        const anchor = this.rayAt(sx, sy).ray.intersectPlane(this.plane, new Vector3());
+
+        // scaling the whole rig about the anchor by 1/f keeps the anchor where it is on screen
+        if (anchor) this.target.sub(anchor).multiplyScalar(1 / f).add(anchor);
+        this.zoom = next;
         this.update();
-        const after = before && this.screenToWorld(sx, sy);
-        if (before && after) {
-            this.target.add(before.sub(after));
-            this.update();
-        }
     }
 
     /**

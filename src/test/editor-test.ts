@@ -1,4 +1,4 @@
-import { BoxGeometry, Mesh, MeshBasicMaterial, Vector3 } from 'three';
+import { BoxGeometry, Mesh, MeshBasicMaterial, Plane, Vector3 } from 'three';
 import { assert, type TestSuite } from './assert';
 import { AdaptiveGrid } from '../three/adaptive-grid';
 import { EditorCamera } from '../three/editor-camera';
@@ -54,6 +54,34 @@ export const editorTests: TestSuite = {
             near(after.x, before.x, 1e-3); near(after.y, before.y, 1e-3);
             near(v.zoom, 3.4);
         }
+    },
+
+    'EditorCamera: zoomAt keeps the point under the cursor when orbited, even side-on'() {
+        for (const p of ['orthographic', 'perspective'] as const) {
+            for (const [yaw, pitch] of [[0.7, 0.5], [Math.PI / 2, 0], [-2.4, -0.9]]) {
+                const v = view(p);
+                v.target.set(5, 8, -3); v.yaw = yaw; v.pitch = pitch; v.update();
+                // the point under the cursor on the plane through the target facing the camera
+                const plane = new Plane().setFromNormalAndCoplanarPoint(v.camera.getWorldDirection(new Vector3()), v.target);
+                const anchor = v.rayAt(100, 500).ray.intersectPlane(plane, new Vector3())!;
+                const d0 = v.target.distanceTo(anchor);
+
+                for (let i = 0; i < 3; i++) v.zoomAt(100, 500, 1.2);
+
+                const s = v.worldToScreen(anchor);
+                near(s.x, 100, 1e-3); near(s.y, 500, 1e-3);
+                near(v.target.distanceTo(anchor), d0 / 1.2 ** 3, 1e-6); // the target moved toward it
+                near(v.zoom, 2 * 1.2 ** 3, 1e-9);
+            }
+        }
+
+        // at the zoom limit nothing moves
+        const v = view();
+        v.zoom = v.maxZoom;
+        v.update();
+        const target = v.target.clone();
+        v.zoomAt(10, 10, 2);
+        assert.ok(v.target.equals(target));
     },
 
     'EditorCamera: fit frames a box clear of the insets'() {
