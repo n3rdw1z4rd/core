@@ -67,6 +67,13 @@ export interface InputActionMapOptions {
     preventDefault?: boolean,
     /** no right-click menu on the target. Default true. */
     preventContextMenu?: boolean,
+    /**
+     * Run {@link InputActionMap.update} after every input event, so `onAction` callbacks fire as
+     * keys and buttons go down and up: for apps and editors that have no frame loop (they render
+     * only when something changes). Leave it off in games that call `update()` each frame.
+     * Default false.
+     */
+    updateOnInput?: boolean,
 }
 
 /**
@@ -285,6 +292,7 @@ export class InputActionMap {
             defaults: options.defaults ?? true,
             preventDefault: options.preventDefault ?? true,
             preventContextMenu: options.preventContextMenu ?? true,
+            updateOnInput: options.updateOnInput ?? false,
         };
 
         if (this._options.defaults) this.actions.addDefaults();
@@ -564,8 +572,10 @@ export class InputActionMap {
     // ---- internals ----
 
     private _listen(type: string, listener: (...args: any[]) => void) {
-        this.input.on(type, listener);
-        this._listeners.push([type, listener]);
+        // (updateOnInput: each event is taken in, then update() fires the callbacks it caused)
+        const handler = this._options.updateOnInput ? (...args: any[]) => { listener(...args); this.update(); } : listener;
+        this.input.on(type, handler);
+        this._listeners.push([type, handler]);
     }
 
     private _state(action: string, query?: DeviceQuery): ActionState | undefined {
