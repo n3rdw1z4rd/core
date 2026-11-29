@@ -1,4 +1,4 @@
-import { BufferGeometry, Color, Float32BufferAttribute } from 'three';
+import { BufferGeometry, Color, Float32BufferAttribute, Uint16BufferAttribute, Uint32BufferAttribute } from 'three';
 import { Map3D } from '../map3d';
 import { Random } from '../random';
 import type { ColorPalette } from '../color-palette';
@@ -52,6 +52,13 @@ export interface BuildVoxelGeometryOptions {
     aoStrength?: number,
     /** rebuild into this geometry instead of creating one */
     target?: BufferGeometry,
+    /**
+     * How to mesh; every strategy gives exactly the same geometry. `'dense'` copies the voxels'
+     * bounding box into flat arrays first (fast); `'sparse'` works from hash maps (for voxels
+     * spread far apart, where that box would be huge). Default `'auto'`: dense unless the box is
+     * much bigger than the voxels need.
+     */
+    strategy?: 'auto' | 'dense' | 'sparse',
 }
 
 interface Face {
@@ -97,13 +104,285 @@ const planeKey = (d: number, side: number, slice: number): number => (slice + 0x
  * @category Voxels
  */
 export function buildVoxelGeometry(voxels: VoxelSource, options: BuildVoxelGeometryOptions = {}): BufferGeometry {
+    const settings = resolveOptions(voxels, options);
+    const strategy = options.strategy ?? 'auto';
+
+    // the voxels to mesh, listed once (their bounding box decides the strategy)
+    const xs: number[] = [], ys: number[] = [], zs: number[] = [], values: number[] = [];
+    const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+
+    voxels.forEach((x: number, y: number, z: number, value: number) => {
+        xs.push(x); ys.push(y); zs.push(z); values.push(value);
+
+        if (x < min[0]) min[0] = x; if (x > max[0]) max[0] = x;
+        if (y < min[1]) min[1] = y; if (y > max[1]) max[1] = y;
+        if (z < min[2]) min[2] = z; if (z > max[2]) max[2] = z;
+    });
+
+    // the box plus a 1-cell border: every cell a face or its ambient occlusion looks at
+    const cells = xs.length ? (max[0] - min[0] + 3) * (max[1] - min[1] + 3) * (max[2] - min[2] + 3) : 0;
+    const dense = strategy === 'dense' || (strategy === 'auto' && cells <= Math.max(DENSE_MIN_CELLS, xs.length * DENSE_CELLS_PER_VOXEL));
+
+    const mesh = !xs.length
+        ? new MeshData()
+        : dense
+            ? meshDense(voxels, settings, xs, ys, zs, values, min, max)
+            : meshSparse(voxels, settings, xs, ys, zs, values);
+
+    const geometry = options.target ?? new BufferGeometry();
+
+    geometry.setAttribute('position', new Float32BufferAttribute(mesh.positions.subarray(0, mesh.vertices * 3), 3));
+    geometry.setAttribute('normal', new Float32BufferAttribute(mesh.normals.subarray(0, mesh.vertices * 3), 3));
+    geometry.setAttribute('color', new Float32BufferAttribute(mesh.colors.subarray(0, mesh.vertices * 3), 3));
+    // (16-bit indices while they fit, as three's setIndex(number[]) picks: 65535 is reserved for primitive restart)
+    const indices = mesh.indices.subarray(0, mesh.indexCount);
+    geometry.setIndex(mesh.vertices > 65535 ? new Uint32BufferAttribute(indices.slice(), 1) : new Uint16BufferAttribute(Uint16Array.from(indices), 1));
+
+    geometry.computeBoundingBox();
+    geometry.computeBoundingSphere();
+
+    return geometry;
+}
+
+// 'auto' meshes densely while the box (with its border) has at most this many cells per voxel, or this many in all
+const DENSE_CELLS_PER_VOXEL = 64;
+const DENSE_MIN_CELLS = 64 * 64 * 64;
+
+interface Settings {
+    empty: number,
+    neighbor?: (x: number, y: number, z: number) => number,
+    includeHiddenFaces: boolean,
+    greedy: boolean,
+    ambientOcclusion: boolean,
+    aoStrength: number,
+    colorOf: (value: number) => number,
+}
+
+function resolveOptions(voxels: VoxelSource, options: BuildVoxelGeometryOptions): Settings {
     const palette = options.palette ?? [];
-    const neighbor = options.neighbor;
-    const includeHiddenFaces = options.includeHiddenFaces ?? false;
-    const greedy = options.greedy ?? true;
-    const ambientOcclusion = options.ambientOcclusion ?? true;
-    const aoStrength = options.aoStrength ?? 0.5;
-    const empty = voxels.defaultValue;
+
+    return {
+        empty: voxels.defaultValue,
+        neighbor: options.neighbor,
+        includeHiddenFaces: options.includeHiddenFaces ?? false,
+        greedy: options.greedy ?? true,
+        ambientOcclusion: options.ambientOcclusion ?? true,
+        aoStrength: options.aoStrength ?? 0.5,
+        colorOf: (value: number): number => palette[value] ?? options.missingColor ?? (Random.uint(value, 1) & 0xffffff),
+    };
+}
+
+/** growable output buffers; one quad at a time */
+class MeshData {
+    positions = new Float32Array(1024 * 3);
+    normals = new Float32Array(1024 * 3);
+    colors = new Float32Array(1024 * 3);
+    indices = new Uint32Array(1536);
+    vertices = 0;
+    indexCount = 0;
+
+    private readonly corner = [0, 0, 0];
+    private readonly linear = new Color();
+    private readonly linearOf = new Map<number, [number, number, number]>();
+
+    /**
+     * One quad on plane (d, side, slice), from (u, v) to (u + width, v + height); `ao` per corner
+     * (0,0) (1,0) (1,1) (0,1), 0 = most occluded.
+     */
+    quad(d: number, side: number, slice: number, u: number, v: number, width: number, height: number, color: number, ao: ArrayLike<number>, aoStrength: number): void {
+        if ((this.vertices + 4) * 3 > this.positions.length) {
+            this.positions = grow(this.positions);
+            this.normals = grow(this.normals);
+            this.colors = grow(this.colors);
+        }
+        if (this.indexCount + 6 > this.indices.length) this.indices = grow(this.indices);
+
+        let rgb = this.linearOf.get(color);
+
+        if (!rgb) {
+            this.linear.setHex(color); // sRGB hex -> three's (linear) working color space
+            rgb = [this.linear.r, this.linear.g, this.linear.b];
+            this.linearOf.set(color, rgb);
+        }
+
+        const ud = (d + 1) % 3;
+        const vd = (d + 2) % 3;
+        const base = this.vertices;
+        const corner = this.corner;
+
+        for (let c = 0; c < 4; c++) {
+            corner[d] = slice;
+            corner[ud] = u + (c === 1 || c === 2 ? width : 0);
+            corner[vd] = v + (c >= 2 ? height : 0);
+
+            const i = (base + c) * 3;
+            const shade = 1 - aoStrength * (3 - ao[c]) / 3;
+
+            this.positions[i] = corner[0]; this.positions[i + 1] = corner[1]; this.positions[i + 2] = corner[2];
+            this.normals[i] = d === 0 ? side : 0; this.normals[i + 1] = d === 1 ? side : 0; this.normals[i + 2] = d === 2 ? side : 0;
+            this.colors[i] = rgb[0] * shade; this.colors[i + 1] = rgb[1] * shade; this.colors[i + 2] = rgb[2] * shade;
+        }
+
+        this.vertices += 4;
+
+        // split along the diagonal with the brighter ends, so a dark corner doesn't streak across the quad
+        const tris = ao[0] + ao[2] >= ao[1] + ao[3] ? TRIS_A : TRIS_B;
+
+        for (let t = 0; t < 6; t += 3) {
+            // (u, v) counter-clockwise faces +d; flip the winding for -d faces
+            this.indices[this.indexCount++] = base + tris[t];
+            this.indices[this.indexCount++] = base + tris[side > 0 ? t + 1 : t + 2];
+            this.indices[this.indexCount++] = base + tris[side > 0 ? t + 2 : t + 1];
+        }
+    }
+}
+
+const TRIS_A = [0, 1, 2, 0, 2, 3];
+const TRIS_B = [0, 1, 3, 1, 2, 3];
+
+function grow<T extends Float32Array | Uint32Array>(array: T): T {
+    const bigger = new (array.constructor as new (length: number) => T)(array.length * 2);
+    bigger.set(array);
+    return bigger;
+}
+
+/**
+ * The bounding box (plus a 1-cell border) copied into flat arrays once: which cells are solid,
+ * then each plane's faces as a grid of signatures, merged by scanning it.
+ */
+function meshDense(
+    voxels: VoxelSource, settings: Settings,
+    xs: number[], ys: number[], zs: number[], values: number[],
+    min: number[], max: number[],
+): MeshData {
+    const { empty, neighbor, includeHiddenFaces, greedy, ambientOcclusion, aoStrength, colorOf } = settings;
+
+    // grid over [min - 1, max + 1] per axis; x fastest, then y, then z
+    const W = max[0] - min[0] + 3, H = max[1] - min[1] + 3, D = max[2] - min[2] + 3;
+    const X0 = min[0] - 1, Y0 = min[1] - 1, Z0 = min[2] - 1;
+    const stride = [1, W, W * H];
+    const solid = new Uint8Array(W * H * D);
+    const listed = new Uint8Array(W * H * D);
+
+    for (let n = 0; n < xs.length; n++) {
+        const i = (xs[n] - X0) + (ys[n] - Y0) * W + (zs[n] - Z0) * W * H;
+        listed[i] = 1;
+        // (a listed value is solid unless it is the empty value itself: then, as everywhere, get() decides)
+        if (values[n] !== empty) solid[i] = 1;
+    }
+
+    // every other cell: a Map3D lists all it holds, so only `neighbor` can add to it; any other source is asked
+    const complete = voxels instanceof Map3D;
+
+    if (!complete || neighbor) {
+        let i = 0;
+
+        for (let z = Z0; z < Z0 + D; z++) for (let y = Y0; y < Y0 + H; y++) for (let x = X0; x < X0 + W; x++, i++) {
+            if (solid[i]) continue;
+            if (listed[i] && complete) { if (neighbor && neighbor(x, y, z) !== empty) solid[i] = 1; continue; }
+
+            let value = complete ? empty : voxels.get(x, y, z);
+            if (value === empty && neighbor) value = neighbor(x, y, z);
+            if (value !== empty) solid[i] = 1;
+        }
+    }
+
+    // faces, plane by plane: (axis d, side, slice) -> signature per (u, v) cell of the box, -1 = none
+    interface Plane { d: number, side: number, slice: number, nu: number, nv: number, sig: Float64Array }
+    const planes = new Map<number, Plane>();
+    const size = [W - 2, H - 2, D - 2];
+    const p = [0, 0, 0];
+    const ao = [3, 3, 3, 3];
+
+    for (let n = 0; n < xs.length; n++) {
+        p[0] = xs[n]; p[1] = ys[n]; p[2] = zs[n];
+
+        const i = (p[0] - X0) + (p[1] - Y0) * W + (p[2] - Z0) * W * H;
+        const color = colorOf(values[n]);
+
+        for (let d = 0; d < 3; d++) {
+            const ud = (d + 1) % 3, vd = (d + 2) % 3;
+            const su = stride[ud], sv = stride[vd];
+
+            for (const side of SIDES) {
+                const f = i + side * stride[d]; // the cell this face looks into
+
+                if (!includeHiddenFaces && solid[f]) continue;
+
+                if (ambientOcclusion) {
+                    // as cornerOcclusion(): the eight cells around the front cell, in the face's plane
+                    const um = solid[f - su], up = solid[f + su], vm = solid[f - sv], vp = solid[f + sv];
+                    ao[0] = um && vm ? 0 : 3 - (um + vm + solid[f - su - sv]);
+                    ao[1] = up && vm ? 0 : 3 - (up + vm + solid[f + su - sv]);
+                    ao[2] = up && vp ? 0 : 3 - (up + vp + solid[f + su + sv]);
+                    ao[3] = um && vp ? 0 : 3 - (um + vp + solid[f - su + sv]);
+                }
+
+                const slice = p[d] + (side > 0 ? 1 : 0);
+                const key = planeKey(d, side, slice);
+                let plane = planes.get(key);
+
+                if (!plane) {
+                    const nu = size[ud], nv = size[vd];
+                    plane = { d, side, slice, nu, nv, sig: new Float64Array(nu * nv).fill(-1) };
+                    planes.set(key, plane);
+                }
+
+                // (a later listing of the same cell replaces the earlier one, as in the sparse path)
+                plane.sig[(p[vd] - min[vd]) * plane.nu + (p[ud] - min[ud])] = color * 256 + ao[0] * 64 + ao[1] * 16 + ao[2] * 4 + ao[3];
+            }
+        }
+    }
+
+    const mesh = new MeshData();
+    const cornerAo = [0, 0, 0, 0];
+
+    // deterministic output: planes in key order, faces row by row (v, then u)
+    for (const key of [...planes.keys()].sort((a, b) => a - b)) {
+        const { d, side, slice, nu, nv, sig } = planes.get(key)!;
+        const ud = (d + 1) % 3, vd = (d + 2) % 3;
+        const used = new Uint8Array(nu * nv);
+
+        for (let v = 0; v < nv; v++) for (let u = 0; u < nu; u++) {
+            const k = v * nu + u, s = sig[k];
+
+            if (s < 0 || used[k]) continue;
+
+            let width = 1, height = 1;
+
+            if (greedy) {
+                while (u + width < nu && sig[k + width] === s && !used[k + width]) width++;
+
+                grow: while (v + height < nv) {
+                    for (let du = 0; du < width; du++) {
+                        const kk = (v + height) * nu + u + du;
+                        if (sig[kk] !== s || used[kk]) break grow;
+                    }
+
+                    height++;
+                }
+            }
+
+            for (let dv = 0; dv < height; dv++) used.fill(1, (v + dv) * nu + u, (v + dv) * nu + u + width);
+
+            const bits = s % 256;
+            cornerAo[0] = bits >> 6; cornerAo[1] = (bits >> 4) & 3; cornerAo[2] = (bits >> 2) & 3; cornerAo[3] = bits & 3;
+
+            mesh.quad(d, side, slice, min[ud] + u, min[vd] + v, width, height, (s - bits) / 256, cornerAo, aoStrength);
+        }
+    }
+
+    return mesh;
+}
+
+const SIDES = [1, -1];
+
+/** Faces kept in hash maps: for voxels spread so far apart that their bounding box would be huge. */
+function meshSparse(
+    voxels: VoxelSource, settings: Settings,
+    xs: number[], ys: number[], zs: number[], values: number[],
+): MeshData {
+    const { empty, neighbor, includeHiddenFaces, greedy, ambientOcclusion, aoStrength, colorOf } = settings;
 
     const solid = (x: number, y: number, z: number): boolean => {
         let value = voxels.get(x, y, z);
@@ -113,21 +392,19 @@ export function buildVoxelGeometry(voxels: VoxelSource, options: BuildVoxelGeome
         return value !== empty;
     };
 
-    const colorOf = (value: number): number =>
-        palette[value] ?? options.missingColor ?? (Random.uint(value, 1) & 0xffffff);
-
     // visible faces, grouped by plane: axis d (0 = x, 1 = y, 2 = z), side (+1 / -1) and slice
     const planes = new Map<number, Map<number, Face>>();
     const p = [0, 0, 0];
 
-    voxels.forEach((x: number, y: number, z: number, value: number) => {
-        const color = colorOf(value);
+    for (let n = 0; n < xs.length; n++) {
+        const x = xs[n], y = ys[n], z = zs[n];
+        const color = colorOf(values[n]);
 
         for (let d = 0; d < 3; d++) {
             const ud = (d + 1) % 3;
             const vd = (d + 2) % 3;
 
-            for (const side of [1, -1]) {
+            for (const side of SIDES) {
                 p[0] = x; p[1] = y; p[2] = z;
                 p[d] += side; // the cell this face looks into
 
@@ -152,52 +429,9 @@ export function buildVoxelGeometry(voxels: VoxelSource, options: BuildVoxelGeome
                 plane.set(cellKey(u, v), { u, v, color, ao, sig });
             }
         }
-    });
+    }
 
-    const positions: number[] = [];
-    const normals: number[] = [];
-    const colors: number[] = [];
-    const indices: number[] = [];
-
-    const linear = new Color();
-    const corner = [0, 0, 0];
-
-    const emitQuad = (d: number, side: number, slice: number, face: Face, width: number, height: number) => {
-        const ud = (d + 1) % 3;
-        const vd = (d + 2) % 3;
-        const base = positions.length / 3;
-
-        linear.setHex(face.color); // sRGB hex -> three's (linear) working color space
-
-        const cornerOffsets = [[0, 0], [width, 0], [width, height], [0, height]];
-
-        for (let c = 0; c < 4; c++) {
-            corner[d] = slice;
-            corner[ud] = face.u + cornerOffsets[c][0];
-            corner[vd] = face.v + cornerOffsets[c][1];
-
-            positions.push(corner[0], corner[1], corner[2]);
-            normals.push(d === 0 ? side : 0, d === 1 ? side : 0, d === 2 ? side : 0);
-
-            const shade = 1 - aoStrength * (3 - face.ao[c]) / 3;
-            colors.push(linear.r * shade, linear.g * shade, linear.b * shade);
-        }
-
-        // split along the diagonal with the brighter ends, so a dark corner doesn't streak across the quad
-        const ao = face.ao;
-        const tris = ao[0] + ao[2] >= ao[1] + ao[3]
-            ? [0, 1, 2, 0, 2, 3]
-            : [0, 1, 3, 1, 2, 3];
-
-        for (let t = 0; t < 6; t += 3) {
-            // (u, v) counter-clockwise faces +d; flip the winding for -d faces
-            if (side > 0) {
-                indices.push(base + tris[t], base + tris[t + 1], base + tris[t + 2]);
-            } else {
-                indices.push(base + tris[t], base + tris[t + 2], base + tris[t + 1]);
-            }
-        }
-    };
+    const mesh = new MeshData();
 
     // deterministic output: planes and faces in a fixed order
     const keys = [...planes.keys()].sort((a, b) => a - b);
@@ -239,21 +473,11 @@ export function buildVoxelGeometry(voxels: VoxelSource, options: BuildVoxelGeome
                 }
             }
 
-            emitQuad(d, side, slice, face, width, height);
+            mesh.quad(d, side, slice, face.u, face.v, width, height, face.color, face.ao, aoStrength);
         }
     }
 
-    const geometry = options.target ?? new BufferGeometry();
-
-    geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
-    geometry.setAttribute('normal', new Float32BufferAttribute(normals, 3));
-    geometry.setAttribute('color', new Float32BufferAttribute(colors, 3));
-    geometry.setIndex(indices);
-
-    geometry.computeBoundingBox();
-    geometry.computeBoundingSphere();
-
-    return geometry;
+    return mesh;
 }
 
 // classic voxel AO: for each face corner, look at the two edge neighbours and the diagonal one in
