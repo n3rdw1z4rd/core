@@ -28,6 +28,10 @@
             "types": "./dist/smoke-ui/index.d.ts",
             "import": "./dist/smoke-ui/index.js"
         },
+        "./smoke-ui/components": {
+            "types": "./dist/smoke-ui/components/index.d.ts",
+            "import": "./dist/smoke-ui/components/index.js"
+        },
         "./smoke-ui/vite-plugin": {
             "types": "./dist/smoke-ui/vite-plugin.d.ts",
             "import": "./dist/smoke-ui/vite-plugin.js"
@@ -92,6 +96,7 @@
         "test:browser": "node scripts/test-browser.mjs",
         "test:browser:headless": "node scripts/test-browser-headless.mjs",
         "test:electron": "node scripts/test-electron.mjs",
+        "demo:components": "vite demo/components",
         "docs": "typedoc",
         "docs:watch": "typedoc --watch"
     },
@@ -128,8 +133,8 @@
         "heap-js": "^2.7.1"
     },
     "peerDependencies": {
-        "three": "^0.187.0",
-        "electron": ">=38"
+        "electron": ">=38",
+        "three": "^0.187.0"
     },
     "peerDependenciesMeta": {
         "three": {
@@ -149,7 +154,8 @@
         "tsdown": "^0.23.4",
         "tsx": "^4.23.15",
         "typedoc": "^0.28.20",
-        "typescript": "^6.0.3"
+        "typescript": "^6.0.3",
+        "vite": "^8.4.2"
     },
     "allowScripts": {
         "esbuild@0.27.2": true,

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>smoke-ui-components: docks</title>
+    <style>
+        html, body { margin: 0; height: 100%; background: #141416; }
+        #app { height: 100%; display: flex; flex-direction: column; }
+        .bar { flex: none; height: 32px; display: flex; align-items: center; gap: 12px; padding: 0 12px; color: #aaa;
+            font: 12px ui-monospace, monospace; background: #222; border-bottom: 1px solid #333; }
+        .bar button { font: inherit; }
+        .smoke-docks { flex: 1; }
+        .view { display: grid; place-items: center; color: #555; font: 14px ui-monospace, monospace;
+            background: repeating-linear-gradient(45deg, #1a1a1d 0 12px, #1d1d21 12px 24px); }
+        .filler { padding: 10px; color: #bbb; font: 12px/1.6 ui-monospace, monospace; }
+    </style>
+</head>
+<body>
+    <div id="app"></div>
+    <script type="module" src="./main.tsx"></script>
+</body>
+</html>

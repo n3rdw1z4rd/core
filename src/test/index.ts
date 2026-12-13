@@ -1,6 +1,8 @@
 import { aStarTest } from "./astar-test";
 import { runTests } from "./assert";
 import { signalTests } from "./signal-test";
+import { numbersTests } from "./components-numbers-test";
+import { windowsTests } from "./components-windows-test";
 import { inputTests } from "./input-test";
 import { fixesTests } from "./fixes-test";
 import { regressionTests } from "./regression-test";
@@ -18,7 +20,7 @@ const astar = args.indexOf('astar');
 const seedArg = astar >= 0 ? args[astar + 1] : undefined;
 const seed = seedArg === undefined ? undefined : Number(seedArg);
 
-runTests([regressionTests, signalTests, fixesTests, inputTests, worldTests, editorTests, graphTests, graphAnimationTests, graphMultiTests, graphSkipTests, graphDisableTests, builtinSourceTests, graphGroupTests, moduleKindTests, subgraphTests, desktopTests]).then(() => {
+runTests([regressionTests, signalTests, numbersTests, windowsTests, fixesTests, inputTests, worldTests, editorTests, graphTests, graphAnimationTests, graphMultiTests, graphSkipTests, graphDisableTests, builtinSourceTests, graphGroupTests, moduleKindTests, subgraphTests, desktopTests]).then(() => {
     if (astar < 0) return;
 
     if (seed !== undefined && !Number.isFinite(seed)) {

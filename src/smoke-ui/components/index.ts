@@ -1,0 +1,31 @@
+/**
+ * smoke-ui components (formerly `@n3rdw1z4rd/smoke-ui-components`): themeable controls bound to
+ * {@link Signal}s (`Panel`, `Row`, `Slider`, `Checkbox`, `Vec3Group`, `Tabs`), dialogs (`Sheet`,
+ * `ask`, `confirmBox`, `alertBox`), dockable windows (`DockHost`, `Dock`, `DockLayout`) and
+ * scroll/drag on number fields (`scrubNumbers`). Every style is a `var(--smoke-*)` token; the
+ * default theme is applied when the first component renders, and `setTheme()` changes it.
+ *
+ * Needs JSX set up: see `@n3rdw1z4rd/core/smoke-ui`.
+ *
+ * @packageDocumentation
+ * @module @n3rdw1z4rd/core/smoke-ui/components
+ */
+import type { Signal } from "../../signal";
+
+export { scrubNumbers, stepValue, wheelPixels, type ScrubOptions, type NumberLimits } from "./numbers";
+export { Tabs, type TabPage } from "./Tabs";
+export { Sheet, ask, confirmBox, alertBox, type DialogButton } from "./Sheet";
+export * from "./tokens";
+export * from "./theme";
+export { Panel } from "./Panel";
+export { Row } from "./Row";
+export { Slider } from "./Slider";
+export { Checkbox } from "./Checkbox";
+export { Vec3Group } from "./Vec3Group";
+export { Dock, DockHost } from "./Docks";
+export { DockLayout } from "./docks/layout";
+export {
+    resolve, moveWindow, resizeWindow, groupOf, findSnap, fromSpec, validate, edgeOf,
+    HOST, TITLE_HEIGHT, MIN_WIDTH, MIN_HEIGHT, SNAP_DISTANCE,
+    type DockSpec, type DockState, type Snap, type Side, type Rect, type Edges, type Dragged, type NaturalHeight,
+} from "./docks/windows";

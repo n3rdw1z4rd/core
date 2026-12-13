@@ -263,6 +263,26 @@ document.body.append(app);
 - **`onCleanup(node, fn)`** registers a cleanup for `unmount(node)` to run.
 - The runtime is at `@n3rdw1z4rd/core/jsx-runtime` (and `/jsx-dev-runtime`); TypeScript and Vite find it from `jsxImportSource`. smoke-ui is ESM-only.
 
+### Components (`@n3rdw1z4rd/core/smoke-ui/components`)
+
+Themeable controls bound to `Signal`s (formerly `@n3rdw1z4rd/smoke-ui-components`): `Panel`, `Row`, `Slider`, `Checkbox`, `Vec3Group`, `Tabs`, dialogs (`Sheet`, `ask`, `confirmBox`, `alertBox`), dockable windows (`DockHost`, `Dock`, `DockLayout`) and scroll/drag on number fields (`scrubNumbers`). Every style is a `var(--smoke-*)` token, and `setTheme()` changes them.
+
+```tsx
+import { Signal } from "@n3rdw1z4rd/core";
+import { Panel, Slider, Checkbox } from "@n3rdw1z4rd/core/smoke-ui/components";
+
+const speed = new Signal(5), paused = new Signal(false);
+
+document.body.append(
+    <Panel title="Sim">
+        <Slider label="speed" signal={speed} min={0} max={10} />
+        <Checkbox label="paused" signal={paused} />
+    </Panel>
+);
+```
+
+See [its README](src/smoke-ui/components/README.md) for theming, docks, sheets and number fields; `npm run demo:components` serves the demo pages.
+
 The optional stylesheet (reset + dark defaults) is shipped as plain CSS:
 
 ```ts
