@@ -35,6 +35,10 @@ if (desktop) {
 }
 ```
 
+## Unsaved changes
+
+A page that wants to stay, because its `beforeunload` handler calls `preventDefault()` (unsaved changes, say), gets a dialog when the window is closed or the app quit: **Leave without saving?**, with Leave and Stay. Electron itself shows nothing: it just stays, so the app couldn't be closed. Change the words with `confirmLeave: { message, detail, leave, stay }`, or pass `confirmLeave: false` for Electron's own way.
+
 ## Updating
 
 With `update` set, the app runs the newest complete build it has (one it downloaded, or the bundled one), then checks the site's `version.json`. If the site has a newer build that this app's `api` level can run, it downloads every file, checks each one's size and SHA-256, switches to it and reloads. If anything is wrong it carries on with what it has; see `desktop.log` in the app's user data folder.
