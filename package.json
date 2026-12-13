@@ -54,6 +54,10 @@
                 "default": "./dist/three.cjs"
             }
         },
+        "./engine": {
+            "types": "./dist/engine/index.d.ts",
+            "import": "./dist/engine/index.js"
+        },
         "./graph": {
             "import": {
                 "types": "./dist/graph/index.d.ts",

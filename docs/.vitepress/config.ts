@@ -37,6 +37,10 @@ const guide: DefaultTheme.SidebarItem[] = [
         ],
     },
     {
+        text: "Engine",
+        items: [{ text: "Runtime, components and projects", link: "/engine/" }],
+    },
+    {
         text: "Node graphs",
         items: [
             { text: "Graphs and evaluation", link: "/graph/" },
@@ -83,7 +87,7 @@ export default defineConfig({
     },
     themeConfig: {
         nav: [
-            { text: "Guide", link: "/guide/getting-started", activeMatch: "^/(guide|three|graph|smoke-ui|tooling)/" },
+            { text: "Guide", link: "/guide/getting-started", activeMatch: "^/(guide|three|engine|graph|smoke-ui|tooling)/" },
             { text: "API", link: "/api/@n3rdw1z4rd/core/", activeMatch: "^/api/" },
             { text: "npm", link: "https://www.npmjs.com/package/@n3rdw1z4rd/core" },
         ],
@@ -108,6 +112,7 @@ export default defineConfig({
                 { find: /^@n3rdw1z4rd\/core\/smoke-ui\/node-graph$/, replacement: src("smoke-ui/node-graph/index.ts") },
                 { find: /^@n3rdw1z4rd\/core\/smoke-ui$/, replacement: src("smoke-ui/index.ts") },
                 { find: /^@n3rdw1z4rd\/core\/three$/, replacement: src("three/index.ts") },
+                { find: /^@n3rdw1z4rd\/core\/engine$/, replacement: src("engine/index.ts") },
                 { find: /^@n3rdw1z4rd\/core\/graph$/, replacement: src("graph/index.ts") },
                 { find: /^@n3rdw1z4rd\/core$/, replacement: src("index.ts") },
             ],

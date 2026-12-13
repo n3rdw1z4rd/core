@@ -1,0 +1,119 @@
+# The engine
+
+`@n3rdw1z4rd/core/engine` runs games made of entities and components on three.js. The editor is being built on it, and an exported game runs on it. It needs `three`:
+
+```bash
+npm install three
+```
+
+<Demo name="engine" height="360px" />
+
+The cube turns while the example is in **edit mode**: `Spin` is an `ambient` script. Press **Play** and it bounces too: `Bounce` is a `play` script. Press **Stop** and it settles back.
+
+## Edit mode and play mode
+
+Every component type, and every system, has a run level:
+
+| Level | Runs in | For |
+|---|---|---|
+| `ambient` | edit and play | anything that animates or moves: animation, particles, rotators, moving platforms |
+| `play` | play only | game rules, player control, AI, physics |
+
+`runtime.setMode('play')` starts every `play` component; `setMode('edit')` stops them again.
+
+## The runtime
+
+A `Runtime` runs a `World` (see [Scenes and editors](/three/)). Components start and stop by themselves as they're added and removed, as their entities come and go, and as the mode changes.
+
+```ts
+import { Runtime, defineBuiltins } from "@n3rdw1z4rd/core/engine";
+
+const runtime = new Runtime();
+defineBuiltins(runtime);                     // Mesh, Light, Camera
+
+const cube = runtime.world.create("cube");
+runtime.world.addComponent(cube, "Mesh", { shape: "box", color: "#ff4477" });
+
+runtime.update(dt);                          // once per frame (a Player does this for you)
+```
+
+Each update reads input, runs the `fixedUpdate`s that are due (at `runtime.fixedStep`, 1/60 s by default), then every `update`, then the systems. `timeScale` speeds time up or slows it down, and `paused` stops it.
+
+A hook that throws stops that one component, and is reported once (on `runtime.on('error', …)`, or the console); the rest of the game keeps running. It gets another chance when the mode changes or its script is redefined.
+
+## Components
+
+All components have the same shape: a type with a schema of fields, a run level, and optional hooks.
+
+| Hook | Called |
+|---|---|
+| `start(entity, self, ctx)` | it begins running: added, its entity added, the scene loaded, or play began |
+| `update(entity, self, ctx)` | every update while it runs |
+| `fixedUpdate(entity, self, ctx)` | at the fixed step |
+| `changed(entity, self, ctx, field)` | a field was edited, through `world.changed(entity, 'Name', 'field')` |
+| `stop(entity, self, ctx)` | it stops running |
+
+`ctx` has `dt`, `time`, `frame`, `mode`, `world`, `runtime`, `input` (the project's actions) and `three` (Vector3, Quaternion, Euler, Color, MathUtils).
+
+### Built-in components
+
+`defineBuiltins(runtime)` defines three, all `ambient`:
+
+- **`Mesh`:** a box, sphere, cylinder, cone, capsule, torus or plane, with a colour, roughness and metalness.
+- **`Light`:** directional, point, spot, ambient or hemisphere. Directional and spot lights shine along the entity's -Z axis.
+- **`Camera`:** the game's camera, perspective or orthographic, looking along -Z. The player looks through the one marked `primary`. A 2D game is an orthographic camera.
+
+The objects they make (the three.js mesh, light, camera) are children of the entity but not entities themselves, so they aren't saved: they're rebuilt from the component when a scene loads.
+
+### Script components
+
+A script component is a plain ES module, compiled at run time:
+
+```js
+export const description = "Turns the entity around an axis.";
+export const runs = "ambient";               // or 'play', the default
+export const fields = {
+    speed: { type: "number", default: 1, step: 0.1 },
+    axis: { type: "enum", options: ["x", "y", "z"], default: "y" },
+};
+export function update(entity, self, ctx) {
+    entity.rotation[self.axis] += self.speed * ctx.dt;
+}
+```
+
+```ts
+await runtime.defineScript("Spin", source);
+```
+
+Fields use the same field types as any component schema. Defining a script again (an edit) rebuilds its components with the new fields, keeping the values they had. If the new version doesn't compile, `defineScript` throws a `ScriptError` and the old version keeps running.
+
+A script can't import other modules: three.js math comes in as `ctx.three`. Scripts run with the page's privileges, so only run projects you trust.
+
+## Projects
+
+A project is a folder:
+
+```
+project.json             name, start scene, scenes, components, settings
+scenes/main.scene.json   a scene (World.serialize())
+components/Spin.js       a script component
+```
+
+`loadProject(runtime, source)` reads `project.json`, compiles its scripts, applies its settings (background, fog, input actions) and loads the start scene. A script that doesn't compile is listed in `errors`; its components stay in the scene, as saved, but don't run.
+
+Where the files come from is a `ProjectSource`: `fetchSource(url)` for a project on a web server, `memorySource(files)` for one in memory. `newProject(name)` makes the files of a starter project: a camera, two lights, a floor and a spinning cube.
+
+## The player
+
+`createPlayer(element, source)` runs a project in a page: a canvas that fills the element, a runtime with the built-ins, the project loaded and drawn through its primary camera, in play mode.
+
+```ts
+import { createPlayer, fetchSource } from "@n3rdw1z4rd/core/engine";
+
+const player = await createPlayer(document.body, fetchSource("./my-game/"));
+player.runtime.setMode("edit");   // or pass { mode: 'edit' }
+player.stop();                    // freeze; player.start() resumes
+player.dispose();
+```
+
+This is what an exported game is: a page that calls `createPlayer` on its project.

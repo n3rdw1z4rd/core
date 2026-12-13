@@ -9,6 +9,7 @@
         "paths": {
             "@n3rdw1z4rd/core": ["../src/index.ts"],
             "@n3rdw1z4rd/core/three": ["../src/three/index.ts"],
+            "@n3rdw1z4rd/core/engine": ["../src/engine/index.ts"],
             "@n3rdw1z4rd/core/graph": ["../src/graph/index.ts"],
             "@n3rdw1z4rd/core/smoke-ui": ["../src/smoke-ui/index.ts"],
             "@n3rdw1z4rd/core/smoke-ui/components": ["../src/smoke-ui/components/index.ts"],
