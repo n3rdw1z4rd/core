@@ -1,6 +1,7 @@
 /**
  * Vite plugins: `decorators()` lowers standard (TC39) decorators such as `@field` / `@component`
- * with esbuild; `buildManifest()` writes the `version.json` the desktop app
+ * with esbuild; `packageStylesheets()` lets `<link>` tags name a package's stylesheet;
+ * `buildManifest()` writes the `version.json` the desktop app
  * (`@n3rdw1z4rd/core/electron`) updates itself from.
  *
  * Vite 8 compiles TypeScript with Oxc, which only lowers legacy `experimentalDecorators` and
@@ -24,6 +25,7 @@
 import { execSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join, relative, resolve, sep } from 'node:path';
 
 /**
@@ -186,4 +188,63 @@ export function buildManifest(options: BuildManifestOptions = {}): BuildManifest
             writeFileSync(join(outDir, 'version.json'), JSON.stringify(manifest, null, 1));
         },
     };
+}
+
+/** The part of Vite's `Plugin` {@link packageStylesheets} uses (structurally compatible: pass it to `plugins`). */
+export interface PackageStylesheetsPlugin {
+    name: string;
+    apply: 'serve';
+    configResolved(config: { root: string }): void;
+    transformIndexHtml: { order: 'pre'; handler(html: string): string };
+}
+
+/**
+ * Vite plugin: lets a `<link rel="stylesheet">` in index.html name a package's stylesheet the way
+ * an import would, without `node_modules/`:
+ *
+ * ```html
+ * <link rel="stylesheet" href="@n3rdw1z4rd/core/css/main.css" />
+ * ```
+ *
+ * Vite's build already resolves such an href and bundles the stylesheet; its dev server doesn't,
+ * so the page would get no styles. In dev, this rewrites each one to the file it resolves to (by
+ * the package's `exports`, from the project root). An href that doesn't resolve is left as it is.
+ *
+ * @category Build
+ */
+export function packageStylesheets(): PackageStylesheetsPlugin {
+    let root = process.cwd();
+    return {
+        name: 'n3rdw1z4rd:package-stylesheets',
+        apply: 'serve', // the build resolves them itself
+        configResolved(config) { root = config.root; },
+        transformIndexHtml: {
+            order: 'pre',
+            handler: (html) => rewriteStylesheetLinks(html, (spec) => {
+                try { return createRequire(join(root, 'package.json')).resolve(spec); } catch { return null; }
+            }),
+        },
+    };
+}
+
+/**
+ * `html` with the href of every `<link rel="stylesheet">` that names a package (a bare specifier,
+ * such as `@n3rdw1z4rd/core/css/main.css`) pointed at the file `resolveFile` finds for it, as a
+ * Vite dev server `/@fs/` URL. Used by {@link packageStylesheets}.
+ *
+ * @category Build
+ */
+export function rewriteStylesheetLinks(html: string, resolveFile: (spec: string) => string | null): string {
+    // a package name ("name" or "@scope/name"), then a path inside it
+    const bare = /^(?:@[\w.-]+\/)?[\w][\w.-]*\/[^?#]+\.css(?:[?#].*)?$/;
+    return html.replace(/<link\b[^>]*>/gi, (tag) => {
+        if (!/\brel\s*=\s*["']?stylesheet\b/i.test(tag)) return tag;
+        return tag.replace(/(\bhref\s*=\s*)(["'])([^"']*)\2/i, (attr, before: string, quote: string, href: string) => {
+            if (!bare.test(href)) return attr;
+            const file = resolveFile(href.replace(/[?#].*$/, ''));
+            if (!file) return attr;
+            const path = file.replace(/\\/g, '/');
+            return `${before}${quote}/@fs${path.startsWith('/') ? '' : '/'}${path}${quote}`;
+        });
+    });
 }
