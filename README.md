@@ -285,7 +285,7 @@ See [its README](src/smoke-ui/components/README.md) for theming, docks, sheets a
 
 ### Node graph editor (`@n3rdw1z4rd/core/smoke-ui/node-graph`)
 
-The editor for `@n3rdw1z4rd/core/graph` documents (formerly `@n3rdw1z4rd/smoke-ui-node-graph`): nodes as DOM, wires as SVG, inline widgets, selection, groups, subgraphs, a code editor for every node, undo / redo, autosave, and evaluation in a Web Worker (`@n3rdw1z4rd/core/smoke-ui/node-graph/worker`). Its stylesheet is `@n3rdw1z4rd/core/css/node-graph.css`. The code editor is CodeMirror, an optional peer dependency: install `codemirror`, `@codemirror/lang-javascript`, `@codemirror/theme-one-dark` and `@codemirror/view` to use it. See [its README](src/smoke-ui/node-graph/README.md).
+The editor for `@n3rdw1z4rd/core/graph` documents (formerly `@n3rdw1z4rd/smoke-ui-node-graph`): nodes as DOM, wires as SVG, inline widgets, selection, groups, subgraphs, a code editor for every node, undo / redo, autosave, and evaluation in a Web Worker (`@n3rdw1z4rd/core/smoke-ui/node-graph/worker`). Its stylesheet is `@n3rdw1z4rd/core/css/node-graph.css`. Its code panel uses CodeMirror, an optional peer dependency: install `codemirror`, `@codemirror/lang-javascript`, `@codemirror/theme-one-dark` and `@codemirror/view` to edit node code (the rest of the editor works without them). See [its README](src/smoke-ui/node-graph/README.md).
 
 The optional stylesheet (reset + dark defaults) is shipped as plain CSS:
 

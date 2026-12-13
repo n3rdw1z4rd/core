@@ -201,12 +201,21 @@ export async function openScriptPanel(opts: { type?: string; nodeId?: string } =
     });
     (document.querySelector('.graph-app') ?? document.body).append(panel);
 
-    const [{ EditorView, basicSetup }, { javascript }, { oneDark }, { keymap }] = await Promise.all([
-        import('codemirror'),
-        import('@codemirror/lang-javascript'),
-        import('@codemirror/theme-one-dark'),
-        import('@codemirror/view'),
-    ]);
+    let codemirror;
+    try {
+        // CodeMirror is an optional peer dependency of core: only apps that open this panel need it
+        codemirror = await Promise.all([
+            import('codemirror'),
+            import('@codemirror/lang-javascript'),
+            import('@codemirror/theme-one-dark'),
+            import('@codemirror/view'),
+        ]);
+    } catch (error) {
+        console.error(error);
+        host.textContent = 'The code editor needs CodeMirror: npm install codemirror @codemirror/lang-javascript @codemirror/theme-one-dark @codemirror/view';
+        return;
+    }
+    const [{ EditorView, basicSetup }, { javascript }, { oneDark }, { keymap }] = codemirror;
     if (!panel) return; // closed while loading
     host.textContent = '';
     view = new EditorView({

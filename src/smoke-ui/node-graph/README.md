@@ -6,7 +6,7 @@ A node graph editor for smoke-ui (core's JSX runtime), built on [`@n3rdw1z4rd/co
 npm install @n3rdw1z4rd/core codemirror @codemirror/lang-javascript @codemirror/theme-one-dark @codemirror/view
 ```
 
-The code editor is CodeMirror, an optional peer dependency of core: install it when you use the node graph. It is only loaded when a code panel opens. Your app doesn't need JSX set up to use it: the editor is plain function calls.
+The code panel (✎ on a node) uses CodeMirror, an optional peer dependency of core. It's only loaded when a code panel opens: without it, the rest of the editor works and the panel says what to install. Your app doesn't need JSX set up to use it: the editor is plain function calls.
 
 ## Quick start
 
