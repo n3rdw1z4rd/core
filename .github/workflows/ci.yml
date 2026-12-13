@@ -27,12 +27,14 @@ jobs:
         run: npx tsc --noEmit -p .
       - name: Type-check the docs' examples
         run: npx tsc -p docs
+      - name: Type-check the editor app
+        run: npx tsc -p apps/editor
       - name: Node tests
         run: npm test
       - name: Build
         run: npm run build
-      - name: Build the editor app
-        run: npm run editor:build
+      - name: Build the editor app, and stage its desktop app
+        run: npm run editor:build && npm run editor:desktop
       - name: Browser tests
         # headless Chrome, which GitHub's Ubuntu runners come with
         run: npm run test:browser:headless

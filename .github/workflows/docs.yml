@@ -1,5 +1,6 @@
-# Builds the docs site (VitePress, with the API reference from TypeDoc) and publishes it to
-# GitHub Pages: https://n3rdw1z4rd.github.io/core/
+# Builds the docs site (VitePress, with the API reference from TypeDoc) and the web editor, and
+# publishes them to GitHub Pages: https://n3rdw1z4rd.github.io/core/ and .../core/editor/ (which the
+# desktop editor also updates itself from).
 # Pages must be set to deploy from GitHub Actions: Settings → Pages → Source: GitHub Actions.
 name: docs
 
@@ -31,6 +32,10 @@ jobs:
       - run: npm ci
       - run: npx tsc -p docs # the examples type-check against the source
       - run: npm run docs:build
+      - name: The web editor, at /core/editor/
+        run: npm run editor:build
+        env:
+          EDITOR_OUT: ${{ github.workspace }}/docs/.vitepress/dist/editor
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:

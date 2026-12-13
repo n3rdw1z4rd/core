@@ -2,17 +2,27 @@
 
 The game editor is built on the engine: the game runs full size, with a few panels on top. Pick an entity and the inspector slides out over half the screen, while the camera frames the entity in the other half.
 
-It's in core's repository as `apps/editor`. To run it from a clone:
-
-```bash
-npm run editor
-```
-
-Then open the address it prints (`http://localhost:5173/`). **Try the sample** opens a project kept in memory; save it to a folder (or the browser's storage) to keep it.
+**[Open the editor](https://n3rdw1z4rd.github.io/core/editor/)** in your browser: nothing to install. **Try the sample** opens a project kept in memory; save it to a folder (or the browser's storage) to keep it.
 
 ::: info Still being built
-This is milestone 2 of the [design](https://github.com/n3rdw1z4rd/core/blob/main/src/engine/DESIGN.md). The web build on this site and the desktop app come next.
+This is milestone 2 of the [design](https://github.com/n3rdw1z4rd/core/blob/main/src/engine/DESIGN.md).
 :::
+
+## The desktop app
+
+The same editor as a desktop app (Windows, macOS and Linux): projects are folders on disk, and it reopens the last one at start. It updates itself from the web editor above, so it's always the version published there. Installers come from the **editor desktop** workflow in core's repository (Actions → editor desktop → Run workflow), as artifacts of the run. The macOS build isn't signed: open it the first time with right-click → Open.
+
+## From a clone
+
+The editor app is `apps/editor` in core's repository:
+
+```bash
+npm run editor            # the web editor, served with live reload
+npm run editor:build      # the web build -> apps/editor/dist
+npm run editor:desktop    # the desktop app, staged -> apps/editor/desktop/stage
+```
+
+`npx electron apps/editor/desktop/stage --no-update` runs the staged desktop app (`--no-update` keeps it on the build you just made). `npm run editor:desktop -- --package` also makes an installer for the system you're on, in `apps/editor/desktop/out`.
 
 ## Edit and play
 

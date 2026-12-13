@@ -9,3 +9,5 @@ docs/.vitepress/cache
 target
 docs/public/playground
 apps/editor/dist
+apps/editor/desktop/stage
+apps/editor/desktop/out
