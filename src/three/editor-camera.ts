@@ -9,9 +9,9 @@ export interface ViewInsets {
 }
 
 /**
- * An editor viewport camera: orthographic or perspective, with pan, zoom-at-cursor, orbit
- * and fit-to-bounds, and conversions between screen (CSS px, relative to the canvas) and
- * world coordinates.
+ * An editor viewport camera: orthographic or perspective, with pan, zoom-at-cursor, orbit,
+ * fly mode (look around and move, as in a game), fit-to-bounds and framing, and conversions
+ * between screen (CSS px, relative to the canvas) and world coordinates.
  *
  * Both projections share one rig — a `target` the camera looks at, `yaw`/`pitch` around it,
  * and a `zoom` in screen px per world unit at the target — so switching projection keeps the
@@ -186,6 +186,68 @@ export class EditorCamera {
         if (anchor) this.target.sub(anchor).multiplyScalar(1 / f).add(anchor);
         this.zoom = next;
         this.update();
+    }
+
+    /* ── fly mode ──────────────────────────────────────────────── */
+
+    /**
+     * Where the eye is: the perspective camera's position, `distance` from the target. In fly
+     * mode this is what moves; the target stays `distance` ahead of it.
+     */
+    get eye(): Vector3 {
+        return this.perspective.position.clone();
+    }
+
+    /** The direction the view looks in (unit length). */
+    get forward(): Vector3 {
+        return this.camera.getWorldDirection(new Vector3());
+    }
+
+    /**
+     * Turns the view around the eye by a screen-space delta, as in a first-person game: the eye
+     * stays put and the target swings around it (where {@link EditorCamera.rotate} orbits the
+     * target). Positive `dx` turns right, positive `dy` looks down. No-op while `orbit` is false.
+     */
+    look(dx: number, dy: number, speed = 0.003): void {
+        if (!this.orbit) return;
+        const eye = this.eye;
+        const distance = this.distance;
+        this.yaw -= dx * speed;
+        this.pitch += dy * speed;
+        this.update(); // clamps pitch; moves the eye, which is put back next
+        const back = this.perspective.position.clone().sub(this.target).normalize();
+        this.target.copy(eye).addScaledVector(back, -distance);
+        this.update();
+    }
+
+    /**
+     * Moves the eye and the target together, in world units: `forward` along the view direction,
+     * `right` across it, `up` along world +Y. For WASD flying, call it each frame with the keys
+     * held times a speed times `dt`. In an orthographic view, `forward` only moves the clipping
+     * range: the picture doesn't change; use {@link EditorCamera.zoomAt} to get closer.
+     */
+    fly(forward: number, right: number, up = 0): void {
+        const f = this.forward;
+        const r = new Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0).normalize();
+        this.target.addScaledVector(f, forward).addScaledVector(r, right);
+        this.target.y += up;
+        this.update();
+    }
+
+    /**
+     * Frames a sphere (e.g. an object's bounding sphere) inside the view, keeping clear of
+     * `insets` (screen edges covered by UI) and leaving `margin` CSS px. Keeps yaw/pitch: the
+     * camera looks at the sphere's centre, from where it was looking. With an inset covering half
+     * the screen, the sphere is centred in the other half.
+     */
+    frameSphere(center: Vector3, radius: number, insets: ViewInsets = { l: 0, r: 0, t: 0, b: 0 }, margin = 48, maxZoom = this.maxZoom): void {
+        const viewW = Math.max(1, this.width - insets.l - insets.r - margin * 2);
+        const viewH = Math.max(1, this.height - insets.t - insets.b - margin * 2);
+        const r = Math.max(1e-6, radius);
+        this.zoom = MathUtils.clamp(Math.min(viewW, viewH) / (2 * r), this.minZoom, Math.min(maxZoom, this.maxZoom));
+        this.target.copy(center);
+        this.update();
+        this.pan((insets.l - insets.r) / 2, (insets.t - insets.b) / 2);
     }
 
     /**
