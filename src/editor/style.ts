@@ -90,6 +90,27 @@ export const EDITOR_CSS = /* css */ `
 .editor-start .editor-primary { background: var(--smoke-accent); color: #fff; border-color: transparent; font-weight: 600; }
 .editor-recent { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .editor-recent button { width: 100%; display: flex; justify-content: space-between; gap: 8px; }
+.editor-settings-page { padding-top: var(--smoke-spacing-md); min-height: 320px; }
+.editor-settings-page .editor-text { max-width: 18em; }
+.editor-button {
+    padding: 4px 10px; cursor: pointer; font: inherit; color: var(--smoke-fg);
+    background: var(--smoke-bg-elevated); border: 1px solid var(--smoke-border); border-radius: var(--smoke-radius-sm);
+}
+.editor-button:hover { border-color: var(--smoke-accent); }
+.editor-capturing { border-color: var(--smoke-accent); color: var(--smoke-accent); }
+.editor-actions { display: grid; gap: var(--smoke-spacing-sm); margin-bottom: var(--smoke-spacing-md); }
+.editor-action { padding: var(--smoke-spacing-sm); border: 1px solid var(--smoke-border); border-radius: var(--smoke-radius-sm); }
+.editor-action-head { display: flex; gap: var(--smoke-spacing-sm); align-items: center; }
+.editor-action-head .editor-text { font-weight: 600; }
+.editor-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: var(--smoke-spacing-sm) 0; }
+.editor-chip {
+    display: inline-flex; align-items: center; gap: 2px; padding: 2px 4px 2px 8px;
+    background: var(--smoke-bg-elevated); border: 1px solid var(--smoke-border); border-radius: 10px;
+}
+.editor-chip button { background: none; border: 0; color: var(--smoke-fg-muted); cursor: pointer; font: inherit; padding: 0 4px; }
+.editor-chip button:hover { color: var(--smoke-danger); }
+.editor-action-options { display: flex; flex-wrap: wrap; gap: var(--smoke-spacing-md); align-items: center; }
+.editor-settings-button { font-size: 17px; }
 @media (max-width: 800px) {
     .editor { --editor-panel-w: 180px; }
     .editor-status-hint { display: none; }

@@ -39,6 +39,12 @@ export class Viewport {
     readonly gameView = new Signal(false);
     /** fly speed, world units per second */
     readonly flySpeed = new Signal(6);
+    /** mouse-look speed, 1 normal */
+    readonly lookSensitivity = new Signal(1);
+    /** mouse-look up and down reversed */
+    readonly invertY = new Signal(false);
+    /** show the ground grid */
+    readonly showGrid = new Signal(true);
     /** screen edges covered by panels, CSS px: framing keeps clear of them */
     insets: ViewInsets = { l: 0, r: 0, t: 0, b: 0 };
 
@@ -139,12 +145,17 @@ export class Viewport {
         const r = this.renderer;
         const settings = this.session.project.get()?.doc.settings;
         r.shadowMap.enabled = settings?.shadows ?? true;
+        const ratio = Math.min(devicePixelRatio, settings?.maxPixelRatio ?? 2);
+        if (r.getPixelRatio() !== ratio) {
+            r.setPixelRatio(ratio);
+            r.setSize(this.width, this.height, false);
+        }
         const cam = this.camera();
         const editing = cam === this.view.camera;
         r.clear();
         r.render(this.session.world.root, cam);
         if (!editing) return;
-        r.render(this.grid, cam);
+        if (this.showGrid.get()) r.render(this.grid, cam);
         r.clearDepth();
         this.syncOverlay();
         r.render(this.overlay, cam);
@@ -300,7 +311,7 @@ export class Viewport {
         const onMove = (e: PointerEvent) => {
             if (!down) return;
             moved += Math.abs(e.movementX) + Math.abs(e.movementY);
-            if (down.button === 2) this.view.look(e.movementX, e.movementY);
+            if (down.button === 2) this.view.look(e.movementX, e.movementY * (this.invertY.get() ? -1 : 1), 0.003 * this.lookSensitivity.get());
             else if (down.button === 1) this.view.pan(e.movementX, e.movementY);
             else if (down.button === 0 && down.alt) this.view.rotate(e.movementX, e.movementY);
             else return;

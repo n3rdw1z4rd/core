@@ -177,6 +177,34 @@ export const editorSessionTests: TestSuite = {
         assert.ok(!s.runtime.isRunning(cube, 'Rise'));
     },
 
+    async 'session: undoing back to the saved state is saved again; settings changes count'() {
+        const { s, uuid } = await opened();
+        s.setField(uuid, 'Mesh', 'color', '#123456');
+        assert.ok(s.dirty.get());
+        s.undo();
+        assert.ok(!s.dirty.get(), 'back where it was opened');
+        s.redo();
+        assert.ok(s.dirty.get());
+
+        const target = memoryStore({}, 'Saved');
+        (target as any).kind = 'browser';
+        await s.saveTo(target, 'Saved');
+        assert.ok(!s.dirty.get());
+        s.setField(uuid, 'Mesh', 'color', '#222222'); // a quick edit after saving doesn't merge into the saved one
+        s.undo();
+        assert.ok(!s.dirty.get(), 'back to the save');
+        s.undo();
+        assert.ok(s.dirty.get(), 'before the save');
+        s.redo();
+
+        s.updateProject((d) => ({ ...d, settings: { ...d.settings, background: '#010203' } }));
+        assert.ok(s.dirty.get());
+        assert.equal('#' + (s.world.root as any).background.getHexString(), '#010203');
+        await s.save();
+        assert.ok(!s.dirty.get());
+        assert.equal(JSON.parse(target.files['project.json']).settings.background, '#010203');
+    },
+
     async 'session: save writes the project; a memory-only project needs saving somewhere'() {
         const { s, uuid } = await opened();
         s.setField(uuid, 'Mesh', 'color', '#123456');

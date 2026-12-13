@@ -1,7 +1,7 @@
 // The editor, mounted in a real page: selection, the inspector, the gizmo's undoable moves,
 // play and stop, and picking in the viewport.
 import { assert, type TestSuite } from '../assert';
-import { createEditor, memoryStore, type Editor } from '../../editor';
+import { captureBinding, createEditor, loadPrefs, memoryStore, openSettings, type Editor } from '../../editor';
 import { newProject } from '../../engine';
 
 async function mount(): Promise<{ editor: Editor; host: HTMLElement; done: () => void }> {
@@ -115,5 +115,57 @@ export const editorTests: TestSuite = {
         } finally {
             done();
         }
+    },
+
+    async 'settings: project settings apply at once; editor settings are kept'() {
+        const { editor, done } = await mount();
+        const s = editor.session;
+        let sheet: HTMLDialogElement | null = null;
+        try {
+            sheet = openSettings(s, editor.viewport, 'rendering');
+            assert.ok(sheet.open);
+            const bg = sheet.querySelector<HTMLInputElement>('[aria-label=Background]')!;
+            bg.value = '#204060';
+            bg.dispatchEvent(new Event('input', { bubbles: true }));
+            assert.equal(s.project.get()!.doc.settings.background, '#204060');
+            assert.equal('#' + (s.world.root as any).background.getHexString(), '#204060');
+            assert.ok(s.dirty.get());
+
+            // the input map: add an action, its bindings reach the game's input
+            (sheet.querySelector('[role=tab]:nth-child(4)') as HTMLElement).click();
+            const add = [...sheet.querySelectorAll('button')].find((b) => b.textContent === '+ Add action')!;
+            add.click();
+            const names = Object.keys(s.project.get()!.doc.settings.input);
+            assert.ok(names.includes('action1'), names.join());
+
+            // editor settings: saved for next time (where the page may keep any: not the headless
+            // runner's blank page)
+            let storage = true;
+            try { localStorage.setItem('probe', '1'); } catch { storage = false; }
+            editor.viewport.flySpeed.set(12.5);
+            await new Promise((r) => setTimeout(r, 300));
+            if (storage) assert.equal(loadPrefs().flySpeed, 12.5);
+            else assert.equal(loadPrefs().flySpeed, 6); // the defaults, and no error
+        } finally {
+            sheet?.close();
+            editor.viewport.flySpeed.set(6);
+            await new Promise((r) => setTimeout(r, 300));
+            done();
+        }
+    },
+
+    async 'settings: capturing a binding takes the next key, and Escape cancels'() {
+        const key = (code: string, type = 'keydown') => window.dispatchEvent(new KeyboardEvent(type, { code, key: code, bubbles: true }));
+        let pending = captureBinding();
+        await new Promise((r) => setTimeout(r, 20));
+        key('KeyJ');
+        key('KeyJ', 'keyup');
+        assert.deepEqual(await pending, { type: 'key', code: 'KeyJ' });
+
+        pending = captureBinding();
+        await new Promise((r) => setTimeout(r, 20));
+        key('Escape');
+        key('Escape', 'keyup');
+        assert.equal(await pending, null);
     },
 };
