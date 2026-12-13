@@ -469,8 +469,10 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
         if (k === 'c' && session.mode.get() === 'edit') return run(() => viewport.gameView.set(!viewport.gameView.get()));
     };
     addEventListener('keydown', onKey);
+    // the browser asks before leaving with unsaved changes; not for the sample (a project only in
+    // memory), which is there to try things on and isn't kept anyway
     const beforeUnload = (e: BeforeUnloadEvent) => {
-        if (session.dirty.get()) e.preventDefault();
+        if (session.dirty.get() && session.project.get()?.store.kind !== 'memory') e.preventDefault();
     };
     addEventListener('beforeunload', beforeUnload);
 
