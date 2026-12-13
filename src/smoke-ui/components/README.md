@@ -11,8 +11,8 @@ Formerly `@n3rdw1z4rd/smoke-ui-components`.
 npm install @n3rdw1z4rd/core
 ```
 
-Your project needs JSX set up for these components to render: see
-"JSX and UI" in [core's README](../../../README.md).
+To write them as JSX (as below), set up JSX: see "JSX and UI" in
+[core's README](../../../README.md).
 
 ## Usage
 

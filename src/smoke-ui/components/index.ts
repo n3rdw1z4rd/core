@@ -5,7 +5,7 @@
  * scroll/drag on number fields (`scrubNumbers`). Every style is a `var(--smoke-*)` token; the
  * default theme is applied when the first component renders, and `setTheme()` changes it.
  *
- * Needs JSX set up: see `@n3rdw1z4rd/core/smoke-ui`.
+ * To write them as JSX, set up JSX: see `@n3rdw1z4rd/core/smoke-ui`.
  *
  * @packageDocumentation
  * @module @n3rdw1z4rd/core/smoke-ui/components
