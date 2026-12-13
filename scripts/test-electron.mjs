@@ -4,7 +4,7 @@
 //   xvfb-run -a npm run test:electron
 //
 // Checks: the build loads from app://, window.desktop answers, nothing outside the build (or another host) is served,
-// navigating away is refused, localStorage survives a restart, and updating: a tampered build on the site is refused,
+// navigating away is refused, localStorage survives a restart, unsaved changes ask before closing, and updating: a tampered build on the site is refused,
 // a good one is downloaded, checked and reloaded into (with its note), runs straight away next time, and --bundled
 // runs the bundled one.
 import { createHash } from 'node:crypto';
@@ -185,6 +185,28 @@ createDesktopApp({ title: 'Core Electron Test', root: require('node:path').join(
         check('loads, with the preload found', await page.evaluate(() => window.build) === 'v1' && (await page.evaluate(() => window.desktop.version())).build === '1.0.0-test');
         check('same origin, so the same localStorage', await page.evaluate(() => localStorage.getItem('saved')) === 'kept');
         await electron.close();
+    }
+
+    console.log('a page with unsaved changes: closing asks (Electron would just stay)');
+    {
+        const { electron, page } = await launch('--no-update');
+        await page.evaluate(() => addEventListener('beforeunload', (e) => e.preventDefault()));
+        await page.click('body'); // (a page may only hold the window after the user did something in it)
+        let exited = false;
+        electron.process().on('exit', () => { exited = true; });
+        // the dialog, answered from here: the first time Stay, then Leave
+        await electron.evaluate(({ dialog }) => {
+            globalThis.asked = [];
+            dialog.showMessageBoxSync = (_win, o) => (globalThis.asked.push(o.message), globalThis.asked.length === 1 ? 1 : 0);
+        });
+        await electron.evaluate(({ app }) => app.quit());
+        await new Promise((r) => setTimeout(r, 1500));
+        check('Stay keeps it open', !exited);
+        check('it asked', JSON.stringify(await electron.evaluate(() => globalThis.asked)) === JSON.stringify(['Leave without saving?']));
+        await electron.evaluate(({ app }) => app.quit()).catch(() => {});
+        await new Promise((r) => setTimeout(r, 2500));
+        check('Leave quits', exited);
+        if (!exited) electron.process().kill('SIGKILL');
     }
 } catch (e) {
     failed++;

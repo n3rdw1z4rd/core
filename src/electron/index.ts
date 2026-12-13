@@ -23,7 +23,7 @@
  * @packageDocumentation
  * @module @n3rdw1z4rd/core/electron
  */
-import { app, BrowserWindow, ipcMain, Menu, net, protocol, session, shell, type MenuItemConstructorOptions } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, session, shell, type MenuItemConstructorOptions } from 'electron';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -64,6 +64,13 @@ export interface DesktopAppOptions {
     menu?: MenuItemConstructorOptions[] | null,
     /** links out of the app: `'browser'` (default) opens https links in the user's browser, `'deny'` opens nothing */
     links?: 'browser' | 'deny',
+    /**
+     * What's asked when the page wants to stay (its `beforeunload` handler calls
+     * `preventDefault()`, e.g. for unsaved changes) and the window is closed or the app quit.
+     * Electron shows no dialog of its own, it just stays, so the app can't be closed; this asks,
+     * with Leave and Stay buttons. `false` keeps Electron's way. Default: "Leave without saving?"
+     */
+    confirmLeave?: false | { title?: string, message?: string, detail?: string, leave?: string, stay?: string },
     /** draw WebGL in software (SwiftShader) where Chromium finds no usable graphics card, rather than not at all. Default true */
     softwareWebGL?: boolean,
     /** the site the page is told about (`desktop.site`); default `update.site` */
@@ -265,6 +272,24 @@ export function createDesktopApp(options: DesktopAppOptions): DesktopApp {
         w.webContents.on('will-navigate', (e, url) => {
             if (!url.startsWith(`${origin}/`)) e.preventDefault();
         });
+
+        // the page wants to stay (unsaved changes): ask, as a browser would, instead of quietly
+        // refusing to close or quit. preventDefault() here means "leave anyway"
+        if (options.confirmLeave !== false) {
+            const ask = options.confirmLeave ?? {};
+            w.webContents.on('will-prevent-unload', (e) => {
+                const choice = dialog.showMessageBoxSync(w, {
+                    type: 'question',
+                    title: ask.title ?? title,
+                    message: ask.message ?? 'Leave without saving?',
+                    detail: ask.detail ?? 'Changes you made may not be saved.',
+                    buttons: [ask.leave ?? 'Leave', ask.stay ?? 'Stay'],
+                    defaultId: 1,
+                    cancelId: 1,
+                });
+                if (choice === 0) e.preventDefault();
+            });
+        }
 
         void w.loadURL(`${origin}/index.html`);
 
