@@ -60,8 +60,25 @@ export const desktopTests: TestSuite = {
         assert.ok(isUpdateSite('http://localhost:3000'));
         assert.ok(isUpdateSite('http://127.0.0.1'));
         assert.ok(!isUpdateSite('http://example.com'));
-        assert.ok(!isUpdateSite('https://example.com/path'));
+        assert.ok(isUpdateSite('https://example.github.io/core/editor'));
+        assert.ok(isUpdateSite('https://example.com:8443/a/b-c_d.e'));
+        assert.ok(isUpdateSite('http://localhost:3000/builds'));
+        assert.ok(!isUpdateSite('https://example.com/path/'));
+        assert.ok(!isUpdateSite('https://example.com//path'));
+        assert.ok(!isUpdateSite('https://example.com/path?x=1'));
+        assert.ok(!isUpdateSite('https://example.com/path#x'));
+        assert.ok(!isUpdateSite('http://example.com/path'));
+        assert.ok(!isUpdateSite('http://localhost.example.com'));
         assert.ok(!isUpdateSite(''));
+    },
+
+    async 'desktop updater: a site with a path (a GitHub Pages project site)'() {
+        const { bundledDir, store, current } = fixture();
+        const files = remoteBuild('1.1.0-bbbbbbb', '2026-02-01T00:00:00.000Z', { 'index.html': 'v2', 'assets/app.js': 'x' });
+        const s = site(Object.fromEntries(Object.entries(files).map(([k, v]) => [`core/editor/${k}`, v])));
+        const result = await downloadUpdate({ site: 'https://example.github.io/core/editor', store, current, bundledDir, api: 1, fetch: s.fetch });
+        assert.deepEqual(result, { status: 'updated', version: '1.1.0-bbbbbbb' });
+        assert.deepEqual(s.requests, ['core/editor/version.json', 'core/editor/index.html', 'core/editor/assets/app.js']);
     },
 
     'desktop updater: pickBuild runs the newest complete, compatible build'() {
