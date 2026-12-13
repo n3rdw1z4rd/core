@@ -1,6 +1,7 @@
 /**
  * smoke-ui components (formerly `@n3rdw1z4rd/smoke-ui-components`): themeable controls bound to
- * {@link Signal}s (`Panel`, `Row`, `Slider`, `Checkbox`, `Vec3Group`, `Tabs`), dialogs (`Sheet`,
+ * {@link Signal}s (`Panel`, `Row`, `Slider`, `Checkbox`, `Toggle`, `Choices`, `NumberField`,
+ * `SeedField`, `Button`, `Stat`, `Section`, `Vec3Group`, `Tabs`, `visibleWhen`), dialogs (`Sheet`,
  * `ask`, `confirmBox`, `alertBox`), dockable windows (`DockHost`, `Dock`, `DockLayout`) and
  * scroll/drag on number fields (`scrubNumbers`). Every style is a `var(--smoke-*)` token; the
  * default theme is applied when the first component renders, and `setTheme()` changes it.
@@ -20,6 +21,14 @@ export * from "./theme";
 export { Panel } from "./Panel";
 export { Row } from "./Row";
 export { Slider } from "./Slider";
+export { Button } from "./Button";
+export { Choices, type ChoiceOption } from "./Choices";
+export { NumberField } from "./NumberField";
+export { SeedField } from "./SeedField";
+export { Section } from "./Section";
+export { Stat } from "./Stat";
+export { Toggle } from "./Toggle";
+export { visibleWhen } from "./visibility";
 export { Checkbox } from "./Checkbox";
 export { Vec3Group } from "./Vec3Group";
 export { Dock, DockHost } from "./Docks";

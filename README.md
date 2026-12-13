@@ -265,7 +265,7 @@ document.body.append(app);
 
 ### Components (`@n3rdw1z4rd/core/smoke-ui/components`)
 
-Themeable controls bound to `Signal`s (formerly `@n3rdw1z4rd/smoke-ui-components`): `Panel`, `Row`, `Slider`, `Checkbox`, `Vec3Group`, `Tabs`, dialogs (`Sheet`, `ask`, `confirmBox`, `alertBox`), dockable windows (`DockHost`, `Dock`, `DockLayout`) and scroll/drag on number fields (`scrubNumbers`). Every style is a `var(--smoke-*)` token, and `setTheme()` changes them.
+Themeable controls bound to `Signal`s (formerly `@n3rdw1z4rd/smoke-ui-components`): `Panel`, `Row`, `Slider`, `Checkbox`, `Toggle`, `Choices`, `NumberField`, `SeedField`, `Button`, `Stat`, `Section`, `Vec3Group`, `Tabs`, dialogs (`Sheet`, `ask`, `confirmBox`, `alertBox`), dockable windows (`DockHost`, `Dock`, `DockLayout`) and scroll/drag on number fields (`scrubNumbers`). Every style is a `var(--smoke-*)` token, and `setTheme()` changes them.
 
 ```tsx
 import { Signal } from "@n3rdw1z4rd/core";

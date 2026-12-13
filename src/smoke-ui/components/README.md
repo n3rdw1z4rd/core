@@ -100,11 +100,35 @@ setTheme({ accent: "#22cc88" }, someContainerElement);
 
 - **`Panel({ title, children })`** — a titled container.
 - **`Row({ label, children })`** — a label + control row, used inside `Panel`.
-- **`Slider({ label, signal, min, max, step? })`** — a range input bound to
-  a `Signal<number>`.
+- **`Slider({ label, signal, min, max, step?, format? })`** — a range input
+  bound to a `Signal<number>`, with a readout: `format` says how to show the
+  value (`(v) => v.toFixed(2)`; default `String`). The range stretches to fill
+  its row.
 - **`Checkbox({ label, signal })`** — a checkbox bound to a `Signal<boolean>`.
+- **`Toggle({ label, signal })`** — the same as an on/off switch
+  (`role="switch"`).
+- **`Choices({ label?, signal, options })`** — a segmented control, one of N:
+  `options` is `{ value, label, title? }[]`. A `radiogroup`: arrow keys, Home
+  and End move the choice. Without `label` it's the buttons alone.
+- **`NumberField({ label, signal, min?, max?, step?, width? })`** — a number
+  input that commits on Enter or blur, kept within `min` and `max`; anything
+  that isn't a number puts the old value back. Works with `scrubNumbers()`.
+- **`SeedField({ signal, label? })`** — a whole-number seed field with a 🎲
+  button that picks a random seed.
+- **`Button({ onClick, children, title?, primary?, disabled? })`** —
+  `primary` fills it with the accent color; `disabled` is a
+  `Signal<boolean>`.
+- **`Stat({ label, value, color? })`** — a read-only label and value (a
+  `Signal` or a plain string or number), like lil-gui's `.listen()`.
+- **`Section({ title, open?, children })`** — a titled group that folds up
+  (a `<details>`), for inside a `Panel`, like a lil-gui folder.
 - **`Vec3Group({ title, x, y, z, min, max, step? })`** — three `Slider`s for
   x/y/z, e.g. for position/rotation/scale.
+- **`visibleWhen(condition, display = "block")`** — smoke-ui has no
+  conditional rendering, so show and hide by binding `display`:
+  `style={{ display: visibleWhen(advanced) }}`.
+
+`npm run demo:components` then `/controls.html` has them all in one panel.
 
 ## Docks
 
@@ -222,3 +246,8 @@ scrubNumbers(); // every <input type="number"> on the page, now and added later
   dust), tested on its own.
 
 `npm run demo:components` then `/numbers.html` has a few to try.
+
+## More to come
+
+[CONSOLIDATION.md](CONSOLIDATION.md) lists the components the apps built for themselves that
+belong here, and what's left to move.
