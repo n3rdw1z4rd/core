@@ -18,6 +18,54 @@ function view(projection: 'orthographic' | 'perspective' = 'orthographic') {
 }
 
 export const editorTests: TestSuite = {
+    'EditorCamera: look turns the view around the eye, not the target'() {
+        const v = view('perspective');
+        v.pitch = 0.2;
+        v.update();
+        const eye = v.eye;
+        const before = v.forward;
+        v.look(100, 0);
+        const e2 = v.eye;
+        near(e2.x, eye.x, 1e-6); near(e2.y, eye.y, 1e-6); near(e2.z, eye.z, 1e-6);
+        assert.ok(v.forward.x > before.x + 0.1, 'turned right');
+        near(v.target.distanceTo(e2), v.distance, 1e-6);
+        v.look(0, 100);
+        assert.ok(v.forward.y < before.y - 0.1, 'looks further down');
+        // pitch is still clamped
+        v.look(0, 1e6);
+        assert.ok(v.pitch <= v.maxPitch + 1e-9);
+        // no orbit: no looking around
+        const flat = view('perspective');
+        flat.orbit = false;
+        flat.update();
+        flat.look(100, 100);
+        near(flat.yaw, 0); near(flat.pitch, 0);
+    },
+
+    'EditorCamera: fly moves the eye and the target together, along the view'() {
+        const v = view('perspective'); // yaw 0: looking along -Z
+        const eye = v.eye;
+        const target = v.target.clone();
+        v.fly(5, 0);
+        near(v.eye.z, eye.z - 5, 1e-6);
+        near(v.target.z, target.z - 5, 1e-6);
+        v.fly(0, 2, 3);
+        near(v.eye.x, eye.x + 2, 1e-6);
+        near(v.eye.y, eye.y + 3, 1e-6);
+        near(v.target.distanceTo(v.eye), v.distance, 1e-6);
+    },
+
+    'EditorCamera: frameSphere fits the sphere in the part of the view not covered by UI'() {
+        for (const p of ['orthographic', 'perspective'] as const) {
+            const v = view(p);
+            const center = new Vector3(3, 4, 5);
+            v.frameSphere(center, 2, { l: 0, r: 400, t: 0, b: 0 }, 0); // the right half covered
+            const s = v.worldToScreen(center);
+            near(s.x, 200, 1e-3); near(s.y, 300, 1e-3); // the middle of the left half
+            near(v.zoom, 400 / 4); // the 400 px wide half fits the 4-unit diameter
+        }
+    },
+
     'EditorCamera: screen center is the target; +y is up on screen'() {
         for (const p of ['orthographic', 'perspective'] as const) {
             const v = view(p);

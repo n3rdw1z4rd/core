@@ -41,7 +41,7 @@ Schemas are what let an editor work with components it has never seen: an inspec
 
 | Helper | What it does |
 |---|---|
-| `EditorCamera` | orthographic or perspective; pan, zoom at the cursor, orbit, fit to bounds, screen ↔ world conversions. `zoom` is in screen px per world unit, so switching projection keeps the framing |
+| `EditorCamera` | orthographic or perspective; pan, zoom at the cursor, orbit, fly mode, fit to bounds, framing an object clear of UI panels, screen ↔ world conversions. `zoom` is in screen px per world unit, so switching projection keeps the framing |
 | `AdaptiveGrid` | a grid that keeps its spacing readable at any zoom |
 | `pickEntity(world, camera, x, y)` | the entity under a screen point |
 | `Renderer` | a `WebGLRenderer` that uses the device pixel ratio and sizes itself to its parent |
@@ -61,6 +61,25 @@ renderer.setAnimationLoop(() => {
     renderer.render(scene, view.camera);
 });
 ```
+
+### Fly mode
+
+`look(dx, dy)` turns the view around the eye, as in a first-person game, where `rotate` orbits the target. `fly(forward, right, up)` moves the eye and the target together, in world units. Together they make the usual editor controls: hold the right mouse button to look around, and fly with WASD.
+
+```ts
+const held = new Set<string>();
+addEventListener("keydown", (e) => held.add(e.code));
+addEventListener("keyup", (e) => held.delete(e.code));
+canvas.addEventListener("pointermove", (e) => { if (e.buttons & 2) view.look(e.movementX, e.movementY); });
+
+const axis = (neg: string, pos: string) => (held.has(pos) ? 1 : 0) - (held.has(neg) ? 1 : 0);
+function frame(dt: number) {
+    const speed = (held.has("ShiftLeft") ? 20 : 5) * dt; // units per second
+    view.fly(axis("KeyS", "KeyW") * speed, axis("KeyA", "KeyD") * speed, axis("KeyQ", "KeyE") * speed);
+}
+```
+
+`frameSphere(center, radius, insets)` frames an object, for example its bounding sphere, in the part of the view that UI doesn't cover. With a panel over the right half (`{ l: 0, r: width / 2, t: 0, b: 0 }`), the object is centred in the left half.
 
 ## Also in here
 
