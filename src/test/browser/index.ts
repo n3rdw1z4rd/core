@@ -7,6 +7,7 @@ import { jsxTests } from './jsx-tests';
 import { componentsTests } from './components-tests';
 import { controlsTests } from './controls-tests';
 import { uiTests } from './ui-tests';
+import { engineTests } from './engine-tests';
 
 declare global {
     interface Window {
@@ -15,4 +16,4 @@ declare global {
     }
 }
 
-window.__runTests = (options) => runTests([webglTests, webglRendererTests, jsxTests, componentsTests, controlsTests, uiTests], options);
+window.__runTests = (options) => runTests([webglTests, webglRendererTests, jsxTests, componentsTests, controlsTests, uiTests, engineTests], options);

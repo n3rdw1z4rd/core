@@ -4,6 +4,7 @@
     "entryPoints": [
         "src/index.ts",
         "src/three/index.ts",
+        "src/engine/index.ts",
         "src/graph/index.ts",
         "src/smoke-ui/index.ts",
         "src/smoke-ui/components/index.ts",
@@ -46,6 +47,7 @@
         "Textures",
         "Rendering",
         "Utilities",
+        "Engine",
         "*"
     ],
     "plugin": [
