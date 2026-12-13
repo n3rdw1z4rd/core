@@ -208,8 +208,10 @@ Each is its own branch off `main`.
 
 1. **An update site with a path:** the updater accepts `https://host/path`, so builds can come
    from GitHub Pages (`…/core/editor`). Still HTTPS only, plus localhost for tests.
-2. **Remembered folder access:** core's Electron shell keeps the File System Access permission
-   for folders you've opened, so the last project reopens without asking.
+2. ~~**Remembered folder access**~~: not needed. Tested in Electron 45 with core's shell: after a
+   restart `queryPermission()` says `prompt`, but `requestPermission()` is granted at once, with
+   no dialog or click. The editor asks again when it reopens a folder; in Chrome on the web the
+   same request shows the browser's prompt, from the Recent list's click.
 3. **Fly mode in `EditorCamera`.**
 
 ## Milestones

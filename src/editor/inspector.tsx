@@ -1,0 +1,187 @@
+import { Signal } from '../signal';
+import { onCleanup, unmount } from '../smoke-ui/cleanup';
+import { Icon } from '../smoke-ui/components/Icon';
+import { Menu, type MenuEntry } from '../smoke-ui/components/Menu';
+import { Section } from '../smoke-ui/components/Section';
+import { Toggle } from '../smoke-ui/components/Toggle';
+import { fieldToJson, type ComponentType, type FieldDef } from '../three/schema';
+import type { ThreeEntity } from '../three/ecs';
+import type { Vec3 } from '../three/world';
+import { fieldControl, vec3Control, type FieldControl } from './fields';
+import type { EditorSession, TransformKey } from './session';
+
+const DEG = 180 / Math.PI;
+
+/**
+ * The inspector: the selected entity's name, transform and components, each field editable, and
+ * kept up to date each frame with what the running game does to it. It rebuilds when the
+ * selection changes or a component is added or removed.
+ *
+ * @category Editor
+ */
+export class Inspector {
+    readonly node: HTMLElement;
+    private readonly body: HTMLElement;
+    private controls: { sync: () => void }[] = [];
+    private shape = '';
+
+    constructor(private readonly session: EditorSession) {
+        this.body = <div className="editor-inspector-body" /> as HTMLElement;
+        this.node = (
+            <aside className="editor-inspector" aria-label="Inspector">
+                {this.body}
+            </aside>
+        ) as HTMLElement;
+        const rebuild = () => this.rebuild();
+        onCleanup(this.node, session.selection.subscribe(rebuild));
+        onCleanup(this.node, session.componentsVersion.subscribe(rebuild));
+        onCleanup(this.node, session.treeVersion.subscribe(rebuild));
+    }
+
+    /** Copies live values into the fields: call once a frame. */
+    sync(): void {
+        for (const c of this.controls) c.sync();
+    }
+
+    /** What the inspector shows: rebuilt only when this changes, not on every edit. */
+    private shapeOf(e: ThreeEntity | undefined): string {
+        if (!e) return '';
+        const kinds = Object.keys(e.userData.components).map((name) => `${name}:${this.session.runtime.typeOf(name) ? 1 : 0}`);
+        return `${e.uuid}|${kinds.join(',')}|${this.session.project.get()?.scene ?? ''}`;
+    }
+
+    private rebuild(): void {
+        const e = this.session.selected();
+        const shape = this.shapeOf(e);
+        if (shape === this.shape) return;
+        this.shape = shape;
+        for (const child of [...this.body.childNodes]) unmount(child);
+        this.controls = [];
+        this.node.classList.toggle('editor-inspector-open', !!e);
+        if (!e) return;
+        this.body.append(this.header(e), this.transform(e), ...this.components(e), this.addMenu(e));
+    }
+
+    private header(e: ThreeEntity): Node {
+        const s = this.session;
+        const name = document.createElement('input');
+        name.className = 'editor-name';
+        name.value = e.name;
+        name.setAttribute('aria-label', 'Name');
+        name.addEventListener('change', () => s.rename(e.uuid, name.value));
+        name.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Enter') name.blur();
+            ev.stopPropagation();
+        });
+        const visible = new Signal(e.visible);
+        onCleanup(name, visible.subscribe((v) => v !== this.session.entity(e.uuid)?.visible && s.setVisible(e.uuid, v)));
+        this.controls.push({
+            sync: () => {
+                const live = s.entity(e.uuid);
+                if (!live) return;
+                if (document.activeElement !== name && name.value !== live.name) name.value = live.name;
+                if (visible.get() !== live.visible) visible.set(live.visible);
+            },
+        });
+        return (
+            <div className="editor-inspector-head">
+                {name}
+                <Toggle label="Visible" signal={visible} />
+                <button type="button" className="editor-icon-button" title="Close (Esc)" onClick={() => s.selection.set(null)}>
+                    <Icon name="close" />
+                </button>
+            </div>
+        );
+    }
+
+    private transform(e: ThreeEntity): Node {
+        const s = this.session;
+        const read = (key: TransformKey): Vec3 => {
+            const live = s.entity(e.uuid) ?? e;
+            if (key === 'rotation') return [live.rotation.x * DEG, live.rotation.y * DEG, live.rotation.z * DEG];
+            return live[key].toArray() as Vec3;
+        };
+        const rows = (['position', 'rotation', 'scale'] as const).map((key) => {
+            const title = key === 'rotation' ? 'Rotation (°)' : key[0].toUpperCase() + key.slice(1);
+            const c = vec3Control(title, read(key), (v) => {
+                s.setTransform(e.uuid, key, key === 'rotation' ? (v.map((d) => d / DEG) as Vec3) : v);
+            }, key === 'rotation' ? 5 : 0.1);
+            this.controls.push({ sync: () => c.sync(read(key)) });
+            return c.node;
+        });
+        return <Section title="Transform">{rows}</Section>;
+    }
+
+    private components(e: ThreeEntity): Node[] {
+        const s = this.session;
+        const entities = () => [...s.world].filter((x) => x.uuid !== e.uuid).map((x) => ({ value: x.uuid, label: x.name || x.uuid.slice(0, 8) }));
+        return Object.keys(e.userData.components).map((name) => {
+            const type: ComponentType | undefined = s.runtime.typeOf(name);
+            const kind = s.runtime.kind(name);
+            const remove = (
+                <button type="button" className="editor-icon-button" title={`Remove ${name}`} onClick={() => s.removeComponent(e.uuid, name)}>
+                    <Icon name="trash" />
+                </button>
+            );
+            if (!type) {
+                return (
+                    <Section title={name}>
+                        <p className="editor-note">This component's script isn't loaded (it doesn't compile, or is missing), so it can't be edited. It's kept and saved as it is.</p>
+                        {remove}
+                    </Section>
+                );
+            }
+            const fields: Node[] = [];
+            const rows: { key: string; def: FieldDef; control: FieldControl; row: HTMLElement }[] = [];
+            for (const [key, def] of Object.entries(type.schema.fields)) {
+                if (def.hidden) continue;
+                const live = () => s.entity(e.uuid)?.userData.components[name] as Record<string, unknown> | undefined;
+                const control = fieldControl(key, def, fieldToJson(def, live()?.[key]), (json) => s.setField(e.uuid, name, key, json), entities);
+                const row = <div className="editor-field">{control.node}</div> as HTMLElement;
+                rows.push({ key, def, control, row });
+                fields.push(row);
+                this.controls.push({
+                    sync: () => {
+                        const c = live();
+                        if (!c) return;
+                        control.sync(fieldToJson(def, c[key]));
+                        if (def.showIf) row.hidden = !def.showIf(c);
+                    },
+                });
+            }
+            const runs = kind ? <span className={`editor-runs editor-runs-${kind.runs}`} title={kind.runs === 'ambient' ? 'Runs while editing, too' : 'Runs in play mode'}>{kind.runs}</span> : "";
+            const section = (
+                <Section title={name}>
+                    <div className="editor-component-head">
+                        {runs}
+                        {kind?.description ? <span className="editor-note">{kind.description}</span> : ""}
+                        {remove}
+                    </div>
+                    {fields.length ? fields : <p className="editor-note">No fields.</p>}
+                </Section>
+            );
+            return section;
+        });
+    }
+
+    private addMenu(e: ThreeEntity): Node {
+        const s = this.session;
+        const items = (): MenuEntry[] => {
+            const have = new Set(Object.keys(s.entity(e.uuid)?.userData.components ?? {}));
+            const kinds = s.runtime.allKinds().filter((k) => !have.has(k.type.schema.name));
+            const group = (origin: 'builtin' | 'script'): MenuEntry[] =>
+                kinds.filter((k) => k.origin === origin).map((k) => ({
+                    label: k.type.schema.name,
+                    title: k.description,
+                    onSelect: () => s.addComponent(e.uuid, k.type.schema.name),
+                }));
+            const builtins = group('builtin');
+            const scripts = group('script');
+            const out: MenuEntry[] = [...builtins];
+            if (builtins.length && scripts.length) out.push('separator');
+            out.push(...scripts);
+            return out.length ? out : [{ note: 'Every component is already added' }];
+        };
+        return <div className="editor-add-component"><Menu label="Add component" items={items} /></div>;
+    }
+}

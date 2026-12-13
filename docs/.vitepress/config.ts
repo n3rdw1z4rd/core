@@ -38,7 +38,10 @@ const guide: DefaultTheme.SidebarItem[] = [
     },
     {
         text: "Engine",
-        items: [{ text: "Runtime, components and projects", link: "/engine/" }],
+        items: [
+            { text: "Runtime, components and projects", link: "/engine/" },
+            { text: "The editor", link: "/engine/editor" },
+        ],
     },
     {
         text: "Node graphs",

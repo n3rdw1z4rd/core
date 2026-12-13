@@ -1,0 +1,119 @@
+// The editor, mounted in a real page: selection, the inspector, the gizmo's undoable moves,
+// play and stop, and picking in the viewport.
+import { assert, type TestSuite } from '../assert';
+import { createEditor, memoryStore, type Editor } from '../../editor';
+import { newProject } from '../../engine';
+
+async function mount(): Promise<{ editor: Editor; host: HTMLElement; done: () => void }> {
+    const host = document.createElement('div');
+    host.style.cssText = 'position:fixed;inset:0;width:1000px;height:640px';
+    document.body.append(host);
+    const editor = createEditor(host);
+    editor.viewport.stop(); // tests step frames themselves
+    await editor.open(memoryStore(newProject('Test'), 'Test'));
+    return { editor, host, done: () => { editor.dispose(); host.remove(); } };
+}
+const frame = () => new Promise((r) => requestAnimationFrame(() => r(undefined)));
+
+export const editorTests: TestSuite = {
+    async 'editor: opens a project, lists it, and the inspector edits a selected entity'() {
+        const { editor, host, done } = await mount();
+        try {
+            const s = editor.session;
+            assert.equal(host.querySelector<HTMLElement>('.editor-start')!.hidden, true);
+            await frame();
+            await frame();
+            const rows = [...host.querySelectorAll('.editor-hierarchy [role=treeitem]')].map((r) => r.textContent ?? '');
+            assert.ok(rows.some((t) => t.includes('Cube')), `the hierarchy lists the cube: ${rows.join(' | ')}`);
+
+            const inspector = host.querySelector('.editor-inspector')!;
+            assert.equal(inspector.classList.contains('editor-inspector-open'), false);
+            const cube = s.world.findByName('Cube')[0];
+            s.selection.set(cube.uuid);
+            assert.ok(inspector.classList.contains('editor-inspector-open'), 'the inspector opens on select');
+            assert.equal((inspector.querySelector('.editor-name') as HTMLInputElement).value, 'Cube');
+
+            // position x, through its input: one undoable edit
+            const x = inspector.querySelector<HTMLInputElement>('input[type=number]')!;
+            x.value = '2';
+            x.dispatchEvent(new Event('change', { bubbles: true }));
+            x.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+            assert.equal(cube.position.x, 2);
+            assert.equal(s.dirty.get(), true);
+            s.undo();
+            assert.equal(cube.position.x, 0);
+
+            // a live value shows in its field after a frame
+            cube.position.y = 3;
+            await frame();
+            await frame();
+            const y = inspector.querySelectorAll<HTMLInputElement>('input[type=number]')[1];
+            assert.equal(Number(y.value), 3);
+
+            // add and remove a component, through the session; the inspector rebuilds
+            const sections = () => inspector.querySelectorAll('details').length;
+            const before = sections();
+            s.removeComponent(cube.uuid, 'Spin');
+            assert.equal(sections(), before - 1);
+            s.undo();
+            assert.equal(sections(), before);
+        } finally {
+            done();
+        }
+    },
+
+    async 'editor: a gizmo drag is one undoable move, and play/stop keeps edits but not the game'() {
+        const { editor, done } = await mount();
+        try {
+            const s = editor.session;
+            const cube = s.world.findByName('Cube')[0];
+            s.selection.set(cube.uuid);
+            const steps = s.history.version.get();
+
+            // what the gizmo does: moves the object while dragging, then commits on release
+            const gizmo = (editor.viewport as any).gizmo;
+            gizmo.dispatchEvent({ type: 'dragging-changed', value: true });
+            cube.position.x = 1;
+            cube.position.x = 1.5;
+            gizmo.dispatchEvent({ type: 'dragging-changed', value: false });
+            assert.equal(cube.position.x, 1.5);
+            assert.equal(s.history.version.get(), steps + 1);
+            s.undo();
+            assert.equal(cube.position.x, 0);
+
+            s.play();
+            editor.viewport.step(0.5);
+            const floor = s.world.findByName('Floor')[0];
+            s.setTransform(floor.uuid, 'position', [0, -1, 0]); // an edit while playing
+            s.stop();
+            assert.equal(s.mode.get(), 'edit');
+            assert.ok(s.world.findByName('Floor')[0].position.y === -1, 'the edit made while playing is kept');
+            assert.equal(s.dirty.get(), true);
+        } finally {
+            done();
+        }
+    },
+
+    async 'editor: a click in the view selects what is under it'() {
+        const { editor, host, done } = await mount();
+        try {
+            const v = editor.viewport;
+            v.step(0);
+            const cube = editor.session.world.findByName('Cube')[0];
+            cube.updateMatrixWorld(true);
+            const at = v.view.worldToScreen(cube.getWorldPosition(cube.position.clone()));
+            const hit = v.pick(at.x, at.y);
+            assert.equal(hit?.uuid, cube.uuid);
+
+            // the sun has no shape: its marker picks it
+            const sun = editor.session.world.findByName('Sun')[0];
+            v.step(0);
+            const sp = v.view.worldToScreen(sun.getWorldPosition(sun.position.clone()));
+            if (sp.x > 0 && sp.y > 0 && sp.x < host.clientWidth && sp.y < host.clientHeight) {
+                assert.equal(v.pick(sp.x, sp.y)?.uuid, sun.uuid);
+            }
+        } finally {
+            done();
+        }
+    },
+};

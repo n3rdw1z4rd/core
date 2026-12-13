@@ -31,6 +31,8 @@ jobs:
         run: npm test
       - name: Build
         run: npm run build
+      - name: Build the editor app
+        run: npm run editor:build
       - name: Browser tests
         # headless Chrome, which GitHub's Ubuntu runners come with
         run: npm run test:browser:headless
