@@ -1,4 +1,11 @@
 /// <reference lib="webworker" />
+/**
+ * The node graph editor's evaluation worker: call `serveGraphEvaluation()` in your worker
+ * module, with the same node types the page registers.
+ *
+ * @packageDocumentation
+ * @module @n3rdw1z4rd/core/smoke-ui/node-graph/worker
+ */
 import {
     GraphEvaluator, compileNodeScript, createNodeRegistry, registerSubgraphs, type GraphDoc, type ModuleKind, type NodeRegistry,
     type NodeResult,

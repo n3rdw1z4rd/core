@@ -36,7 +36,7 @@ export { DockLayout } from "./docks/layout";
 export {
     resolve, moveWindow, resizeWindow, groupOf, findSnap, fromSpec, validate, edgeOf,
     HOST, TITLE_HEIGHT, MIN_WIDTH, MIN_HEIGHT, SNAP_DISTANCE,
-    type DockSpec, type DockState, type Snap, type Side, type Rect, type Edges, type Dragged, type NaturalHeight,
+    type DockSpec, type DockState, type Snap, type Found, type Side, type Rect, type Edges, type Dragged, type NaturalHeight,
 } from "./docks/windows";
 export { Icon, registerIcons, iconNames, type IconPath } from "./Icon";
 export { ActionBar, ActionButton } from "./ActionBar";

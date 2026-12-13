@@ -104,9 +104,11 @@
         "test:browser": "node scripts/test-browser.mjs",
         "test:browser:headless": "node scripts/test-browser-headless.mjs",
         "test:electron": "node scripts/test-electron.mjs",
-        "demo:components": "vite demo/components",
-        "docs": "typedoc",
-        "docs:watch": "typedoc --watch"
+        "docs": "npm run docs:api && npm run docs:playground && vitepress dev docs",
+        "docs:api": "typedoc",
+        "docs:build": "npm run docs:api && npm run docs:playground && vitepress build docs",
+        "docs:preview": "vitepress preview docs",
+        "docs:playground": "vite build -c docs/playground/vite.config.ts"
     },
     "repository": {
         "type": "git",
@@ -182,8 +184,11 @@
         "tsdown": "^0.23.4",
         "tsx": "^4.23.15",
         "typedoc": "^0.28.20",
+        "typedoc-plugin-markdown": "^4.14.1",
+        "typedoc-vitepress-theme": "^1.1.4",
         "typescript": "^6.0.3",
-        "vite": "^8.4.2"
+        "vite": "^8.4.2",
+        "vitepress": "^1.6.4"
     },
     "allowScripts": {
         "esbuild@0.27.2": true,

@@ -31,9 +31,9 @@ complete;** what's left is phase 2, in each app.
   (`Panel` collapsing, `ask` with fields). Keep existing props working: apps already use `Panel`,
   `Slider`, `Checkbox`, `Vec3Group`, `Docks`, `Sheet`, `Tabs`.
 - **Tests and docs:** tests go in core's runner: plain logic in `src/test/` (Node), anything that
-  needs a DOM in `src/test/browser/` (headless Chromium: `npm run test:browser:headless`). Add a
-  page or section under `demo/components/` (`npm run demo:components`) and an entry in this
-  folder's `README.md`. Don't change core's version: the owner handles versions and publishing.
+  needs a DOM in `src/test/browser/` (headless Chromium: `npm run test:browser:headless`). Document it
+  in the docs site: a section on the right page under `docs/smoke-ui/`, with a live example in
+  `docs/examples/` (`npm run docs`). Don't change core's version: the owner handles versions and publishing.
 - **Leave game-specific UI where it is** (Minimap, Hotbar, Garage, PackScreen, the crumbledeep
   modals, HUDs).
 
@@ -47,7 +47,7 @@ complete;** what's left is phase 2, in each app.
 `DockHost` / `Dock` / `DockLayout`, `scrubNumbers` / `stepValue` (scroll and drag on number
 fields), `visibleWhen`, `setTheme` / `ensureTheme` and the tokens (now with `danger`, `success` and
 `warn` colours).
-See this folder's `README.md`.
+See the docs site's smoke-ui pages (`docs/smoke-ui/`).
 
 ## Done: moved in from proc-gen `src/ui`
 
@@ -67,8 +67,8 @@ nearly as they were; each file's doc comment still names the app versions it cam
 | `Section` | 8 | proc-gen, made collapsible | |
 | `visibleWhen` | 9 | proc-gen, voxel-editor `show` | |
 
-Each has browser tests (`src/test/browser/controls-tests.tsx`), and `demo/components/controls.html`
-has them all in one panel. proc-gen should now delete its `src/ui` and import these (phase 2).
+Each has browser tests (`src/test/browser/controls-tests.tsx`), and the docs' controls page
+(`docs/smoke-ui/controls.md`) has them all in one live example. proc-gen should now delete its `src/ui` and import these (phase 2).
 
 Also in proc-gen, for candidate 4: `src/common/scene.tsx` has `createPerfOverlay`, a corner readout
 that folds to one line (fps, frame time, draw calls, triangles) and unfolds to a table, remembering
@@ -95,7 +95,7 @@ no app types). Each file's doc comment names the copies it came from.
 | `Meter` | 15 | voxel-slasher `Bar` | voxel-crawler's `SpeedGauge` (an arc) stays the game's. |
 | `FullscreenButton`, `PageConsole` | 16 | (new) | deep-dark's versions are gone, so these were written fresh. |
 
-Tests: `src/test/browser/ui-tests.tsx`. Demo: `demo/components/ui.html`.
+Tests: `src/test/browser/ui-tests.tsx`. Docs: `docs/smoke-ui/` (toolbars, dialogs, touch).
 
 ## Candidates, most duplicated first
 

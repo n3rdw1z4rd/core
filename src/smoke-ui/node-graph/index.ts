@@ -24,9 +24,11 @@
  * serveGraphEvaluation({ register: registerMyNodes });
  * ```
  *
- * @module
+ * @packageDocumentation
+ * @module @n3rdw1z4rd/core/smoke-ui/node-graph
  */
 export { createGraphEditor, DEFAULT_HELP, type GraphEditor, type GraphEditorOptions } from './editor';
+export type { Clip } from './clipboard';
 export { GraphCanvas, DEFAULT_CATEGORY_COLORS, SLOW_MS, SLOW_ANIMATED_MS, type CanvasOptions, type NodeState } from './canvas';
 export type { NodeBodyPlugin } from './plugins';
 export {

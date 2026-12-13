@@ -1,0 +1,24 @@
+.demo {
+    position: relative;
+    margin: 16px 0 0;
+    border: 1px solid var(--vp-c-divider);
+    border-radius: 8px 8px 0 0;
+    background: #1e1e1e;
+    color: #e0e0e0;
+    overflow: hidden;
+}
+.demo.light { background: var(--vp-c-bg-soft); color: var(--vp-c-text-1); }
+.demo-label {
+    padding: 4px 12px;
+    border-bottom: 1px solid rgba(128, 128, 128, 0.25);
+    font-size: 11px; letter-spacing: 0.05em; text-transform: uppercase; opacity: 0.55;
+}
+.demo-host { position: relative; overflow: auto; padding: 16px; box-sizing: border-box; }
+.demo-host > canvas { display: block; max-width: 100%; }
+.demo-error { padding: 8px 16px; color: #ff6b6b; font-family: var(--vp-font-family-mono); font-size: 13px; }
+/* the example's source follows its demo, joined to it */
+.demo + div[class*="language-"], .demo + .vp-code-group { margin-top: 0; border-radius: 0 0 8px 8px; }
+/* smoke-ui's own button and input styles, not VitePress's */
+.demo-host button { font: inherit; }
+.playground { display: block; width: 100%; height: 520px; margin-top: 16px; border: 1px solid var(--vp-c-divider); border-radius: 8px; background: #111; }
+.playground-link { margin-top: 8px !important; font-size: 14px; color: var(--vp-c-text-2); }
