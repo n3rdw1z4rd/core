@@ -16,7 +16,7 @@
  * });
  * ```
  *
- * The page gets {@link Desktop} as `window.desktop` (see `desktop` in the main entry point). The
+ * The page gets `Desktop` as `window.desktop` (see `desktop` in the main entry point). The
  * packaged app needs `@n3rdw1z4rd/core` at run time: list it in `dependencies`. Node-only: not
  * exported from the package root.
  *
@@ -88,7 +88,7 @@ export interface DesktopAppOptions {
     siteEnv?: string,
     /** environment variable that, set to 1, starts windowed (as `--windowed` does) */
     windowedEnv?: string,
-    /** the preload script; default core's (which gives the page {@link Desktop}) */
+    /** the preload script; default core's (which gives the page `Desktop`) */
     preload?: string,
 }
 

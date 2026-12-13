@@ -3,5 +3,8 @@ dist
 **/.DS_Store
 **/_*
 og
-docs
+docs/api
+docs/.vitepress/dist
+docs/.vitepress/cache
 target
+docs/public/playground

@@ -4,7 +4,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 /**
- * A build's `version.json`, as {@link buildManifest} (in `@n3rdw1z4rd/core/vite`) writes it: which
+ * A build's `version.json`, as `buildManifest()` (in `@n3rdw1z4rd/core/vite`) writes it: which
  * build it is, when it was built, the desktop API level it needs, and every file in it.
  *
  * @category Desktop

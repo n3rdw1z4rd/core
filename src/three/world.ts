@@ -416,7 +416,8 @@ export interface WorldEvents {
     reparented: [entity: ThreeEntity, parent: Object3D];
 }
 
-type Vec3 = [number, number, number];
+/** An x, y, z triple as saved in an `EntityDoc`. */
+export type Vec3 = [number, number, number];
 
 export const SCENE_FORMAT = 'n3rdw1z4rd.scene';
 export const SCENE_VERSION = 1;

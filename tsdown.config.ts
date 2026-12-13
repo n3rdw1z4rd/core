@@ -1,14 +1,14 @@
 import { defineConfig } from 'tsdown';
 
 // modules that run in Node, not a browser: built for Node, so their node: imports resolve
-const NODE_ONLY = ['src/vite.ts', 'src/electron/**/*.ts'];
+const NODE_ONLY = ['src/vite.ts', 'src/smoke-ui/vite-plugin.ts', 'src/electron/**/*.ts'];
 
 export default defineConfig([
     {
         // ESM: one output file per source module (unbundled). Together with "sideEffects" in
         // package.json, this lets consumers' bundlers drop every module they don't import,
         // instead of pulling in the whole library and three.js.
-        entry: ['src/**/*.ts', '!src/test/**', ...NODE_ONLY.map((p) => `!${p}`)],
+        entry: ['src/**/*.ts', 'src/**/*.tsx', '!src/test/**', ...NODE_ONLY.map((p) => `!${p}`)],
         format: 'esm',
         unbundle: true,
         platform: 'browser',
@@ -33,7 +33,8 @@ export default defineConfig([
     },
     {
         // CJS (require) consumers don't tree-shake, so keep it to the two entry points;
-        // shared modules (e.g. the `rng` singleton) end up in one chunk both entries use
+        // shared modules (e.g. the `rng` singleton) end up in one chunk both entries use.
+        // smoke-ui (the JSX runtime and its components) is ESM-only, so it has none here
         entry: {
             index: 'src/index.ts',
             three: 'src/three/index.ts',

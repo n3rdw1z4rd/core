@@ -16,6 +16,34 @@
                 "default": "./dist/index.cjs"
             }
         },
+        "./jsx-runtime": {
+            "types": "./dist/smoke-ui/jsx-runtime.d.ts",
+            "import": "./dist/smoke-ui/jsx-runtime.js"
+        },
+        "./jsx-dev-runtime": {
+            "types": "./dist/smoke-ui/jsx-dev-runtime.d.ts",
+            "import": "./dist/smoke-ui/jsx-dev-runtime.js"
+        },
+        "./smoke-ui": {
+            "types": "./dist/smoke-ui/index.d.ts",
+            "import": "./dist/smoke-ui/index.js"
+        },
+        "./smoke-ui/components": {
+            "types": "./dist/smoke-ui/components/index.d.ts",
+            "import": "./dist/smoke-ui/components/index.js"
+        },
+        "./smoke-ui/node-graph": {
+            "types": "./dist/smoke-ui/node-graph/index.d.ts",
+            "import": "./dist/smoke-ui/node-graph/index.js"
+        },
+        "./smoke-ui/node-graph/worker": {
+            "types": "./dist/smoke-ui/node-graph/worker.d.ts",
+            "import": "./dist/smoke-ui/node-graph/worker.js"
+        },
+        "./smoke-ui/vite-plugin": {
+            "types": "./dist/smoke-ui/vite-plugin.d.ts",
+            "import": "./dist/smoke-ui/vite-plugin.js"
+        },
         "./three": {
             "import": {
                 "types": "./dist/three/index.d.ts",
@@ -76,8 +104,11 @@
         "test:browser": "node scripts/test-browser.mjs",
         "test:browser:headless": "node scripts/test-browser-headless.mjs",
         "test:electron": "node scripts/test-electron.mjs",
-        "docs": "typedoc",
-        "docs:watch": "typedoc --watch"
+        "docs": "npm run docs:api && npm run docs:playground && vitepress dev docs",
+        "docs:api": "typedoc",
+        "docs:build": "npm run docs:api && npm run docs:playground && vitepress build docs",
+        "docs:preview": "vitepress preview docs",
+        "docs:playground": "vite build -c docs/playground/vite.config.ts"
     },
     "repository": {
         "type": "git",
@@ -112,8 +143,12 @@
         "heap-js": "^2.7.1"
     },
     "peerDependencies": {
-        "three": "^0.187.0",
-        "electron": ">=38"
+        "@codemirror/lang-javascript": "^6.2.5",
+        "@codemirror/theme-one-dark": "^6.1.3",
+        "@codemirror/view": "^6.44.2",
+        "codemirror": "^6.0.2",
+        "electron": ">=38",
+        "three": "^0.187.0"
     },
     "peerDependenciesMeta": {
         "three": {
@@ -121,11 +156,27 @@
         },
         "electron": {
             "optional": true
+        },
+        "@codemirror/lang-javascript": {
+            "optional": true
+        },
+        "@codemirror/theme-one-dark": {
+            "optional": true
+        },
+        "@codemirror/view": {
+            "optional": true
+        },
+        "codemirror": {
+            "optional": true
         }
     },
     "devDependencies": {
+        "@codemirror/lang-javascript": "^6.2.5",
+        "@codemirror/theme-one-dark": "^6.1.3",
+        "@codemirror/view": "^6.44.3",
         "@types/node": "^24.19.4",
         "@types/three": "^0.187.0",
+        "codemirror": "^6.0.2",
         "electron": "^45.5.0",
         "esbuild": "^0.28.2",
         "playwright-core": "^1.56.1",
@@ -133,7 +184,11 @@
         "tsdown": "^0.23.4",
         "tsx": "^4.23.15",
         "typedoc": "^0.28.20",
-        "typescript": "^6.0.3"
+        "typedoc-plugin-markdown": "^4.14.1",
+        "typedoc-vitepress-theme": "^1.1.4",
+        "typescript": "^6.0.3",
+        "vite": "^8.4.2",
+        "vitepress": "^1.6.4"
     },
     "allowScripts": {
         "esbuild@0.27.2": true,

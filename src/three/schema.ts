@@ -202,7 +202,7 @@ function defaultFor(def: FieldDef): unknown {
 const METADATA: symbol = (Symbol as any).metadata ?? Symbol.for('Symbol.metadata');
 const FIELDS = Symbol('n3rdw1z4rd.fields');
 
-type FieldOptions = Partial<FieldDef>;
+export type FieldOptions = Partial<FieldDef>;
 
 /**
  * Field decorator: marks a class field as part of the component's schema. The type is

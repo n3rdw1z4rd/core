@@ -1,0 +1,22 @@
+{
+    // type-checks the docs' examples against core's source: npx tsc -p docs
+    "extends": "../tsconfig.json",
+    "compilerOptions": {
+        "noEmit": true,
+        "allowImportingTsExtensions": true,
+        "rootDir": "..",
+        "types": ["vite/client"],
+        "paths": {
+            "@n3rdw1z4rd/core": ["../src/index.ts"],
+            "@n3rdw1z4rd/core/three": ["../src/three/index.ts"],
+            "@n3rdw1z4rd/core/graph": ["../src/graph/index.ts"],
+            "@n3rdw1z4rd/core/smoke-ui": ["../src/smoke-ui/index.ts"],
+            "@n3rdw1z4rd/core/smoke-ui/components": ["../src/smoke-ui/components/index.ts"],
+            "@n3rdw1z4rd/core/smoke-ui/node-graph": ["../src/smoke-ui/node-graph/index.ts"],
+            "@n3rdw1z4rd/core/smoke-ui/node-graph/worker": ["../src/smoke-ui/node-graph/worker.ts"],
+            "@n3rdw1z4rd/core/jsx-runtime": ["../src/smoke-ui/jsx-runtime.ts"],
+            "@n3rdw1z4rd/core/jsx-dev-runtime": ["../src/smoke-ui/jsx-dev-runtime.ts"]
+        }
+    },
+    "include": ["examples", "playground", "../src"]
+}

@@ -14,6 +14,11 @@ export const assert = {
     deepEqual(actual: unknown, expected: unknown): void {
         if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error(`expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
     },
+    /** Each key of `expected` is deepEqual in `actual`; other keys of `actual` are ignored. */
+    matchObject(actual: unknown, expected: Record<string, unknown>): void {
+        const picked = Object.fromEntries(Object.keys(expected).map((key) => [key, (actual as Record<string, unknown> | null | undefined)?.[key]]));
+        assert.deepEqual(picked, expected);
+    },
     notDeepEqual(actual: unknown, expected: unknown): void {
         if (JSON.stringify(actual) === JSON.stringify(expected)) throw new Error(`expected values to differ: ${JSON.stringify(actual)}`);
     },
