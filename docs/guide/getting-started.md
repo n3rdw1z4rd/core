@@ -58,10 +58,16 @@ These need a browser when used (importing them is safe anywhere): `CanvasRendere
 
 ## The stylesheet
 
-An optional reset with dark defaults, as plain CSS:
+An optional reset with dark defaults, as plain CSS. Import it:
 
 ```ts
 import "@n3rdw1z4rd/core/css/main.css";
+```
+
+or link it from index.html, with the [`packageStylesheets()`](/tooling/vite#packagestylesheets) Vite plugin so the dev server finds it:
+
+```html
+<link rel="stylesheet" href="@n3rdw1z4rd/core/css/main.css" />
 ```
 
 ## Where to next
