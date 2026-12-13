@@ -1,0 +1,513 @@
+import { MathUtils, Object3D } from 'three';
+import { defineBuiltins } from '../engine/builtins';
+import type { RunMode } from '../engine/kinds';
+import { loadProject, newProject, parseProject, type ProjectDoc } from '../engine/project';
+import { Runtime } from '../engine/runtime';
+import type { ScriptError } from '../engine/script';
+import type { InputActionMap } from '../input/input-action-map';
+import { Signal } from '../signal';
+import type { ThreeEntity } from '../three/ecs';
+import { applyFieldValue, componentToJson, fieldToJson } from '../three/schema';
+import type { EntityDoc, SceneDoc, Vec3 } from '../three/world';
+import { History, type Command } from './history';
+import type { ProjectStore } from './store';
+
+/**
+ * The project open in the editor.
+ *
+ * @category Editor
+ */
+export interface OpenProject {
+    doc: ProjectDoc;
+    store: ProjectStore;
+    /** the scene being edited, its path in the project */
+    scene: string;
+}
+
+/** A transform part an edit can change. @category Editor */
+export type TransformKey = 'position' | 'rotation' | 'scale';
+
+/**
+ * What the "Add" menu makes.
+ *
+ * @category Editor
+ */
+export const ENTITY_TEMPLATES: Record<string, { name: string; components: Record<string, Record<string, unknown>> }> = {
+    empty: { name: 'Empty', components: {} },
+    cube: { name: 'Cube', components: { Mesh: { shape: 'box' } } },
+    sphere: { name: 'Sphere', components: { Mesh: { shape: 'sphere' } } },
+    cylinder: { name: 'Cylinder', components: { Mesh: { shape: 'cylinder' } } },
+    plane: { name: 'Plane', components: { Mesh: { shape: 'plane', size: [4, 1, 4] } } },
+    pointLight: { name: 'Point light', components: { Light: { kind: 'point', range: 10 } } },
+    directionalLight: { name: 'Directional light', components: { Light: { kind: 'directional' } } },
+    camera: { name: 'Camera', components: { Camera: { primary: false } } },
+};
+
+/**
+ * Everything the editor knows apart from what's on screen: the project, its runtime, the
+ * selection, the undo history, edit and play. Every change to the scene goes through a method
+ * here, as an undoable command that finds its entity by uuid.
+ *
+ * Play mode: {@link EditorSession.play} takes a snapshot of the scene and starts recording the
+ * history; {@link EditorSession.stop} puts the snapshot back, then replays the recording, so the
+ * game goes back to where it started and the edits made while playing stay.
+ *
+ * @category Editor
+ */
+export class EditorSession {
+    /** the runtime of the open project; replaced when another project opens */
+    runtime: Runtime;
+    readonly history = new History();
+    readonly project = new Signal<OpenProject | null>(null);
+    readonly selection = new Signal<string | null>(null);
+    readonly mode = new Signal<RunMode>('edit');
+    /** unsaved changes */
+    readonly dirty = new Signal(false);
+    /** scripts of the open project that didn't compile */
+    readonly scriptErrors = new Signal<ScriptError[]>([]);
+    /** bumped when entities are added, removed, renamed, hidden or moved in the hierarchy */
+    readonly treeVersion = new Signal(0);
+    /** bumped when components are added, removed or edited (by the editor or the game) */
+    readonly componentsVersion = new Signal(0);
+
+    private snapshot: SceneDoc | null = null;
+    private savedVersion = 0;
+    private unsubscribe: (() => void)[] = [];
+    private readonly input: InputActionMap | null;
+
+    constructor(options: { input?: InputActionMap | null } = {}) {
+        this.input = options.input ?? null;
+        this.runtime = this.makeRuntime();
+        this.watch();
+        this.history.version.subscribe(() => this.dirty.set(this.history.version.get() !== this.savedVersion));
+    }
+
+    get world() {
+        return this.runtime.world;
+    }
+
+    /* ── projects ──────────────────────────────────────────────── */
+
+    /**
+     * Opens a project: a new runtime, its scripts compiled, its start scene loaded, in edit mode.
+     * Throws if `project.json` is missing or isn't a project; a script that doesn't compile only
+     * shows in {@link EditorSession.scriptErrors}.
+     */
+    async open(store: ProjectStore, scene?: string): Promise<void> {
+        const runtime = this.makeRuntime();
+        let loaded;
+        try {
+            loaded = await loadProject(runtime, store, { scene });
+        } catch (e) {
+            runtime.dispose();
+            throw e;
+        }
+        this.stopNow();
+        this.runtime.dispose();
+        this.runtime = runtime;
+        this.watch();
+        this.history.clear();
+        this.savedVersion = this.history.version.get();
+        this.dirty.set(false);
+        this.selection.set(null);
+        this.scriptErrors.set(loaded.errors);
+        this.project.set({ doc: loaded.doc, store, scene: loaded.scene });
+        this.bumpTree();
+        this.bumpComponents();
+    }
+
+    /** Writes a new project's files into `store` (which should be empty), then opens it. */
+    async create(store: ProjectStore, name = store.name): Promise<void> {
+        for (const [path, text] of Object.entries(newProject(name))) await store.write(path, text);
+        await this.open(store);
+    }
+
+    /**
+     * Saves the open project to its store: `project.json` and the scene being edited. Refused in
+     * play mode (stop first), and for a project only in memory (save it somewhere with
+     * {@link EditorSession.saveTo}).
+     */
+    async save(): Promise<void> {
+        const p = this.project.get();
+        if (!p) throw new Error('no project is open');
+        if (this.mode.get() === 'play') throw new Error('stop playing before saving');
+        if (p.store.kind === 'memory') throw new Error('this project is only in memory: save it to a folder');
+        await p.store.write('project.json', JSON.stringify(p.doc, null, 4));
+        await p.store.write(p.scene, JSON.stringify(this.world.serialize(), null, 4));
+        this.markSaved();
+    }
+
+    /**
+     * Saves the open project into another store (a new folder): every scene and script is copied,
+     * the edited scene as it is now. The project then lives there.
+     */
+    async saveTo(store: ProjectStore, name = store.name): Promise<void> {
+        const p = this.project.get();
+        if (!p) throw new Error('no project is open');
+        if (this.mode.get() === 'play') throw new Error('stop playing before saving');
+        const doc: ProjectDoc = { ...p.doc, name };
+        for (const scene of doc.scenes) {
+            if (scene !== p.scene) await store.write(scene, await p.store.read(scene));
+        }
+        for (const c of doc.components) await store.write(c.file, await p.store.read(c.file));
+        await store.write(p.scene, JSON.stringify(this.world.serialize(), null, 4));
+        await store.write('project.json', JSON.stringify(doc, null, 4));
+        this.project.set({ doc, store, scene: p.scene });
+        this.markSaved();
+    }
+
+    /** Reloads the project from its store, dropping unsaved changes. */
+    async revert(): Promise<void> {
+        const p = this.project.get();
+        if (p) await this.open(p.store, p.scene);
+    }
+
+    /** Changes project settings (not undoable: they're saved with Save). */
+    updateProject(change: (doc: ProjectDoc) => ProjectDoc): void {
+        const p = this.project.get();
+        if (!p) return;
+        const doc = parseProject(JSON.stringify(change(p.doc)));
+        this.project.set({ ...p, doc });
+        this.savedVersion = -1;
+        this.dirty.set(true);
+    }
+
+    private markSaved(): void {
+        this.savedVersion = this.history.version.get();
+        this.dirty.set(false);
+    }
+
+    /* ── edit and play ─────────────────────────────────────────── */
+
+    /** Starts play mode: `play` components start, after a snapshot of the scene is taken. */
+    play(): void {
+        if (this.mode.get() === 'play' || !this.project.get()) return;
+        this.snapshot = this.world.serialize();
+        this.history.startRecording();
+        this.runtime.setMode('play');
+        this.mode.set('play');
+    }
+
+    /**
+     * Stops play mode: the scene goes back to the snapshot, then the edits made while playing are
+     * made again (an edit to an entity the game removed is skipped).
+     */
+    stop(): void {
+        if (this.mode.get() !== 'play') return;
+        const steps = this.stopNow();
+        let failed = 0;
+        for (const s of steps) {
+            try {
+                s.undo ? s.command.revert() : s.command.apply();
+            } catch {
+                failed++;
+            }
+        }
+        if (failed) console.warn(`[editor] ${failed} edit(s) made while playing couldn't be made again`);
+        const sel = this.selection.get();
+        if (sel && !this.world.get(sel)) this.selection.set(null);
+        this.bumpTree();
+        this.bumpComponents();
+    }
+
+    private stopNow() {
+        if (this.mode.get() !== 'play') return [];
+        this.runtime.setMode('edit');
+        const steps = this.history.stopRecording();
+        if (this.snapshot) this.world.load(this.snapshot);
+        this.snapshot = null;
+        this.mode.set('edit');
+        return steps;
+    }
+
+    /* ── reading ───────────────────────────────────────────────── */
+
+    /** The entity with this uuid, if it's in the scene. */
+    entity(uuid: string | null | undefined): ThreeEntity | undefined {
+        return uuid ? this.world.get(uuid) : undefined;
+    }
+
+    /** The selected entity. */
+    selected(): ThreeEntity | undefined {
+        return this.entity(this.selection.get());
+    }
+
+    /* ── edits ─────────────────────────────────────────────────── */
+
+    /** Runs an edit as an undoable command. */
+    edit(command: Command): void {
+        this.history.push(command);
+    }
+
+    undo(): void {
+        this.history.undo();
+    }
+
+    redo(): void {
+        this.history.redo();
+    }
+
+    /** Sets one field of a component, from JSON or a live value (a colour string, `[x, y, z]`...). */
+    setField(uuid: string, component: string, field: string, value: unknown): void {
+        const entity = this.need(uuid);
+        const type = this.runtime.typeOf(component) ?? this.world.registry.get(component);
+        const def = type?.schema.fields[field];
+        if (!def) throw new Error(`no field "${field}" on ${component}`);
+        const before = fieldToJson(def, entity.userData.components[component]?.[field]);
+        const set = (v: unknown) => {
+            const e = this.need(uuid);
+            const c = e.userData.components[component];
+            if (!c) throw new Error(`${e.name || uuid} has no ${component}`);
+            applyFieldValue(c, field, def, v);
+            this.world.changed(e, component, field);
+        };
+        const key = `${uuid} ${component} ${field}`;
+        const command: Command & { key: string; after: unknown } = {
+            label: `Edit ${component}.${field}`,
+            key,
+            after: fieldToJson(def, value),
+            apply() { set(this.after); },
+            revert() { set(before); },
+            merge(next) {
+                const n = next as typeof command;
+                if (n.key !== key) return false;
+                this.after = n.after;
+                return true;
+            },
+        };
+        this.edit(command);
+    }
+
+    /** Sets an entity's position, rotation (radians) or scale. */
+    setTransform(uuid: string, key: TransformKey, value: Vec3): void {
+        const e = this.need(uuid);
+        const before: Vec3 = key === 'rotation' ? [e.rotation.x, e.rotation.y, e.rotation.z] : (e[key].toArray() as Vec3);
+        const set = (v: Vec3) => {
+            const target = this.need(uuid);
+            if (key === 'rotation') target.rotation.set(v[0], v[1], v[2]);
+            else target[key].set(v[0], v[1], v[2]);
+            this.world.changed(target);
+        };
+        const k = `${uuid} ${key}`;
+        const command: Command & { k: string; after: Vec3 } = {
+            label: `${key === 'position' ? 'Move' : key === 'rotation' ? 'Rotate' : 'Scale'} ${e.name || 'entity'}`,
+            k,
+            after: [...value] as Vec3,
+            apply() { set(this.after); },
+            revert() { set(before); },
+            merge(next) {
+                const n = next as typeof command;
+                if (n.k !== k) return false;
+                this.after = n.after;
+                return true;
+            },
+        };
+        this.edit(command);
+    }
+
+    rename(uuid: string, name: string): void {
+        const before = this.need(uuid).name;
+        const set = (n: string) => {
+            const e = this.need(uuid);
+            e.name = n;
+            this.world.changed(e);
+        };
+        this.edit({ label: `Rename to ${name}`, apply: () => set(name), revert: () => set(before) });
+    }
+
+    setVisible(uuid: string, visible: boolean): void {
+        const set = (v: boolean) => {
+            const e = this.need(uuid);
+            e.visible = v;
+            this.world.changed(e);
+        };
+        this.edit({ label: visible ? 'Show' : 'Hide', apply: () => set(visible), revert: () => set(!visible) });
+    }
+
+    /**
+     * Adds entities from saved docs (keeping their uuids), under `parent` (default: the top
+     * level), and selects the first.
+     */
+    addEntities(docs: EntityDoc[], parent: string | null = null, label = 'Add'): void {
+        const roots = docs.filter((d) => !docs.some((o) => o.uuid === d.parent));
+        this.edit({
+            label,
+            apply: () => {
+                this.world.instantiate(docs, { parent: parent ? this.need(parent) : this.world.root });
+                this.selection.set(roots[0]?.uuid ?? null);
+                this.bumpTree();
+            },
+            revert: () => {
+                for (const r of roots) {
+                    const e = this.world.get(r.uuid);
+                    if (e) this.world.remove(e);
+                }
+                if (roots.some((r) => r.uuid === this.selection.get())) this.selection.set(null);
+                this.bumpTree();
+            },
+        });
+    }
+
+    /** Adds an entity made from a template ({@link ENTITY_TEMPLATES}) at `position`. */
+    addFromTemplate(template: keyof typeof ENTITY_TEMPLATES, position: Vec3 = [0, 0, 0]): string {
+        const t = ENTITY_TEMPLATES[template];
+        const uuid = MathUtils.generateUUID();
+        this.addEntities([{
+            uuid, name: t.name, parent: null, position, rotation: [0, 0, 0], scale: [1, 1, 1],
+            components: structuredClone(t.components),
+        }], null, `Add ${t.name}`);
+        return uuid;
+    }
+
+    /** Removes an entity and everything under it. */
+    removeEntity(uuid: string): void {
+        const e = this.need(uuid);
+        const docs = this.world.serializeEntities([e]);
+        const parent = this.world.parentOf(e)?.uuid ?? null;
+        const index = (e.parent ?? this.world.root).children.indexOf(e);
+        this.edit({
+            label: `Delete ${e.name || 'entity'}`,
+            apply: () => {
+                const target = this.world.get(uuid);
+                if (target) this.world.remove(target);
+                if (this.selection.get() === uuid) this.selection.set(null);
+                this.bumpTree();
+            },
+            revert: () => {
+                const under: Object3D = parent ? this.need(parent) : this.world.root;
+                const [made] = this.world.instantiate(docs, { parent: under });
+                moveTo(under, made, index);
+                this.bumpTree();
+            },
+        });
+    }
+
+    /** Copies an entity (and what's under it) next to it, with new uuids, and selects the copy. */
+    duplicate(uuid: string): string {
+        const e = this.need(uuid);
+        const docs = this.world.serializeEntities([e]);
+        const ids = new Map(docs.map((d) => [d.uuid, MathUtils.generateUUID()]));
+        const copies = docs.map((d) => {
+            const copy: EntityDoc = structuredClone(d);
+            copy.uuid = ids.get(d.uuid)!;
+            copy.parent = d.parent !== null && ids.has(d.parent) ? ids.get(d.parent)! : null;
+            for (const [name, data] of Object.entries(copy.components)) {
+                const fields = this.world.registry.get(name)?.schema.fields ?? {};
+                for (const [key, def] of Object.entries(fields)) {
+                    if (def.type === 'entity' && typeof data[key] === 'string' && ids.has(data[key] as string)) data[key] = ids.get(data[key] as string);
+                }
+            }
+            return copy;
+        });
+        if (copies[0]) copies[0].name = `${e.name || 'Entity'} copy`;
+        this.addEntities(copies, this.world.parentOf(e)?.uuid ?? null, `Duplicate ${e.name || 'entity'}`);
+        return copies[0].uuid;
+    }
+
+    /** Moves an entity under another (null: the top level), keeping where it is in the world. */
+    reparent(uuid: string, parent: string | null): void {
+        const e = this.need(uuid);
+        const before = this.world.parentOf(e)?.uuid ?? null;
+        if (before === parent) return;
+        const index = (e.parent ?? this.world.root).children.indexOf(e);
+        const set = (p: string | null, at?: number) => {
+            const target = this.need(uuid);
+            const under: Object3D = p ? this.need(p) : this.world.root;
+            this.world.reparent(target, under);
+            if (at !== undefined) moveTo(under, target, at);
+            this.bumpTree();
+        };
+        this.edit({ label: `Move ${e.name || 'entity'} in the hierarchy`, apply: () => set(parent), revert: () => set(before, index) });
+    }
+
+    /** Adds a component (its defaults, then `data`). */
+    addComponent(uuid: string, name: string, data?: Record<string, unknown>): void {
+        const had = this.need(uuid).userData.components[name];
+        const previous = had === undefined ? undefined : this.componentJson(name, had);
+        this.edit({
+            label: `Add ${name}`,
+            apply: () => {
+                this.world.addComponent(this.need(uuid), name, data);
+                this.bumpComponents();
+            },
+            revert: () => {
+                const e = this.need(uuid);
+                if (previous) this.world.addComponent(e, name, previous);
+                else this.world.removeComponent(e, name);
+                this.bumpComponents();
+            },
+        });
+    }
+
+    removeComponent(uuid: string, name: string): void {
+        const component = this.need(uuid).userData.components[name];
+        if (component === undefined) return;
+        const saved = this.componentJson(name, component);
+        this.edit({
+            label: `Remove ${name}`,
+            apply: () => {
+                this.world.removeComponent(this.need(uuid), name);
+                this.bumpComponents();
+            },
+            revert: () => {
+                const e = this.need(uuid);
+                // a component whose type isn't defined (a script that doesn't compile) goes back as
+                // saved; it's kept and saved, but the world's index misses it until the scene reloads
+                if (this.world.registry.get(name)) this.world.addComponent(e, name, saved);
+                else e.userData.components[name] = saved;
+                this.bumpComponents();
+            },
+        });
+    }
+
+    /* ── internals ─────────────────────────────────────────────── */
+
+    private componentJson(name: string, component: object): Record<string, unknown> {
+        const type = this.world.registry.get(name);
+        return type ? componentToJson(type, component as Record<string, any>) : structuredClone(component as Record<string, unknown>);
+    }
+
+    private need(uuid: string): ThreeEntity {
+        const e = this.world.get(uuid);
+        if (!e) throw new Error(`no entity ${uuid} in the scene`);
+        return e;
+    }
+
+    private makeRuntime(): Runtime {
+        const runtime = new Runtime({ input: this.input });
+        defineBuiltins(runtime);
+        return runtime;
+    }
+
+    private watch(): void {
+        for (const off of this.unsubscribe) off();
+        const w = this.world;
+        const tree = () => this.bumpTree();
+        const comps = () => this.bumpComponents();
+        this.unsubscribe = [
+            w.on('entityAdded', tree),
+            w.on('entityRemoved', tree),
+            w.on('reparented', tree),
+            w.on('componentAdded', comps),
+            w.on('componentRemoved', comps),
+            w.on('changed', (_e, component) => (component === undefined ? this.bumpTree() : this.bumpComponents())),
+        ];
+    }
+
+    private bumpTree(): void {
+        this.treeVersion.set(this.treeVersion.get() + 1);
+    }
+
+    private bumpComponents(): void {
+        this.componentsVersion.set(this.componentsVersion.get() + 1);
+    }
+}
+
+/** Puts `child` at `index` among `parent`'s children. */
+function moveTo(parent: Object3D, child: Object3D, index: number): void {
+    const list = parent.children;
+    const at = list.indexOf(child);
+    if (at < 0 || index < 0 || index >= list.length || at === index) return;
+    list.splice(at, 1);
+    list.splice(index, 0, child);
+}

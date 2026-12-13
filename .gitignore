@@ -8,3 +8,4 @@ docs/.vitepress/dist
 docs/.vitepress/cache
 target
 docs/public/playground
+apps/editor/dist

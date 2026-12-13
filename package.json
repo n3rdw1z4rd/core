@@ -58,6 +58,10 @@
             "types": "./dist/engine/index.d.ts",
             "import": "./dist/engine/index.js"
         },
+        "./editor": {
+            "types": "./dist/editor/index.d.ts",
+            "import": "./dist/editor/index.js"
+        },
         "./graph": {
             "import": {
                 "types": "./dist/graph/index.d.ts",
@@ -108,6 +112,8 @@
         "test:browser": "node scripts/test-browser.mjs",
         "test:browser:headless": "node scripts/test-browser-headless.mjs",
         "test:electron": "node scripts/test-electron.mjs",
+        "editor": "vite apps/editor",
+        "editor:build": "vite build apps/editor",
         "docs": "npm run docs:api && npm run docs:playground && vitepress dev docs",
         "docs:api": "typedoc",
         "docs:build": "npm run docs:api && npm run docs:playground && vitepress build docs",
