@@ -1,0 +1,231 @@
+# Engine and editor: design
+
+A game engine built from core, `@n3rdw1z4rd/core/engine`, and a game editor built on it,
+`@n3rdw1z4rd/core/editor`. Both use three.js. A 2D game is a 3D scene seen through an
+orthographic camera.
+
+This is the plan agreed before any code. Change this file when a decision changes.
+
+## Ground rules
+
+- **The editor uses only core.** It depends on the engine, and the engine depends on the rest of
+  core. Neither adds a runtime dependency that core doesn't already have (three.js stays a peer
+  dependency).
+- **core changes are separate.** When the engine or editor needs something core lacks, it gets
+  its own branch off `main` and its own pull request. The `engine` branch picks it up after it's
+  merged. Engine and editor work never changes core's existing modules in passing.
+- **The engine and editor grow together.** The editor is the engine's first real user, and its
+  best demo.
+- **Versions are bumped by hand,** by the maintainer, never in these pull requests.
+
+## Packages and folders
+
+| Path | What it is | Published |
+|---|---|---|
+| `src/engine` | the runtime: loop, run levels, built-in components, script and graph components, projects, the player | `./engine` |
+| `src/editor` | the editor as a library: `createEditor(element, options)` mounts all of it | `./editor` |
+| `apps/editor` | the editor app: page, Electron main file, electron-builder config | no |
+
+Both entry points are ESM-only, like smoke-ui's. Neither is imported by core's main entry point.
+
+## The engine
+
+### Built on `World`
+
+core has two ECSes: the integer-based `ECS` in the main entry point, and `World` in `./three`.
+The engine uses `World`, because only it has component schemas, change events and scene
+serialization (`SceneDoc`), which the editor needs. Position, rotation and scale live on the
+three.js object, so there is no transform component.
+
+### Run levels
+
+Every system, and every component type with an update, declares a run level:
+
+- **`ambient`:** runs in edit mode and in play mode. Animation, particles, tweens, rotators,
+  moving platforms: anything that animates or moves, so the scene looks alive while you edit.
+- **`play`:** runs only in play mode. Game rules, player control, AI, physics.
+
+The runtime owns the loop: a fixed timestep for `play` systems that need one (physics), a
+variable one for the rest, pause, and time scale.
+
+### Three kinds of component, one interface
+
+The runtime treats all three the same: a name, a schema of fields, a run level, and hooks
+(`start`, `update`, `stop`).
+
+1. **Built-in,** written in TypeScript in the engine:
+   - mesh (primitives first, glTF in milestone 6)
+   - light
+   - camera: the game's camera, separate from the editor's
+   - particles
+   - animation
+   - audio
+   - physics later, behind an optional peer dependency
+2. **Script components:** an ES module, written in the editor:
+
+   ```js
+   export const fields = { speed: { type: 'number', default: 2 } };
+   export const runs = 'ambient';
+   export function update(entity, self, ctx) { entity.rotation.y += self.speed * ctx.dt; }
+   ```
+
+   The project stores the source. The engine compiles it at load from a `data:` URL, using
+   core's `graph/script.ts` (its `hooks` support exists for this), so exported games need no
+   build step.
+3. **Graph components:** the same interface, written as a node graph (see below).
+
+Components are created in the editor and saved with the project. Scripts run with the page's
+privileges, which is fine for your own projects.
+
+### Visual programming: dataflow only
+
+Graph components use core's dataflow evaluator (lazy, memoized, re-run per frame for animated
+nodes). There are no events and no execution wires: in an ECS, a component's data is its state.
+Each frame a graph component reads, and then writes:
+
+- **Reads:** time and `dt`, its own fields, other components on the entity, input actions.
+- **Writes:** its own fields, the transform, other components.
+
+Things that would be events elsewhere are data:
+
+- **Input:** "pressed this frame" values from the input map.
+- **Collisions:** a component that lists contacts.
+- **Spawning and removing:** output nodes that act when their input is true.
+
+Open choice for milestone 5: whether a graph compiles to a script module (one way to run
+components, and the generated code can be shown) or is evaluated directly.
+
+### Projects
+
+A project is a folder:
+
+```
+project.json          name, start scene, settings (below), component list, asset list
+scenes/*.scene.json   SceneDoc
+components/*.js       script components
+components/*.graph.json  graph components (GraphDoc)
+prefabs/*.json        EntityDoc lists
+assets/…              models, textures, audio
+```
+
+### The player
+
+A prebuilt bundle from `./engine` that loads a project and runs it in `play` mode. An exported
+game is the player plus the project.
+
+## The editor
+
+### Layout
+
+- **The game view:** full screen, the world running at the `ambient` level, seen through the
+  editor camera. A few panels sit on top: a toolbar (play/stop, save, settings), the scene
+  hierarchy, and assets.
+- **Selecting an entity** (click it in the view, or in the hierarchy): an inspector slides out
+  over half the screen. It lists the entity's components, with fields built from each schema
+  using smoke-ui controls, plus add and remove. The camera centres the entity in the other half
+  (`EditorCamera`'s insets and `fit`).
+- **Editing a graph component:** the node graph editor takes that half of the screen.
+- **Moving things:** a move/rotate/scale gizmo, probably three's `TransformControls` add-on.
+- **Undo and redo** from the start: every edit is a command, applied through `World` and its
+  events.
+- **Desktop only:** mouse and keyboard, a large screen. No phone layout.
+
+### Edit and play
+
+- **Edit mode:** `ambient` systems run. Edits go to the live world and mark the project unsaved.
+- **Play:** the editor takes a snapshot (`world.serialize()`), then `play` systems run too. The
+  panels can be hidden, so you're in the game.
+- **Stop:** the editor restores the snapshot, then reapplies the edits you made during play,
+  from the undo history. The gameplay goes back to where it started; your tweaks stay, marked
+  unsaved.
+
+### Editor camera
+
+- **Fly mode:** hold the right mouse button and fly with WASD, Q/E for down and up. The scroll
+  wheel sets the speed; Shift goes faster.
+- **Orbit:** around a target, as `EditorCamera` does now.
+- **F** frames the selected entity.
+- **Game camera:** a toggle to look through the game's own camera.
+
+Fly mode goes into core's `EditorCamera`, as its own core pull request, because any three.js
+app can use it.
+
+### Settings
+
+One modal (smoke-ui's `Sheet` and `Tabs`), with two sides:
+
+- **Editor settings,** saved on this machine:
+  - camera: fly speed, mouse sensitivity, invert Y
+  - editor keys
+  - autosave
+  - recent projects
+  - updates: check now, and the running version
+- **Project settings,** saved in `project.json`:
+  - general: name, start scene
+  - rendering: background colour, environment and fog, pixel ratio
+  - input map: an editor for core's `ActionMap` (`toJSON`/`load`), where you click an action and
+    press a key to bind it
+  - physics, once it exists
+  - export
+
+## Web and desktop
+
+### One build, two ways to run it
+
+- **Web:** the editor's web build is published with the docs site, at
+  `https://n3rdw1z4rd.github.io/core/editor/`. It's a demo that opens on a bundled sample project,
+  already running, and it's where versions are hosted. `buildManifest()` writes its
+  `version.json`.
+- **Desktop:** core's Electron shell (`createDesktopApp`), with `update.site` pointing at the web
+  build. The app downloads newer builds on start, as crumbledeep does. Only changes to the shell
+  itself need a new installer.
+
+### Storage
+
+The editor saves through one interface with two implementations:
+
+- **Folders on disk,** through the File System Access API: the desktop app, and Chrome/Edge on
+  the web. A project is a real folder, so git works on it.
+- **Browser storage** (OPFS), with zip import and export: Firefox and Safari, which can't open
+  folders, and the demo.
+
+### Export
+
+- **Web:** a static folder or zip: `index.html`, the player, the project and its assets.
+- **Desktop (later):** an installer needs electron-builder, which can't run inside the app. The
+  editor would export the web build plus an Electron project, packaged by one command or a
+  workflow.
+
+### Desktop builds in CI
+
+- A workflow started by hand, with tick boxes for Linux, Windows and macOS, as in crumbledeep.
+- It runs on GitHub's own runners, which are free for a public repo, macOS included.
+- It never runs on `pull_request`.
+
+## core pull requests this needs
+
+Each is its own branch off `main`.
+
+1. **An update site with a path:** the updater accepts `https://host/path`, so builds can come
+   from GitHub Pages (`…/core/editor`). Still HTTPS only, plus localhost for tests.
+2. **Remembered folder access:** core's Electron shell keeps the File System Access permission
+   for folders you've opened, so the last project reopens without asking.
+3. **Fly mode in `EditorCamera`.**
+
+## Milestones
+
+1. **Engine core:** the project and scene model, the loop with run levels, built-in mesh, light and
+   camera, script components, and the player.
+2. **Editor shell:**
+   - the running view, hierarchy, select and inspect with the half-screen camera
+   - the gizmo, add/remove/edit components
+   - undo, edit/play with snapshot and replay
+   - save and load, storage
+   - the settings modal
+3. **Writing components:** the script editor, and creating component types.
+4. **Export.**
+5. **Graph components.**
+6. **Assets and prefabs:** glTF, textures, audio.
+
+The web demo and the desktop app come with milestone 2: the docs build publishes the editor, and
+the desktop workflow packages it.
