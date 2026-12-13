@@ -75,7 +75,7 @@ export interface DesktopAppOptions {
      * Needs `version.json` in each build: see `buildManifest()` in `@n3rdw1z4rd/core/vite`.
      */
     update?: false | {
-        /** https://host[:port] the builds come from */
+        /** https://host[:port][/path] the builds come from, e.g. a GitHub Pages project site */
         site: string,
         /** this app's desktop API level: a build that needs more waits for a rebuilt app. Default 1 */
         api?: number,

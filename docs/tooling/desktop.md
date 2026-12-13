@@ -39,6 +39,8 @@ if (desktop) {
 
 With `update` set, the app runs the newest complete build it has (one it downloaded, or the bundled one), then checks the site's `version.json`. If the site has a newer build that this app's `api` level can run, it downloads every file, checks each one's size and SHA-256, switches to it and reloads. If anything is wrong it carries on with what it has; see `desktop.log` in the app's user data folder.
 
+The site is `https://host`, with an optional port and path: `https://you.github.io/my-app` works for a build published to GitHub Pages. Only HTTPS is accepted, apart from `http://localhost` for testing.
+
 Each build needs its `version.json`, from the [`buildManifest()` Vite plugin](/tooling/vite#buildmanifest-and-buildid):
 
 ```ts

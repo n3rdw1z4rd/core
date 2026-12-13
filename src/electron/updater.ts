@@ -32,7 +32,7 @@ export interface FetchLike {
 }
 
 export interface UpdateOptions {
-    /** where builds come from: https://host[:port] (http only for localhost) */
+    /** where builds come from: https://host[:port][/path] (http only for localhost) */
     site: string,
     /** where downloaded builds are kept: one folder each, and current.json naming the one to run */
     store: string,
@@ -54,9 +54,19 @@ export type UpdateResult =
 
 const VERSION_ID = /^[\w.-]+$/;
 
-/** Whether `site` is one builds may come from: https, or http on localhost (for tests). */
+// a host and port, then an optional path of plain segments: no query, fragment, empty segment
+// or trailing slash (builds are fetched as `${site}/${file}`)
+const SITE_PATH = String.raw`(:\d+)?(\/[\w.~%-]+)*`;
+const HTTPS_SITE = new RegExp(String.raw`^https:\/\/[\w.-]+${SITE_PATH}$`);
+const LOCAL_SITE = new RegExp(String.raw`^http:\/\/(localhost|127\.0\.0\.1)${SITE_PATH}$`);
+
+/**
+ * Whether `site` is one builds may come from: https, or http on localhost (for tests), with an
+ * optional path, e.g. `https://example.github.io/my-app` for a build published to GitHub Pages.
+ * No trailing slash: `createDesktopApp` strips it.
+ */
 export function isUpdateSite(site: string): boolean {
-    return /^https:\/\/[\w.-]+(:\d+)?$/.test(site) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(site);
+    return HTTPS_SITE.test(site) || LOCAL_SITE.test(site);
 }
 
 function readJson<T>(file: string): T | undefined {
