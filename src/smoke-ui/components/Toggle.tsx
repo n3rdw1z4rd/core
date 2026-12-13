@@ -5,7 +5,7 @@ import { COLOR_ACCENT, COLOR_BORDER, COLOR_FG } from './tokens';
 /**
  * An on/off switch bound to a boolean Signal (`role="switch"`).
  *
- * After protolife's Toggle and voxel-crawler's OnOff; a switch look, where Checkbox is a plain
+ * From proc-gen and voxel-crawler's OnOff; a switch look, where Checkbox is a plain
  * checkbox.
  */
 export const Toggle = ({ label, signal }: { label: string, signal: Signal<boolean> }) => (

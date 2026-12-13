@@ -51,15 +51,15 @@ nearly as they were; each file's doc comment still names the app versions it cam
 
 | Component | Candidate | Made from | Changed on the way in |
 |---|---|---|---|
-| `Slider` | 1 | protolife (`format`) | Replaces the old `Slider`, same props plus `format`; the range stretches to fill its row. |
+| `Slider` | 1 | proc-gen, with crumbledeep's `format` | Replaces the old `Slider`, same props plus `format`; the range stretches to fill its row. |
 | `Choices` | 2 | voxel-slasher `MoveToggle`, homepage `Seg` | `T` is taken from `signal` only (`NoInfer`), so a `Signal<'a' \| 'b'>` with literal options type-checks. |
-| `Button` | 3 | protolife | Its `disabled` binding is released on `unmount`. |
-| `Stat` | 4 | protolife, with crumbledeep's `color` | Generic, so a `Signal` of a string union is accepted. |
+| `Button` | 3 | proc-gen | Its `disabled` binding is released on `unmount`. |
+| `Stat` | 4 | proc-gen, with crumbledeep's `color` | Generic, so a `Signal` of a string union is accepted. |
 | `NumberField` | 5 | apparatus (also ng) | |
 | `SeedField` | 5 | apparatus `SeedInput` | |
-| `Toggle` | 7 | protolife `Toggle`, voxel-crawler `OnOff` | |
-| `Section` | 8 | protolife, made collapsible | |
-| `visibleWhen` | 9 | protolife | |
+| `Toggle` | 7 | proc-gen, voxel-crawler `OnOff` | |
+| `Section` | 8 | proc-gen, made collapsible | |
+| `visibleWhen` | 9 | proc-gen, voxel-editor `show` | |
 
 Each has browser tests (`src/test/browser/controls-tests.tsx`), and `demo/components/controls.html`
 has them all in one panel. proc-gen should now delete its `src/ui` and import these (phase 2).
@@ -79,7 +79,6 @@ Paths are `repo/path:line`, on the repo's default branch unless a branch is name
 ### Tier 1: built in three or more repos
 
 1. **Slider with a formatted readout.** ✅ Done: `Slider` has `format`.
-   - `protolife/src/ui/controls.tsx:15` (`value`, `format`; see the appendix)
    - `crumbledeep/src/ui/hud.tsx:181` (`signal`, `min`, `max`, `step`, `format`)
    - `voxel-crawler/src/ui/hud.tsx:121` (takes a game `Knob` and `help`; extract the generic part)
 
@@ -90,7 +89,6 @@ Paths are `repo/path:line`, on the repo's default branch unless a branch is name
    - `voxel-slasher` branch `claude/calvins-update`, `src/ui/Screens.tsx:64` `MoveToggle`
 
 3. **Button, Icon and an action bar.** `Button` ✅ done; **`Icon` and the action bar are still to do.**
-   - `protolife/src/ui/controls.tsx:53` `Button({ onClick, children, title?, primary? })`
    - `apparatus/src/ui/action-bar.tsx:8` `Btn({ label, onClick, children, className, hidden, state })`
      and `ActionBar` (`:20`); the same in `ng` and `particles`
    - `apparatus/src/ui/icons.tsx:22` `Icon({ name })`: SVG paths by name (same in `ng`, `particles`).
@@ -98,7 +96,6 @@ Paths are `repo/path:line`, on the repo's default branch unless a branch is name
 
 4. **Stat / readout and a status bar.** `Stat` ✅ done; **the status bar is still to do** (see also
    proc-gen's folding performance overlay, above).
-   - `protolife/src/ui/controls.tsx:60` `Stat({ label, value: Signal<string> })`
    - `crumbledeep/src/ui/hud.tsx:32` `Stat({ label, value, color? })`
    - `apparatus/src/main.tsx:27` `Stats`: a `·`-separated line of values (same in `ng`, `particles`)
    - `voxel-crawler/src/ui/hud.tsx:490` `PerfLine` (fps line)
@@ -119,12 +116,11 @@ Paths are `repo/path:line`, on the repo's default branch unless a branch is name
 ### Tier 2: built twice, or plainly generic
 
 7. **Toggle switch.** ✅ Done: `Toggle`, kept separate from `Checkbox`.
-   `protolife/src/ui/controls.tsx:42`, `voxel-crawler/src/ui/hud.tsx:629` `OnOff`.
-8. **Collapsible section.** ✅ Done: `Section` (a `<details>` inside a `Panel`). Still open: whether
-   `Panel` itself should collapse too (`collapsible` / `open: Signal<boolean>`).
-   `protolife/src/ui/controls.tsx:8` `Section`.
+   `voxel-crawler/src/ui/hud.tsx:629` `OnOff`.
+8. **Collapsible section.** ✅ Done: `Section` (a `<details>` inside a `Panel`). `Panel` itself stays as it is
+   for now (the owner may extend it later).
 9. **Show/hide helper.** smoke-ui has no conditional rendering, so apps bind `display`:
-   `protolife/src/ui/controls.tsx` `visibleWhen(cond, display)`, voxel-editor's `show(signal)`
+   voxel-editor's `show(signal)`
    (used in `src/ui/FileMenu.tsx`), and inline `computed(() => ... ? '' : 'none')` in apparatus.
    ✅ Done: `visibleWhen`.
 10. **Tree / hierarchy list.** Start from voxel-editor branch `object-mode`,
@@ -159,20 +155,21 @@ Once a release of core has the components, per repo. Each app first moves off th
 - tsconfig's `jsxImportSource` and the Vite plugin: `@n3rdw1z4rd/core` and
   `@n3rdw1z4rd/core/smoke-ui/vite-plugin`.
 
-Then it replaces its own copies:
+Then it replaces its own copies. **Each repo has a `SMOKE_UI.md` at its root, on branch
+`smoke-ui-to-core`**, with the exact files, imports and replacements; this table is the summary.
 
 | Repo | smoke-ui now | Replace |
 |---|---|---|
 | proc-gen | ^0.4.1 | `src/ui`: all of it (done in core) |
-| protolife (no remote) | ^0.2.0 | `src/ui/controls.tsx`: all of it |
 | voxel-crawler | ^0.3.3 | `Slider` (generic part), `Choices`, `OnOff`, `PerfLine`, `toast`, touch controls |
 | crumbledeep | ^0.3.3 | `Slider`, `Stat`, toast, `PromptModal`, touch controls |
 | voxel-editor | ^0.4.1 | `Choice`, `SizeFields`, `StatusBar`, `show`, `ScenePanel` tree, `FileMenu` |
-| apparatus, ng | ^0.4.1 / ^0.2.0 | `Btn` / `ActionBar`, `Icon`, `NumberField`, `SeedInput`, `Stats`, `Hierarchy`, `SheetGrip` |
-| particles | ^0.2.0 | as apparatus; `src/ui/confirm-reset.tsx` → `confirmBox` |
+| apparatus | ^0.4.1 | `Btn` / `ActionBar`, `Icon`, `NumberField`, `SeedInput`, `Stats`, `Hierarchy`, `SheetGrip` |
+| particles | ^0.2.0 | as apparatus (its `NumberField` is gone); `src/ui/confirm-reset.tsx` → `confirmBox` |
 | homepage | ^0.4.1 | `Seg` |
 | voxel-slasher | ^0.3.2 | `Bar`, `MoveToggle` (branch `claude/calvins-update`) |
-| deep-dark | ^0.2.0 | fullscreen button, console |
+| node-graph-editor | ^0.3.3 | nothing (node-graph only) |
+| deep-dark | ^0.2.0 | nothing yet: the fullscreen button and console are gone; `src/touchControls.ts` for touch controls |
 
 Repos on smoke-ui 0.2 or 0.3 are the furthest behind: check what changed up to 0.4.1 before
 switching them to core.
@@ -191,85 +188,8 @@ switching them to core.
 ## Where the code lives
 
 - Most of these repos are private on GitHub under `n3rdw1z4rd`; a session needs access to each.
-- **No remote, so only on the owner's machine:** ai-fun, ide, particles2, protolife, smoke-test,
-  voxel-space. protolife's controls are copied in the appendix so this work doesn't depend on it.
+- **No remote, so only on the owner's machine:** ai-fun, ide, particles2, smoke-test, voxel-space.
+- **`ng`** isn't on GitHub under that name (`ngn` is empty; `node-graph-editor` is a different, small
+  app). The `ng` mentions above come from a copy on the owner's machine.
 - **Newer work on branches:** voxel-editor `object-mode` (the tree view), voxel-slasher
   `claude/calvins-update` (`MoveToggle`).
-
-## Appendix: `protolife/src/ui/controls.tsx`
-
-The cleanest small set of Signal-bound controls among the apps, and not on GitHub:
-
-```tsx
-import { Signal } from "@n3rdw1z4rd/smoke-ui";
-
-/**
- * Small lil-gui-style controls bound directly to Signals.
- * smoke-ui has no conditional rendering, so visibility is a bound style.
- */
-
-export const Section = (props: { title: string; children?: unknown }) => (
-    <section className="section">
-        <h2>{props.title}</h2>
-        {props.children}
-    </section>
-);
-
-export const Slider = (props: {
-    label: string;
-    value: Signal<number>;
-    min: number;
-    max: number;
-    step?: number;
-    format?: (v: number) => string;
-}) => {
-    const fmt = props.format ?? ((v: number) => String(v));
-    const shown = new Signal(fmt(props.value.get()));
-    props.value.subscribe((v) => shown.set(fmt(v)));
-    return (
-        <label className="row slider">
-            <span className="label">{props.label}</span>
-            <input
-                type="range"
-                min={String(props.min)}
-                max={String(props.max)}
-                step={String(props.step ?? 1)}
-                value={props.value}
-                onInput={(e: Event) => props.value.set(Number((e.target as HTMLInputElement).value))}
-            />
-            <span className="value">{shown}</span>
-        </label>
-    );
-};
-
-export const Toggle = (props: { label: string; value: Signal<boolean> }) => (
-    <label className="row toggle">
-        <input
-            type="checkbox"
-            checked={props.value}
-            onChange={(e: Event) => props.value.set((e.target as HTMLInputElement).checked)}
-        />
-        <span className="label">{props.label}</span>
-    </label>
-);
-
-export const Button = (props: { onClick: () => void; children?: unknown; title?: string; primary?: boolean }) => (
-    <button className={props.primary ? "btn primary" : "btn"} title={props.title ?? ""} onClick={props.onClick}>
-        {props.children}
-    </button>
-);
-
-/** a label/value pair for the readout grid */
-export const Stat = (props: { label: string; value: Signal<string> }) => (
-    <div className="stat">
-        <span className="stat-label">{props.label}</span>
-        <span className="stat-value">{props.value}</span>
-    </div>
-);
-
-export function visibleWhen(cond: Signal<boolean>, display = "block"): Signal<string> {
-    const out = new Signal(cond.get() ? display : "none");
-    cond.subscribe((v) => out.set(v ? display : "none"));
-    return out;
-}
-```

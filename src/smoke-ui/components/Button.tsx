@@ -6,7 +6,7 @@ import { COLOR_ACCENT, COLOR_BG, COLOR_BG_ELEVATED, COLOR_BORDER, COLOR_FG, RADI
 /**
  * A button; `primary` fills it with the accent color.
  *
- * From protolife's Button; apparatus, ng and particles each built one too (Btn). `disabled` is set
+ * From proc-gen; apparatus, ng and particles each built one too (Btn). `disabled` is set
  * as a property, not an attribute: smoke-ui's JSX sets attributes, and disabled="false" still disables.
  */
 export const Button = ({ onClick, children, title, primary, disabled }: {

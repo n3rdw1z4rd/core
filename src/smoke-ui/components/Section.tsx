@@ -5,7 +5,7 @@ import { ensureTheme } from './theme';
  * A titled group of controls that folds up (a `<details>`), for use inside a Panel, like a
  * lil-gui folder.
  *
- * From protolife's Section, made collapsible.
+ * From proc-gen, made collapsible.
  */
 export const Section = ({ title, open = true, children }: { title: string, open?: boolean, children?: any }) => {
     ensureTheme();
