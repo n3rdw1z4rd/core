@@ -17,6 +17,9 @@ export const COLOR_FG = "var(--smoke-fg)";
 export const COLOR_FG_MUTED = "var(--smoke-fg-muted)";
 export const COLOR_ACCENT = "var(--smoke-accent)";
 export const COLOR_BORDER = "var(--smoke-border)";
+export const COLOR_DANGER = "var(--smoke-danger)";
+export const COLOR_SUCCESS = "var(--smoke-success)";
+export const COLOR_WARN = "var(--smoke-warn)";
 
 export const SPACING_XS = "var(--smoke-spacing-xs)";
 export const SPACING_SM = "var(--smoke-spacing-sm)";
@@ -42,6 +45,9 @@ export const VAR_NAMES = {
     fgMuted: "--smoke-fg-muted",
     accent: "--smoke-accent",
     border: "--smoke-border",
+    danger: "--smoke-danger",
+    success: "--smoke-success",
+    warn: "--smoke-warn",
 
     spacingXs: "--smoke-spacing-xs",
     spacingSm: "--smoke-spacing-sm",

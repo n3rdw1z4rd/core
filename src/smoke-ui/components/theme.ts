@@ -7,6 +7,12 @@ export type Theme = {
     fgMuted: string;
     accent: string;
     border: string;
+    /** errors, and buttons that can't be taken back */
+    danger: string;
+    /** done, on, good */
+    success: string;
+    /** needs attention */
+    warn: string;
 
     spacingXs: string;
     spacingSm: string;
@@ -28,6 +34,9 @@ export const defaultTheme: Theme = {
     fgMuted: "#999999",
     accent: "#4477ff",
     border: "#3a3a3a",
+    danger: "#b03a3a",
+    success: "#4caf50",
+    warn: "#e0a030",
 
     spacingXs: "4px",
     spacingSm: "8px",

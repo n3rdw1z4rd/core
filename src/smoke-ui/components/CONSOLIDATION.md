@@ -10,7 +10,9 @@ moving it.
 
 Updated the same day, when smoke-ui, smoke-ui-components and smoke-ui-node-graph moved into
 `@n3rdw1z4rd/core`: the old packages are being retired, so this work now happens here. The nine
-components proc-gen had already consolidated are in (see "Done" below).
+components proc-gen had already consolidated are in (see "Done" below), and then the rest of
+phase 1 was built here from the apps' copies (see "Done: the rest of phase 1"). **Phase 1 is
+complete;** what's left is phase 2, in each app.
 
 ## Ground rules
 
@@ -31,16 +33,20 @@ components proc-gen had already consolidated are in (see "Done" below).
 - **Tests and docs:** tests go in core's runner: plain logic in `src/test/` (Node), anything that
   needs a DOM in `src/test/browser/` (headless Chromium: `npm run test:browser:headless`). Add a
   page or section under `demo/components/` (`npm run demo:components`) and an entry in this
-  folder's `README.md`. Bump core's minor version; publishing is the owner's call.
+  folder's `README.md`. Don't change core's version: the owner handles versions and publishing.
 - **Leave game-specific UI where it is** (Minimap, Hotbar, Garage, PackScreen, the crumbledeep
   modals, HUDs).
 
 ## What the components have today
 
 `Panel`, `Row`, `Slider` (with `format`), `Checkbox`, `Toggle`, `Choices`, `NumberField`,
-`SeedField`, `Button`, `Stat`, `Section`, `Vec3Group`, `Tabs`, `Sheet`, `ask` / `confirmBox` /
-`alertBox` (buttons only), `DockHost` / `Dock` / `DockLayout`, `scrubNumbers` / `stepValue`
-(scroll and drag on number fields), `visibleWhen`, `setTheme` / `ensureTheme` and the tokens.
+`SeedField`, `Button`, `Stat`, `Section`, `Vec3Group` (sliders or `fields`), `Meter`, `Tabs`,
+`Sheet`, `ask` / `confirmBox` / `alertBox` / `promptBox` (with fields), `toast`, `Icon` /
+`registerIcons`, `ActionBar` / `ActionButton`, `Menu`, `Select`, `Tree`, `StatusBar`,
+`BottomSheet` / `SheetGrip`, `Stick`, `PadButton`, `touchMode`, `FullscreenButton`, `PageConsole`,
+`DockHost` / `Dock` / `DockLayout`, `scrubNumbers` / `stepValue` (scroll and drag on number
+fields), `visibleWhen`, `setTheme` / `ensureTheme` and the tokens (now with `danger`, `success` and
+`warn` colours).
 See this folder's `README.md`.
 
 ## Done: moved in from proc-gen `src/ui`
@@ -69,8 +75,27 @@ that folds to one line (fps, frame time, draw calls, triangles) and unfolds to a
 which in `localStorage`. Its numbers are three.js-specific, but the folding readout itself is
 generic, and could become a component here.
 
-**Still to do:** `Icon` and the action bar (3), a status bar (4), toast (6), and everything in tier 2
-from 10 on.
+## Done: the rest of phase 1
+
+Built here from the apps' copies, to the ground rules above (props take Signals, styles are tokens,
+no app types). Each file's doc comment names the copies it came from.
+
+| Component | Candidate | Made from | Differences an app will meet |
+|---|---|---|---|
+| `Icon`, `registerIcons` | 3 | apparatus `icons.tsx` | Apps register their own paths (`registerIcons({ box: "M…" })`); app-only shapes (`vr`, `box`, `ball`, `hammer`) aren't built in. |
+| `ActionBar`, `ActionButton` | 3 | apparatus `ActionBar` / `Btn` | `hidden`, `state` and `icon` are Signals, not functions; an `icon` Signal swaps play / stop without two spans. Positioning is the app's (`floating` is bottom centre). |
+| `StatusBar` | 4 | voxel-editor `StatusBar`, apparatus `Stats` | Items are children; `message` takes text or `{ text, error }`. |
+| `toast` | 6 | the panels' `toast`, voxel-crawler `showToast` | `toast(text, { kind: "error" })` for the panel's `bad`; several stack. A queue of one at a time (crumbledeep's achievements) stays the app's. |
+| `Vec3Group` `fields` | 5 | voxel-editor `SizeFields` | Stacked rows, not one line. |
+| `promptBox` | 11 | the panels' `ask(title, { fields })` | Named `promptBox` (`ask` keeps its buttons signature); select options are `{ value, label }`, not tuples; `ok` for `confirm`; numbers come back as numbers. |
+| `Menu`, `Select` | 12 | voxel-editor `FileMenu`, apparatus `ExamplesMenu` | Entries are data; inline renaming stays the app's. |
+| `Tree` | 10 | voxel-editor `ScenePanel` (`object-mode`), apparatus `Hierarchy` | Data in (`TreeNode`), events out. Reordering within a group (voxel-editor's ▲ ▼) stays the app's buttons; the details form under the tree too. |
+| `BottomSheet`, `SheetGrip` | 13 | apparatus `SheetGrip` | `DockHost`'s phone layout stacks docks and has no resizable height, so this is separate. |
+| `Stick`, `PadButton`, `touchMode` | 14 | voxel-crawler `Stick` / `Hold` / `touchMode`, crumbledeep `Pad`, deep-dark's joystick | One `Stick` for one-way and floating two-way sticks; `PadButton` covers hold and repeat. Layouts (a d-pad, which buttons where) stay the app's. |
+| `Meter` | 15 | voxel-slasher `Bar` | voxel-crawler's `SpeedGauge` (an arc) stays the game's. |
+| `FullscreenButton`, `PageConsole` | 16 | (new) | deep-dark's versions are gone, so these were written fresh. |
+
+Tests: `src/test/browser/ui-tests.tsx`. Demo: `demo/components/ui.html`.
 
 ## Candidates, most duplicated first
 
@@ -88,27 +113,26 @@ Paths are `repo/path:line`, on the repo's default branch unless a branch is name
    - `homepage/src/main.tsx:71` `Seg<T>({ value, options, label })`
    - `voxel-slasher` branch `claude/calvins-update`, `src/ui/Screens.tsx:64` `MoveToggle`
 
-3. **Button, Icon and an action bar.** `Button` ✅ done; **`Icon` and the action bar are still to do.**
+3. **Button, Icon and an action bar.** ✅ Done: `Button`, `Icon`, `ActionBar`.
    - `apparatus/src/ui/action-bar.tsx:8` `Btn({ label, onClick, children, className, hidden, state })`
      and `ActionBar` (`:20`); the same in `ng` and `particles`
    - `apparatus/src/ui/icons.tsx:22` `Icon({ name })`: SVG paths by name (same in `ng`, `particles`).
      A shared `Icon` needs a way for apps to register their own paths.
 
-4. **Stat / readout and a status bar.** `Stat` ✅ done; **the status bar is still to do** (see also
-   proc-gen's folding performance overlay, above).
+4. **Stat / readout and a status bar.** ✅ Done: `Stat`, `StatusBar`. Still open: proc-gen's folding
+   performance overlay (above).
    - `crumbledeep/src/ui/hud.tsx:32` `Stat({ label, value, color? })`
    - `apparatus/src/main.tsx:27` `Stats`: a `·`-separated line of values (same in `ng`, `particles`)
    - `voxel-crawler/src/ui/hud.tsx:490` `PerfLine` (fps line)
    - `voxel-editor/src/ui/StatusBar.tsx:5` `StatusBar`
 
-5. **Number fields.** `NumberField` and `SeedField` ✅ done. Still open: `Vec3Group` could offer
-   fields as well as sliders, and voxel-editor's `SizeFields` (below) is a `Vec3Group` of fields.
+5. **Number fields.** ✅ Done: `NumberField`, `SeedField`, and `Vec3Group` with `fields`.
    - `apparatus/src/ui/controls-dom.tsx:45` `NumberField` (same in `ng`; `particles` has drifted)
    - `apparatus/src/ui/controls-dom.tsx:11` `SeedInput` (a seed field wired to apparatus's store;
      also `ng`, `particles/src/ui/controls-dom.tsx:11`)
    - `voxel-editor/src/ui/SizeFields.tsx:24` `SizeFields`: integer x/y/z fields, commits on change
 
-6. **Toast.**
+6. **Toast.** ✅ Done: `toast`.
    - `voxel-crawler/src/ui/hud.tsx:72` `toast` (a `Signal<string>`)
    - `crumbledeep/src/ui/hud.tsx:1297` `AchievementToast` (the generic part is the toast itself)
    - `crumbledeep/panel/web/src/ui.tsx:22` `toast(message, bad?)`, identical in `voxel-crawler/panel`
@@ -123,25 +147,26 @@ Paths are `repo/path:line`, on the repo's default branch unless a branch is name
    voxel-editor's `show(signal)`
    (used in `src/ui/FileMenu.tsx`), and inline `computed(() => ... ? '' : 'none')` in apparatus.
    ✅ Done: `visibleWhen`.
-10. **Tree / hierarchy list.** Start from voxel-editor branch `object-mode`,
+10. **Tree / hierarchy list.** ✅ Done: `Tree`. Start from voxel-editor branch `object-mode`,
     `src/ui/ScenePanel.tsx` (drag to reorder and re-parent, rename, hide toggles, indent per level),
     the fullest version. Also `apparatus/src/ui/hierarchy.tsx:19` (same in `ng`). Data in, events out:
     no app types in the component.
-11. **Prompt dialog with fields.** Extend `ask` to take input fields, after
+11. **Prompt dialog with fields.** ✅ Done: `promptBox`. Extend `ask` to take input fields, after
     `crumbledeep/panel/web/src/ui.tsx:53` `ask(title, { message, fields, confirm, danger })` (fields
     interface at `:44`). Also `crumbledeep/src/ui/hud.tsx:729` `PromptModal`.
-12. **Menus.** A dropdown menu with submenus, after `voxel-editor/src/ui/FileMenu.tsx:24`; and a
+12. **Menus.** ✅ Done: `Menu`, `Select`. A dropdown menu with submenus, after `voxel-editor/src/ui/FileMenu.tsx:24`; and a
     styled select, after `apparatus/src/graph/main.tsx:34` `ExamplesMenu`.
-13. **Bottom sheet with a drag grip.** `apparatus/src/ui/dock.tsx` `SheetGrip` (same in `ng`,
+13. **Bottom sheet with a drag grip.** ✅ Done: `BottomSheet`, `SheetGrip`. `apparatus/src/ui/dock.tsx` `SheetGrip` (same in `ng`,
     `particles`): touch events, not pointer events, so mobile browsers don't cancel the drag. First
     check whether the phone layout of `DockHost` already covers it; if so, apps switch to that.
-14. **Touch controls** (maybe their own entry point, e.g. `smoke-ui-components/touch`):
+14. **Touch controls.** ✅ Done: `Stick`, `PadButton`, `touchMode` (in the components entry point;
+    bundlers leave out what an app doesn't import).
     `crumbledeep/src/ui/hud.tsx:84` `Pad` and `:110` `TouchControls`,
     `voxel-crawler/src/ui/touch.tsx:18` `Stick` and `:52` `Hold`.
-15. **Meter / progress bar.** `voxel-slasher/src/ui/Hud.tsx:8` `Bar({ value, className? })`;
+15. **Meter / progress bar.** ✅ Done: `Meter`. `voxel-slasher/src/ui/Hud.tsx:8` `Bar({ value, className? })`;
     maybe `voxel-crawler/src/ui/hud.tsx:571` `SpeedGauge`.
-16. **Fullscreen button and on-page console.** `deep-dark/src/helpers.tsx:1` `AddFullscreenButton`,
-    `deep-dark/src/console.tsx:64` `CreateConsoleLogger`.
+16. **Fullscreen button and on-page console.** ✅ Done: `FullscreenButton`, `PageConsole`, written
+    fresh: deep-dark's `AddFullscreenButton` and `CreateConsoleLogger` are no longer in its repo.
 
 ## Phase 2: switching the apps over
 

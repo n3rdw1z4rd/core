@@ -13,6 +13,6 @@ export default defineConfig({
         },
     },
     build: {
-        rollupOptions: { input: ['index.html', 'sheets.html', 'numbers.html', 'controls.html'].map((f) => new URL(f, import.meta.url).pathname) },
+        rollupOptions: { input: ['index.html', 'sheets.html', 'numbers.html', 'controls.html', 'ui.html'].map((f) => new URL(f, import.meta.url).pathname) },
     },
 });

@@ -91,7 +91,7 @@ setTheme({ accent: "#22cc88" }, someContainerElement);
 
 | Category | Tokens |
 |---|---|
-| Color | `bg`, `bgElevated`, `fg`, `fgMuted`, `accent`, `border` |
+| Color | `bg`, `bgElevated`, `fg`, `fgMuted`, `accent`, `border`, `danger`, `success`, `warn` |
 | Spacing | `spacingXs`, `spacingSm`, `spacingMd`, `spacingLg` |
 | Radius | `radiusSm`, `radiusMd` |
 | Typography | `fontMono`, `fontSizeSm`, `fontSizeMd` |
@@ -122,8 +122,13 @@ setTheme({ accent: "#22cc88" }, someContainerElement);
   `Signal` or a plain string or number), like lil-gui's `.listen()`.
 - **`Section({ title, open?, children })`** — a titled group that folds up
   (a `<details>`), for inside a `Panel`, like a lil-gui folder.
-- **`Vec3Group({ title, x, y, z, min, max, step? })`** — three `Slider`s for
-  x/y/z, e.g. for position/rotation/scale.
+- **`Vec3Group({ title, x, y, z, min, max, step?, fields? })`** — three
+  `Slider`s for x/y/z, e.g. for position/rotation/scale; with `fields`, three
+  `NumberField`s instead (then `min` and `max` are optional).
+- **`Meter({ value, min?, max?, label?, text?, color?, thin?, progress? })`** —
+  a bar that fills from the left (health, progress), clamped to `min`..`max`
+  (default 0..1). `text` is a readout beside the label; `color` may be a
+  `Signal`, to turn red when low.
 - **`visibleWhen(condition, display = "block")`** — smoke-ui has no
   conditional rendering, so show and hide by binding `display`:
   `style={{ display: visibleWhen(advanced) }}`.
@@ -221,7 +226,97 @@ if (await confirmBox("Empty the trash?", "3 documents go for good.", "Empty", "C
   `confirm()` and `alert()`, resolving to the button pressed (Escape: the
   last, i.e. Cancel). One at a time; a second waits for the first.
 
+- **`promptBox(title, { message?, fields?, ok?, cancel?, danger? })`**: asks
+  for values in place of `prompt()`. `fields` are `{ name, label, type?, value?,
+  options?, placeholder?, required?, min?, max?, step? }` (types: `text`,
+  `password`, `number`, `checkbox`, `select`). Resolves to the values by name
+  (numbers as numbers, checkboxes as booleans), or `null` on Cancel.
+- **`toast(message, { kind?, ms?, onClick? })`**: a short message at the bottom
+  of the page that goes by itself (`kind`: `info`, `success`, `error`; `ms: 0`
+  stays until clicked). Returns a function that dismisses it.
+
 `npm run demo:components` then `/sheets.html` shows them.
+
+## Toolbars, menus, trees and status
+
+```tsx
+import { Signal } from "@n3rdw1z4rd/core";
+import { ActionBar, ActionButton, Menu, StatusBar, Tree, registerIcons } from "@n3rdw1z4rd/core/smoke-ui/components";
+
+registerIcons({ box: "M4 7h16v10H4z" });            // your own icons, by name
+const playing = new Signal(false);
+
+<ActionBar label="tools" floating>
+  <ActionButton label="play / stop (space)" active={playing}
+    icon={Signal.computed(() => (playing.get() ? "stop" : "play"))} onClick={togglePlay} />
+  <ActionButton label="add a box (b)" icon="box" onClick={addBox} />
+</ActionBar>
+
+<Menu label={docName} align="end" items={() => [
+  { label: "New…", shortcut: "Alt+N", onSelect: newDocument },
+  { label: "Recent", items: () => recent().map((r) => ({ label: r.name, onSelect: () => open(r) })) },
+  "separator",
+  { label: "Settings…", onSelect: () => settingsOpen.set(true) },
+]} />
+
+<Tree label="Scene" nodes={sceneNodes} selected={selectedId}
+  onRename={rename} onToggleHidden={toggleHidden} onMove={reparent} />
+
+<StatusBar message={status} hint="Wheel zoom · F frame">{fps}{voxelCount}</StatusBar>
+```
+
+- **`Icon({ name, size?, title? })`**: an inline SVG icon by name, in
+  `currentColor`. `registerIcons({ name: pathData })` adds or replaces icons
+  (24×24 path data; `{ d, filled: true }` for solid ones); `iconNames()` lists
+  them. Built in: `play`, `pause`, `step`, `stop`, `restart`, `code`, `panel`,
+  `eye`, `eyeOff`, `close`, `plus`, `minus`, `check`, `trash`, `fit`, `menu`,
+  `chevronDown`, `chevronRight`, `fullscreen`, `fullscreenExit`.
+- **`ActionBar({ label, floating?, children })`** and
+  **`ActionButton({ label, onClick, icon?, hidden?, disabled?, active?, state? })`**:
+  a pill of round, thumb-sized buttons (36px, 44px on touch screens). `icon`
+  may be a `Signal`; `active` sets `aria-pressed`; `state` is copied to
+  `data-state` for the app's own CSS. Arrow keys move along the bar.
+- **`Menu({ label, items, title?, align? })`**: a button that drops down a menu
+  of `{ label, onSelect?, shortcut?, title?, disabled?, items? }` entries,
+  `"separator"` and `{ note }`, with submenus (`items`, or a function called
+  each time it opens). Arrow keys, Enter and Escape work; `align: "end"` opens
+  it, and its submenus, toward the left.
+- **`Select({ options, signal?, placeholder?, onPick? })`**: a dropdown list in
+  the theme's look. Bound to `signal`, or a menu of actions with `onPick` that
+  shows `placeholder` again after each pick.
+- **`Tree({ label, nodes, selected, filter?, maxRows?, onActivate?, onRename?, onToggleHidden?, onMove? })`**:
+  rows that fold, from data: `nodes` is a `Signal<TreeNode[]>` (`{ id, label,
+  info?, children?, hidden? }`), `selected` a `Signal<string | null>`. Arrow
+  keys move and fold, Enter or a double click activates, F2 renames. Each
+  `on…` callback turns on its feature: the eye button, renaming, dragging a
+  row onto one with `children` (or onto the list's end, to the top).
+- **`StatusBar({ message?, hint?, inline?, children })`**: a `·`-separated line
+  of readouts. An item given as text or a `Signal` hides while it's empty.
+  `message` is a `Signal` of text or `{ text, error }`; `hint` is muted, at
+  the far end.
+
+## Touch and phones
+
+- **`BottomSheet({ label, fraction, open?, min?, max?, children })`**: a panel
+  along the bottom of its (positioned) container, `fraction` of its height,
+  with a grip to drag it taller or shorter. **`SheetGrip({ fraction, … })`**
+  is the grip alone, for a panel of your own. Touch drags use touch events,
+  so mobile browsers don't cancel them.
+- **`Stick({ onChange, axis?, radius?, deadZone?, floating?, label? })`**: an
+  analog stick: `onChange(x, y)` from -1 to 1, back to 0 on release. `axis:
+  "x"` or `"y"` makes a one-way stick (steering, throttle); `floating` puts it
+  where the finger lands.
+- **`PadButton({ label, onPress?, onHold?, repeat? })`**: a button that acts on
+  press, not release; `repeat` keeps `onPress` firing while held, like a key.
+- **`touchMode()`**: a page-wide `Signal<boolean>`, on with a touch and off
+  with a key press, for showing touch controls: `visibleWhen(touchMode())`.
+- **`FullscreenButton({ target?, label? })`**: an `ActionButton` that toggles
+  fullscreen, hidden where the browser can't.
+- **`PageConsole({ open?, max? })`**: an on-page copy of the console (and
+  uncaught errors), for phones without dev tools; unmounting it puts the
+  console back.
+
+`npm run demo:components` then `/ui.html` shows these and the section above.
 
 ## Number fields: scroll and drag
 
