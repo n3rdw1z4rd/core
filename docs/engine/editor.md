@@ -11,7 +11,7 @@ npm run editor
 Then open the address it prints (`http://localhost:5173/`). **Try the sample** opens a project kept in memory; save it to a folder (or the browser's storage) to keep it.
 
 ::: info Still being built
-This is milestone 2 of the [design](https://github.com/n3rdw1z4rd/core/blob/main/src/engine/DESIGN.md). Settings, the web build on this site and the desktop app come next.
+This is milestone 2 of the [design](https://github.com/n3rdw1z4rd/core/blob/main/src/engine/DESIGN.md). The web build on this site and the desktop app come next.
 :::
 
 ## Edit and play
@@ -43,8 +43,20 @@ While you edit, everything that animates or moves keeps running: components and 
 | Delete | Delete |
 | Undo, redo | Ctrl+Z, Ctrl+Shift+Z |
 | Save | Ctrl+S |
+| Settings | Ctrl+, or the ⚙ button |
 
 The inspector shows the entity's transform and each of its components, with their fields. Fields update while the game runs. **Add component** lists the built-in components and the project's scripts. A component whose script doesn't compile is kept and saved as it is, but can't be edited until it does.
+
+## Settings
+
+**Settings** (Ctrl+, or ⚙) has four tabs:
+
+- **Editor:** fly speed, look sensitivity, invert look, the grid, and clearing the Recent list. These are the editor's own, kept on this computer.
+- **Project:** the project's name and the scene it starts in.
+- **Rendering:** background colour, fog, shadows, and the highest pixel ratio the game draws at.
+- **Input:** the game's actions. Add an action, name it, then **+ Add binding** and press a key, a mouse button, the wheel or a gamepad button or stick (Escape cancels). Scripts read actions through `ctx.input`, e.g. `ctx.input.isActionPressed("jump")`.
+
+Project settings apply at once and are saved with the project.
 
 ## Where projects are kept
 

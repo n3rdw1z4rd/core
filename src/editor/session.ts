@@ -1,7 +1,7 @@
 import { MathUtils, Object3D } from 'three';
 import { defineBuiltins } from '../engine/builtins';
 import type { RunMode } from '../engine/kinds';
-import { loadProject, newProject, parseProject, type ProjectDoc } from '../engine/project';
+import { applySettings, loadProject, newProject, parseProject, type ProjectDoc } from '../engine/project';
 import { Runtime } from '../engine/runtime';
 import type { ScriptError } from '../engine/script';
 import type { InputActionMap } from '../input/input-action-map';
@@ -71,7 +71,10 @@ export class EditorSession {
     readonly componentsVersion = new Signal(0);
 
     private snapshot: SceneDoc | null = null;
-    private savedVersion = 0;
+    /** the history's head when last saved or opened; dirty while it's another */
+    private savedHead: Command | undefined = undefined;
+    /** project settings changed since the last save */
+    private settingsChanged = false;
     private unsubscribe: (() => void)[] = [];
     private readonly input: InputActionMap | null;
 
@@ -79,7 +82,7 @@ export class EditorSession {
         this.input = options.input ?? null;
         this.runtime = this.makeRuntime();
         this.watch();
-        this.history.version.subscribe(() => this.dirty.set(this.history.version.get() !== this.savedVersion));
+        this.history.version.subscribe(() => this.updateDirty());
     }
 
     get world() {
@@ -107,8 +110,7 @@ export class EditorSession {
         this.runtime = runtime;
         this.watch();
         this.history.clear();
-        this.savedVersion = this.history.version.get();
-        this.dirty.set(false);
+        this.markSaved();
         this.selection.set(null);
         this.scriptErrors.set(loaded.errors);
         this.project.set({ doc: loaded.doc, store, scene: loaded.scene });
@@ -168,13 +170,21 @@ export class EditorSession {
         if (!p) return;
         const doc = parseProject(JSON.stringify(change(p.doc)));
         this.project.set({ ...p, doc });
-        this.savedVersion = -1;
-        this.dirty.set(true);
+        applySettings(this.runtime, doc.settings);
+        this.settingsChanged = true;
+        this.updateDirty();
     }
 
     private markSaved(): void {
-        this.savedVersion = this.history.version.get();
-        this.dirty.set(false);
+        // a later quick edit mustn't merge into the saved one, or Undo couldn't get back to it
+        this.history.seal();
+        this.savedHead = this.history.head;
+        this.settingsChanged = false;
+        this.updateDirty();
+    }
+
+    private updateDirty(): void {
+        this.dirty.set(this.settingsChanged || this.history.head !== this.savedHead);
     }
 
     /* ── edit and play ─────────────────────────────────────────── */

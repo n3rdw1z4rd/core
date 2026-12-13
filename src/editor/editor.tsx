@@ -14,10 +14,11 @@ import type { ThreeEntity } from '../three/ecs';
 import { Inspector } from './inspector';
 import { ENTITY_TEMPLATES, EditorSession } from './session';
 import {
-    browserProjects, browserStore, canOpenFolders, directoryStore, ensureAccess, forgetProject, hasBrowserStorage,
+    browserProjects, browserStore, canOpenFolders, clearRecentProjects, directoryStore, ensureAccess, forgetProject, hasBrowserStorage,
     memoryStore, pickFolder, recentProjects, rememberProject, type ProjectStore, type RecentProject,
 } from './store';
 import { EDITOR_CSS } from './style';
+import { bindPrefs, openSettings, type SettingsTab } from './settings';
 import { Viewport, type GizmoMode } from './viewport';
 
 /**
@@ -70,6 +71,16 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
     container.append(root);
     const viewport = new Viewport(stage, session);
     const inspector = new Inspector(session);
+    const unbindPrefs = bindPrefs(viewport);
+    const settings = (tab: SettingsTab = 'editor') => openSettings(session, viewport, tab, {
+        version: options.version,
+        clearRecent: guard(async () => {
+            await clearRecentProjects();
+            await refreshLists();
+            await fillRecent();
+            say('Cleared the Recent list');
+        }),
+    });
 
     const message = new Signal<string>('');
     let messageTimer = 0;
@@ -246,6 +257,9 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
             { label: 'Save', shortcut: 'Ctrl+S', onSelect: guard(save), disabled: !has || playing },
             { label: 'Save to…', onSelect: guard(saveTo), disabled: !has || playing },
             { label: 'Revert to saved', onSelect: guard(async () => (await confirmDiscard()) && session.revert()), disabled: !has || session.project.get()?.store.kind === 'memory' },
+            'separator',
+            { label: 'Project settings…', onSelect: () => settings('general'), disabled: !has },
+            { label: 'Settings…', shortcut: 'Ctrl+,', onSelect: () => settings('editor') },
         ];
     };
 
@@ -302,6 +316,7 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
                     onClick={() => viewport.gameView.set(!viewport.gameView.get())} disabled={notEditing}>
                     <Icon name="eye" />
                 </button>
+                <button type="button" className="editor-icon-button editor-settings-button" title="Settings (Ctrl+,)" onClick={() => settings('editor')}>⚙</button>
             </div>
         </header>
     );
@@ -438,6 +453,7 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
             guard(fn)();
         };
         if (mod(e) && k === 's') return run(save);
+        if (mod(e) && e.key === ',') return run(() => settings('editor'));
         if (mod(e) && k === 'z') return run(() => (e.shiftKey ? session.redo() : session.undo()));
         if (mod(e) && k === 'y') return run(() => session.redo());
         if (mod(e) && e.key === 'Enter') return run(togglePlay);
@@ -477,6 +493,7 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
             cancelAnimationFrame(frame);
             removeEventListener('keydown', onKey);
             removeEventListener('beforeunload', beforeUnload);
+            unbindPrefs();
             for (const off of offs) off();
             viewport.dispose();
             session.runtime.dispose();

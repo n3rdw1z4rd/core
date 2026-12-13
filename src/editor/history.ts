@@ -96,6 +96,11 @@ export class History {
         return c;
     }
 
+    /** The last command applied: what Undo would undo. Compared to tell whether a document is back where it was saved. */
+    get head(): Command | undefined {
+        return this.done[this.done.length - 1];
+    }
+
     /** The label of what Undo would undo. */
     get undoLabel(): string | undefined {
         return this.done[this.done.length - 1]?.label;

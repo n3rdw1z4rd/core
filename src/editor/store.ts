@@ -222,3 +222,9 @@ export async function forgetProject(handle: FileSystemDirectoryHandle): Promise<
     for (const r of list) if (!(await r.handle.isSameEntry(handle))) kept.push(r);
     await kv('readwrite', (s) => { s.put(kept, 'recent'); });
 }
+
+/** Empties the Recent list. @category Editor */
+export async function clearRecentProjects(): Promise<void> {
+    if (typeof indexedDB === 'undefined') return;
+    await kv('readwrite', (s) => { s.put([], 'recent'); });
+}
