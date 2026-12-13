@@ -14,7 +14,14 @@
         "esModuleInterop": true,
         "outDir": "dist",
         "rootDir": "src",
-        "ignoreDeprecations": "6.0"
+        "ignoreDeprecations": "6.0",
+        // JSX (smoke-ui) compiles to core's own runtime; paths resolves that from inside core
+        "jsx": "react-jsx",
+        "jsxImportSource": "@n3rdw1z4rd/core",
+        "paths": {
+            "@n3rdw1z4rd/core/jsx-runtime": ["./src/smoke-ui/jsx-runtime.ts"],
+            "@n3rdw1z4rd/core/jsx-dev-runtime": ["./src/smoke-ui/jsx-dev-runtime.ts"]
+        }
     },
     "include": [
         "src"

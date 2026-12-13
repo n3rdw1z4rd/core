@@ -222,6 +222,47 @@ results.get(count.id)!.outputs.count;             // 6
 
 [apparatus](https://github.com/n3rdw1z4rd/apparatus) is built on it: a node graph editor where the graph is a 2D physics scene.
 
+## JSX and UI (`@n3rdw1z4rd/core/smoke-ui`)
+
+smoke-ui (formerly `@n3rdw1z4rd/smoke-ui`) is a tiny JSX runtime with fine-grained, `Signal`-based reactivity. There's no virtual DOM and no diffing: JSX builds real DOM nodes once, and a `Signal` passed as a child, prop or style value is bound to the node and patched in place when it changes.
+
+It's opt-in. Nothing else in core imports it, and projects that don't use JSX need none of this setup. To use it, add the Vite plugin and tell TypeScript where the runtime is:
+
+```ts
+// vite.config.ts
+import { defineConfig } from "vite";
+import { smoke } from "@n3rdw1z4rd/core/smoke-ui/vite-plugin";
+
+export default defineConfig({ plugins: [smoke()] });
+```
+
+```jsonc
+// tsconfig.json
+{ "compilerOptions": { "jsx": "react-jsx", "jsxImportSource": "@n3rdw1z4rd/core" } }
+```
+
+```tsx
+import { Signal } from "@n3rdw1z4rd/core";
+import { unmount } from "@n3rdw1z4rd/core/smoke-ui";
+
+const count = new Signal(0);
+const label = Signal.computed(() => `Count: ${count.get()}`); // a read-only ComputedSignal
+
+const app = (
+    <div>
+        <h1>{label}</h1>
+        <button onClick={() => count.set(count.get() + 1)}>+1</button>
+    </div>
+);
+
+document.body.append(app);
+// later: unmount(app) runs its cleanups, unbinds its Signals and removes it
+```
+
+- **`Signal.computed(calc)`** returns a `ComputedSignal`: its value is `calc()`, and it is recalculated whenever a `Signal` that `calc` read changes. It finds its dependencies again on every run, so branches stay correct. It's read-only (`set` throws); call `dispose()` when you're done with it.
+- **`onCleanup(node, fn)`** registers a cleanup for `unmount(node)` to run.
+- The runtime is at `@n3rdw1z4rd/core/jsx-runtime` (and `/jsx-dev-runtime`); TypeScript and Vite find it from `jsxImportSource`. smoke-ui is ESM-only.
+
 The optional stylesheet (reset + dark defaults) is shipped as plain CSS:
 
 ```ts

@@ -16,6 +16,22 @@
                 "default": "./dist/index.cjs"
             }
         },
+        "./jsx-runtime": {
+            "types": "./dist/smoke-ui/jsx-runtime.d.ts",
+            "import": "./dist/smoke-ui/jsx-runtime.js"
+        },
+        "./jsx-dev-runtime": {
+            "types": "./dist/smoke-ui/jsx-dev-runtime.d.ts",
+            "import": "./dist/smoke-ui/jsx-dev-runtime.js"
+        },
+        "./smoke-ui": {
+            "types": "./dist/smoke-ui/index.d.ts",
+            "import": "./dist/smoke-ui/index.js"
+        },
+        "./smoke-ui/vite-plugin": {
+            "types": "./dist/smoke-ui/vite-plugin.d.ts",
+            "import": "./dist/smoke-ui/vite-plugin.js"
+        },
         "./three": {
             "import": {
                 "types": "./dist/three/index.d.ts",

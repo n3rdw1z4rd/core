@@ -12,6 +12,13 @@ export async function bundleBrowserTests() {
         sourcemap: 'inline', // readable stack traces in the browser
         define: { 'process.exitCode': 'window.__exitCode' },
         logLevel: 'silent',
+        // JSX compiles to core's own runtime (tsconfig: jsxImportSource @n3rdw1z4rd/core), from source
+        jsx: 'automatic',
+        jsxImportSource: '@n3rdw1z4rd/core',
+        alias: {
+            '@n3rdw1z4rd/core/jsx-runtime': './src/smoke-ui/jsx-runtime.ts',
+            '@n3rdw1z4rd/core/jsx-dev-runtime': './src/smoke-ui/jsx-dev-runtime.ts',
+        },
     });
 
     return result.outputFiles[0].text;

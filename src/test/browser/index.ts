@@ -3,6 +3,7 @@
 import { runTests, type RunOptions } from '../assert';
 import { webglRendererTests } from './webgl-renderer-tests';
 import { webglTests } from './webgl-tests';
+import { jsxTests } from './jsx-tests';
 
 declare global {
     interface Window {
@@ -11,4 +12,4 @@ declare global {
     }
 }
 
-window.__runTests = (options) => runTests([webglTests, webglRendererTests], options);
+window.__runTests = (options) => runTests([webglTests, webglRendererTests, jsxTests], options);
