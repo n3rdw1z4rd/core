@@ -1,12 +1,45 @@
 import { Color, Euler, MathUtils, Quaternion, Vector2, Vector3 } from 'three';
 import type { InputActionMap } from '../input/input-action-map';
 import type { ThreeEntity } from '../three/ecs';
-import { ComponentRegistry, componentToJson, type ComponentType } from '../three/schema';
+import { ComponentRegistry, componentToJson, type ComponentType, type FieldDef } from '../three/schema';
 import { World } from '../three/world';
 import { compileScript } from './script';
-import type { ComponentKind, FrameContext, RunLevel, RunMode, RuntimeSystem, ScriptMath } from './kinds';
+import type { ComponentKind, FrameContext, RunMode, RuntimeSystem, ScriptMath } from './kinds';
 
 const SCRIPT_MATH: ScriptMath = Object.freeze({ Vector2, Vector3, Quaternion, Euler, Color, MathUtils });
+
+/**
+ * The field the runtime adds to every component type: whether the component's `update` and
+ * `fixedUpdate` run in edit mode. Hidden, because an editor shows it as a checkbox of its own.
+ *
+ * @category Engine
+ */
+export const ANIMATE_FIELD: Readonly<FieldDef> = Object.freeze({ type: 'boolean', default: true, label: 'Animate in editor', hidden: true });
+
+// each type given to define(), with the animate field added (the same one each time, so defining
+// a kind again with the same type doesn't rebuild its components)
+const withAnimate = new WeakMap<ComponentType, ComponentType>();
+const animated = new WeakSet<ComponentType>();
+
+function addAnimate(type: ComponentType): ComponentType {
+    if (animated.has(type)) return type;
+    let out = withAnimate.get(type);
+    if (out) return out;
+    if ('animate' in type.schema.fields) throw new Error(`component "${type.schema.name}": "animate" is the runtime's own field; use another name`);
+    out = {
+        schema: { name: type.schema.name, fields: { ...type.schema.fields, animate: { ...ANIMATE_FIELD } } },
+        ctor: type.ctor,
+        create(data) {
+            const c = type.create(data) as Record<string, any>;
+            const a = (data as Record<string, unknown> | undefined)?.animate;
+            c.animate = typeof a === 'boolean' ? a : true;
+            return c;
+        },
+    };
+    withAnimate.set(type, out);
+    animated.add(out);
+    return out;
+}
 
 /**
  * A hook or system that threw. The runtime stops running that one component (or system) until
@@ -45,15 +78,15 @@ export interface RuntimeOptions {
 /**
  * Runs a {@link World}: owns its component kinds and systems, the edit/play mode, and the clock.
  *
- * In edit mode only `ambient` components and systems run; in play mode everything does.
- * Components start and stop by themselves as they're added and removed, as their entities come
- * and go, and as the mode changes, by listening to the world's events.
+ * Components run in both modes: they start and stop by themselves as they're added and removed,
+ * as their entities come and go, and as the mode changes, by listening to the world's events.
+ * In edit mode a component's `update` and `fixedUpdate` run only while its `animate` field is on
+ * (the default); in play mode they always run. See {@link RunMode}.
  *
  * ```ts
  * const runtime = new Runtime();           // built-ins: see defineBuiltins
  * defineBuiltins(runtime);
  * await runtime.defineScript('Spin', `
- *     export const runs = 'ambient';
  *     export const fields = { speed: { type: 'number', default: 1 } };
  *     export function update(entity, self, ctx) { entity.rotation.y += self.speed * ctx.dt; }
  * `);
@@ -134,25 +167,25 @@ export class Runtime {
         return this._frame;
     }
 
-    /** Whether things at `level` run in the current mode. */
-    runs(level: RunLevel): boolean {
-        return level === 'ambient' || this._mode === 'play';
+    /**
+     * Whether the running component of kind `name` on `entity` gets its per-frame hooks: always
+     * in play mode, and in edit mode while its `animate` field is on.
+     */
+    animates(entity: ThreeEntity, name: string): boolean {
+        const component = this.running.get(name)?.get(entity) as { animate?: unknown } | undefined;
+        return component !== undefined && (this._mode === 'play' || component.animate !== false);
     }
 
     /**
-     * Switches between edit and play. Entering play starts every `play` component; leaving it
-     * stops them. Anything that failed gets another chance.
+     * Switches between edit and play. Every component stops, then starts again in the new mode,
+     * so the game starts from the scene as it is. Anything that failed gets another chance.
      */
     setMode(mode: RunMode): void {
         if (mode === this._mode) return;
+        for (const name of this.kinds.keys()) this.stopKind(name);
         this.failed.clear();
-        if (mode === 'edit') {
-            for (const [name, kind] of this.kinds) if (kind.runs === 'play') this.stopKind(name);
-            this._mode = mode;
-        } else {
-            this._mode = mode;
-            for (const [name, kind] of this.kinds) if (kind.runs === 'play') this.startKind(name);
-        }
+        this._mode = mode;
+        for (const name of this.kinds.keys()) this.startKind(name);
         this.accumulator = 0;
         this.emit('mode', mode);
     }
@@ -197,8 +230,11 @@ export class Runtime {
      * from their saved fields with the new type (fields the new type doesn't have are dropped;
      * new ones get their defaults), then started again. So are components loaded with a scene
      * before their kind was defined.
+     *
+     * The kind that's kept, and returned, has the {@link ANIMATE_FIELD} added to its type.
      */
-    define<T extends object>(kind: ComponentKind<T>): ComponentKind<T> {
+    define<T extends object>(given: ComponentKind<T>): ComponentKind<T> {
+        const kind: ComponentKind<T> = { ...given, type: addAnimate(given.type) };
         const name = kind.type.schema.name;
         const previous = this.kinds.get(name);
         if (previous) this.stopKind(name);
@@ -312,7 +348,7 @@ export class Runtime {
 
     private startOne(name: string, entity: ThreeEntity): void {
         const kind = this.kinds.get(name);
-        if (!kind || !this.runs(kind.runs)) return;
+        if (!kind) return;
         let map = this.running.get(name);
         if (!map) this.running.set(name, (map = new Map()));
         if (map.has(entity)) return;
@@ -357,6 +393,7 @@ export class Runtime {
             const map = this.running.get(name);
             if (!fn || !map) continue;
             for (const [e, component] of [...map]) {
+                if (this._mode === 'edit' && (component as { animate?: unknown }).animate === false) continue;
                 const key = this.failKey(name, e);
                 if (this.failed.has(key)) continue;
                 try {
@@ -372,7 +409,7 @@ export class Runtime {
         const ctx = this.context(dt);
         for (const s of [...this.systems]) {
             const fn = s[hook];
-            if (!fn || s.enabled === false || !this.runs(s.runs ?? 'play') || this.failed.has(s)) continue;
+            if (!fn || s.enabled === false || (this._mode === 'edit' && s.animate === false) || this.failed.has(s)) continue;
             try {
                 fn.call(s, this.world.query(...(s.query ?? [])), ctx);
             } catch (error) {

@@ -21,18 +21,17 @@ const counter = () => {
     return { state, add };
 };
 
-/** A project whose cube has a play-level script that moves it up while playing. */
+/** A project whose cube has a script, with animate off, that moves it up while playing. */
 function project() {
     const files = newProject('Test');
     const doc = JSON.parse(files['project.json']);
     doc.components.push({ name: 'Rise', file: 'components/Rise.js' });
     files['project.json'] = JSON.stringify(doc);
     files['components/Rise.js'] = `
-        export const runs = 'play';
         export function update(entity, self, ctx) { entity.position.y += 1; }
     `;
     const scene = JSON.parse(files['scenes/main.scene.json']);
-    scene.entities.find((e: any) => e.name === 'Cube').components.Rise = {};
+    scene.entities.find((e: any) => e.name === 'Cube').components.Rise = { animate: false };
     files['scenes/main.scene.json'] = JSON.stringify(scene);
     return memoryStore(files, 'Test');
 }
@@ -174,7 +173,7 @@ export const editorSessionTests: TestSuite = {
         assert.equal(s.world.findByName('Cube').length, 2); // the cube added while playing is kept
         assert.ok(!s.entity(sphere));
         assert.ok(s.dirty.get());
-        assert.ok(!s.runtime.isRunning(cube, 'Rise'));
+        assert.ok(s.runtime.isRunning(cube, 'Rise') && !s.runtime.animates(cube, 'Rise'));
     },
 
     async 'session: undoing back to the saved state is saved again; settings changes count'() {

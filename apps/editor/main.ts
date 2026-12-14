@@ -4,11 +4,12 @@ import { InputActionMap, desktop } from "@n3rdw1z4rd/core";
 declare const __EDITOR_BUILD__: string;
 
 // The editor app. The same build runs on the web (the docs site's /core/editor/) and in the
-// desktop app, which updates itself from there and reopens the last project without asking
-// (it keeps folder access).
+// desktop app, which updates itself from there. Both open the last project at start (or the
+// sample). On the web, projects live in the browser's storage; in the desktop
+// app, in folders on disk.
 const editor = createEditor(document.getElementById("app")!, {
     input: new InputActionMap(),
-    reopenLast: !!desktop,
+    storage: desktop ? "folders" : "browser",
     version: __EDITOR_BUILD__ + (desktop ? " · desktop" : ""),
 });
 

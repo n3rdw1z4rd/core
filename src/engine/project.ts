@@ -194,9 +194,8 @@ export async function loadScene(runtime: Runtime, source: ProjectSource, path: s
 
 /* ── a new project ─────────────────────────────────────────────── */
 
-const SPIN = `// Turns the entity around one axis. 'ambient': it turns while you edit, too.
+const SPIN = `// Turns the entity around one axis, while you edit too (untick "Animate" to stop that).
 export const description = 'Turns the entity around an axis.';
-export const runs = 'ambient';
 
 export const fields = {
     speed: { type: 'number', default: 1, step: 0.1 },

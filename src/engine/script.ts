@@ -1,5 +1,5 @@
 import { defineComponent, type FieldDef, type FieldType } from '../three/schema';
-import type { ComponentHooks, ComponentKind, RunLevel } from './kinds';
+import type { ComponentHooks, ComponentKind } from './kinds';
 import type { Runtime } from './runtime';
 
 /**
@@ -8,7 +8,6 @@ import type { Runtime } from './runtime';
  *
  * ```js
  * export const description = 'Spins the entity.';   // optional
- * export const runs = 'ambient';                    // or 'play' (the default)
  * export const fields = {
  *     speed: { type: 'number', default: 1, min: 0 },
  *     axis: { type: 'enum', options: ['x', 'y', 'z'], default: 'y' },
@@ -18,6 +17,9 @@ import type { Runtime } from './runtime';
  * }
  * // also: start, fixedUpdate, changed(entity, self, ctx, field), stop
  * ```
+ *
+ * Every component also gets an `animate` field from the runtime (a field of that name is
+ * refused): turned off, its `update` and `fixedUpdate` wait for play mode.
  *
  * The module is imported from a `data:` URL, so it can't import other modules: three.js math
  * classes come in as `ctx.three`, and the world as `ctx.world`. Scripts run with the page's
@@ -64,12 +66,10 @@ export async function compileScript(runtime: Runtime, name: string, source: stri
         throw new ScriptError(name, error instanceof Error ? error.message : String(error), { cause: error });
     }
 
-    const runs = (mod.runs ?? 'play') as RunLevel;
-    if (runs !== 'ambient' && runs !== 'play') throw new ScriptError(name, `"runs" must be 'ambient' or 'play', not ${JSON.stringify(mod.runs)}`);
-
     const fields = (mod.fields ?? {}) as Record<string, FieldDef>;
     if (typeof fields !== 'object' || fields === null || Array.isArray(fields)) throw new ScriptError(name, '"fields" must be an object of field definitions');
     for (const [key, def] of Object.entries(fields)) {
+        if (key === 'animate') throw new ScriptError(name, 'field "animate": the engine adds this field to every component; use another name');
         if (!def || !FIELD_TYPES.includes(def.type)) {
             throw new ScriptError(name, `field "${key}": "type" must be one of ${FIELD_TYPES.join(', ')}`);
         }
@@ -88,7 +88,6 @@ export async function compileScript(runtime: Runtime, name: string, source: stri
 
     return {
         type: defineComponent(name, fields, null),
-        runs,
         origin: 'script',
         description: typeof mod.description === 'string' ? mod.description : undefined,
         source,
@@ -98,9 +97,8 @@ export async function compileScript(runtime: Runtime, name: string, source: stri
 
 /** A new script component's starting source. @category Engine */
 export const SCRIPT_TEMPLATE = `// A component: fields saved with the scene, and hooks the engine calls.
-// runs: 'ambient' runs while you edit too (things that animate or move);
-//       'play' runs only in play mode (game rules, control, AI).
-export const runs = 'play';
+// In the editor its update runs while you edit, too, unless you untick "Animate" on the
+// component; in play mode it always runs.
 
 export const fields = {
     speed: { type: 'number', default: 1, min: 0, step: 0.1 },

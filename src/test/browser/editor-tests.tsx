@@ -20,7 +20,7 @@ export const editorTests: TestSuite = {
         const { editor, host, done } = await mount();
         try {
             const s = editor.session;
-            assert.equal(host.querySelector<HTMLElement>('.editor-start')!.hidden, true);
+            assert.ok(!host.querySelector('.editor-start'), 'no start screen');
             await frame();
             await frame();
             const rows = [...host.querySelectorAll('.editor-hierarchy [role=treeitem]')].map((r) => r.textContent ?? '');
@@ -49,6 +49,34 @@ export const editorTests: TestSuite = {
             await frame();
             const y = inspector.querySelectorAll<HTMLInputElement>('input[type=number]')[1];
             assert.equal(Number(y.value), 3);
+
+            // Spin's Animate switch: on by default, and an undoable field edit
+            const animate = inspector.querySelector<HTMLElement>('.editor-animate [role=switch]');
+            assert.ok(animate, 'Spin has an Animate switch');
+            assert.equal(animate!.getAttribute('aria-checked'), 'true');
+            animate!.click();
+            assert.equal(cube.userData.components.Spin.animate, false);
+            assert.ok(!s.runtime.animates(cube, 'Spin'));
+            s.undo();
+            assert.equal(cube.userData.components.Spin.animate, true);
+            // Mesh has no updates, so no switch
+            assert.equal(inspector.querySelectorAll('.editor-animate').length, 1);
+
+            // closing the inspector keeps the selection; a click on the selected entity reopens it
+            inspector.querySelector<HTMLButtonElement>('button[title^="Close"]')!.click();
+            assert.equal(inspector.classList.contains('editor-inspector-open'), false);
+            assert.equal(s.selection.get(), cube.uuid);
+            (editor.viewport as any).onSelectAgain(cube.uuid);
+            assert.ok(inspector.classList.contains('editor-inspector-open'));
+            // Esc closes it first, then deselects
+            const esc = () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            esc();
+            assert.equal(inspector.classList.contains('editor-inspector-open'), false);
+            assert.equal(s.selection.get(), cube.uuid);
+            esc();
+            assert.equal(s.selection.get(), null);
+            s.selection.set(cube.uuid);
+            assert.ok(inspector.classList.contains('editor-inspector-open'), 'a new selection opens it again');
 
             // add and remove a component, through the session; the inspector rebuilds
             const sections = () => inspector.querySelectorAll('details').length;
