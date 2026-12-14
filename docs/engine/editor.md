@@ -70,6 +70,21 @@ A script component is a small JavaScript module (see [script components](/engine
 
 Esc closes the script editor.
 
+## Exporting a game
+
+**Project → Export game…** makes a game that runs on its own, without the editor: a small static site.
+
+```
+index.html   the page: the game, full size
+player.js    the engine and three.js, prebuilt
+game.js      the project: project.json, scenes, scripts
+```
+
+- **On the web,** it downloads as a zip. **In the desktop app,** it asks where, and makes a folder there.
+- Open `index.html` straight from disk, or put the files on any static web host (GitHub Pages, itch.io, your own server). Nothing needs building, and no server is needed.
+- It exports the project as it is in the editor, unsaved changes included. In play mode it exports the scene as it was when you pressed Play.
+- The game runs in play mode, through the scene's primary camera, with the project's settings and input actions.
+
 ## Settings
 
 **Settings** (Ctrl+, or ⚙) has four tabs:

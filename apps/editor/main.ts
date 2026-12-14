@@ -11,6 +11,12 @@ const editor = createEditor(document.getElementById("app")!, {
     input: new InputActionMap(),
     storage: desktop ? "folders" : "browser",
     version: __EDITOR_BUILD__ + (desktop ? " · desktop" : ""),
+    // exported games run player.js, built next to the editor (see vite.config.ts)
+    player: async () => {
+        const res = await fetch(new URL("player.js", location.href));
+        if (!res.ok) throw new Error(`player.js: ${res.status} ${res.statusText}`);
+        return res.text();
+    },
 });
 
 // for poking at from the console

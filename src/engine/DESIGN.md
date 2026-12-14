@@ -196,7 +196,10 @@ The editor saves through one interface with two implementations:
 
 ### Export
 
-- **Web:** a static folder or zip: `index.html`, the player, the project and its assets.
+- **Web:** a static folder or zip: `index.html`, `player.js` (the engine and three.js, a classic
+  script built with the editor app) and `game.js` (the project's files). Classic scripts and no
+  fetches, so it also runs opened from disk. The web editor downloads a zip; the desktop app writes
+  a folder. Assets join it in milestone 6.
 - **Desktop (later):** an installer needs electron-builder, which can't run inside the app. The
   editor would export the web build plus an Electron project, packaged by one command or a
   workflow.
@@ -231,7 +234,7 @@ Each is its own branch off `main`.
    - the settings modal
 3. **Writing components:** the script editor (CodeMirror, compiling as you type), and creating,
    editing and deleting script components.
-4. **Export.**
+4. **Export:** the web export (zip on the web, folder on the desktop).
 5. **Graph components.**
 6. **Assets and prefabs:** glTF, textures, audio.
 

@@ -21,6 +21,7 @@
  * @module @n3rdw1z4rd/core/engine
  */
 export * from './builtins';
+export * from './export';
 export * from './kinds';
 export * from './player';
 export * from './project';

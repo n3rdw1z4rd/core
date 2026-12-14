@@ -117,4 +117,6 @@ player.stop();                    // freeze; player.start() resumes
 player.dispose();
 ```
 
-This is what an exported game is: a page that calls `createPlayer` on its project.
+## Exporting
+
+`exportGame(files, { player })` turns a project's files into a game that runs on its own: `index.html`, `player.js` (the prebuilt player, given as `player`) and `game.js` (the project's files). Both scripts are classic scripts, so the game runs opened from disk as well as from a web host. The prebuilt player is a bundle of `runExportedGame()`, which runs the project `game.js` holds, in play mode, and shows a load error on the page. The editor's **Export game…** does all of this; see [the editor](/engine/editor).

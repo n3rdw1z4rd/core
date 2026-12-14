@@ -22,3 +22,4 @@ export * from './session';
 export * from './settings';
 export * from './store';
 export * from './viewport';
+export * from './zip';
