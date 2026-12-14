@@ -169,6 +169,23 @@ export class EditorSession {
         this.markSaved();
     }
 
+    /**
+     * Every file of the open project as it is now, unsaved changes included: `project.json`,
+     * each scene (the one being edited as it is), each script's source. What Export packs.
+     */
+    async projectFiles(): Promise<Record<string, string>> {
+        const p = this.project.get();
+        if (!p) throw new Error('no project is open');
+        const files: Record<string, string> = {};
+        // in play mode, the scene as it was when play began
+        const scene = this.mode.get() === 'play' && this.snapshot ? this.snapshot : this.world.serialize();
+        for (const path of p.doc.scenes) files[path] = path === p.scene ? JSON.stringify(scene) : await p.store.read(path);
+        if (!(p.scene in files)) files[p.scene] = JSON.stringify(scene);
+        for (const c of p.doc.components) files[c.file] = await this.scriptSource(c.name);
+        files['project.json'] = JSON.stringify(p.doc);
+        return files;
+    }
+
     /** Reloads the project from its store, dropping unsaved changes. */
     async revert(): Promise<void> {
         const p = this.project.get();

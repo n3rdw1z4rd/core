@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import { smoke } from "../../src/smoke-ui/vite-plugin.ts";
 import { buildId, buildManifest } from "../../src/vite.ts";
 
@@ -8,12 +8,45 @@ import { buildId, buildManifest } from "../../src/vite.ts";
 // app updates from). EDITOR_OUT builds it elsewhere (the desktop build bundles it).
 const src = (path: string) => fileURLToPath(new URL(`../../src/${path}`, import.meta.url));
 
+// player.js, the prebuilt player exported games run (apps/editor/player/main.ts): one classic
+// script with the engine and three.js, so an exported game also runs opened from disk. Served
+// at /player.js while developing, and written next to the editor by a build.
+function player(): Plugin {
+    const bundle = async () => {
+        const { build } = await import("esbuild");
+        const out = await build({
+            entryPoints: [fileURLToPath(new URL("player/main.ts", import.meta.url))],
+            bundle: true,
+            format: "iife",
+            target: "es2022",
+            minify: true,
+            legalComments: "none",
+            write: false,
+        });
+        return out.outputFiles[0].text;
+    };
+    return {
+        name: "editor-player",
+        configureServer(server) {
+            server.middlewares.use("/player.js", (_req, res) => {
+                bundle().then(
+                    (js) => { res.setHeader("Content-Type", "text/javascript"); res.end(js); },
+                    (e) => { res.statusCode = 500; res.end(String(e)); },
+                );
+            });
+        },
+        async generateBundle() {
+            this.emitFile({ type: "asset", fileName: "player.js", source: await bundle() });
+        },
+    };
+}
+
 export default defineConfig({
     root: import.meta.dirname,
     base: "./",
     // the build's id (core's version and commit), shown in the editor; version.json lists every file
     define: { __EDITOR_BUILD__: JSON.stringify(buildId(fileURLToPath(new URL("../..", import.meta.url)))) },
-    plugins: [smoke(), buildManifest({ version: buildId(fileURLToPath(new URL("../..", import.meta.url))), needs: 1 })],
+    plugins: [smoke(), player(), buildManifest({ version: buildId(fileURLToPath(new URL("../..", import.meta.url))), needs: 1 })],
     resolve: {
         alias: [
             { find: /^@n3rdw1z4rd\/core\/css\/(.*)$/, replacement: src("css/$1") },

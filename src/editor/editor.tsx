@@ -9,10 +9,12 @@ import { injectStyle } from '../smoke-ui/components/style';
 import { ensureTheme } from '../smoke-ui/components/theme';
 import { toast } from '../smoke-ui/components/Toast';
 import { Tree, type TreeNode } from '../smoke-ui/components/Tree';
+import { exportGame } from '../engine/export';
 import { newProject } from '../engine/project';
 import type { ThreeEntity } from '../three/ecs';
 import { Inspector } from './inspector';
 import { ScriptPanel } from './script-panel';
+import { zip } from './zip';
 import { ENTITY_TEMPLATES, EditorSession } from './session';
 import {
     browserProjects, browserStore, canOpenFolders, clearRecentProjects, directoryStore, ensureAccess, forgetProject, hasBrowserStorage,
@@ -39,6 +41,11 @@ export interface EditorOptions {
      * editor does; `'folders'`, in folders on disk, as the desktop app does.
      */
     storage?: 'browser' | 'folders';
+    /**
+     * The prebuilt player script (the editor app's `player.js`), for Export; without it, Export
+     * is off. See `exportGame` in `./engine`.
+     */
+    player?: () => Promise<string>;
 }
 
 /**
@@ -133,8 +140,8 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
         return answer === 'discard';
     };
 
-    const askName = async (title: string, value = 'My game') => {
-        const r = await promptBox(title, { fields: [{ name: 'name', label: 'Name', value, required: true }], ok: 'Create' });
+    const askName = async (title: string, value = 'My game', ok = 'Create') => {
+        const r = await promptBox(title, { fields: [{ name: 'name', label: 'Name', value, required: true }], ok });
         return r ? String(r.name).trim() : "";
     };
 
@@ -156,9 +163,14 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
             }
             return browserStore(name, true);
         }
+        return newFolder(title, value);
+    };
+
+    /** A new folder of a name the user gives, inside a folder they pick; null if cancelled or taken. */
+    const newFolder = async (title: string, value: string, ok = 'Create'): Promise<ProjectStore | null> => {
         const parent = await pickFolder();
         if (!parent?.handle) return null;
-        const name = (await askName(title, value)).replace(/[\\/:*?"<>|]+/g, '-').trim();
+        const name = (await askName(title, value, ok)).replace(/[\\/:*?"<>|]+/g, '-').trim();
         if (!name) return null;
         let taken = true;
         try { await parent.handle.getDirectoryHandle(name); } catch { taken = false; }
@@ -167,6 +179,34 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
             return null;
         }
         return directoryStore(await parent.handle.getDirectoryHandle(name, { create: true }), 'folder');
+    };
+
+    /**
+     * Exports the open project as a game that runs on its own: a static site (index.html,
+     * player.js, game.js). The desktop app writes it to a new folder; the web editor downloads
+     * it as a zip.
+     */
+    const exportProject = async () => {
+        const p = session.project.get();
+        if (!p || !options.player) return;
+        const name = p.doc.name;
+        const slug = name.replace(/[\\/:*?"<>|]+/g, '-').trim() || 'game';
+        const target = folders ? await newFolder('Export the game to a new folder', `${slug} (game)`, 'Export') : null;
+        if (folders && !target) return;
+        say('Exporting…');
+        const files = exportGame(await session.projectFiles(), { player: await options.player() });
+        if (target) {
+            for (const [path, text] of Object.entries(files)) await target.write(path, text);
+            say(`Exported ${name} to ${target.name}: open its index.html, or put the folder on any web host`);
+            return;
+        }
+        const url = URL.createObjectURL(new Blob([zip(files) as BlobPart], { type: 'application/zip' }));
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${slug}.zip`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 60_000);
+        say(`Exported ${name} as ${slug}.zip: unzip it and open index.html, or put it on any web host`);
     };
 
     const newProjectAction = async () => {
@@ -303,6 +343,7 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
             { label: 'Revert to saved', onSelect: guard(async () => (await confirmDiscard()) && session.revert()), disabled: !has || session.project.get()?.store.kind === 'memory' },
             'separator',
             { label: 'Components', items: componentsMenu, disabled: !has },
+            { label: 'Export game…', title: folders ? 'A folder that runs on its own: open its index.html, or put it on a web host' : 'A zip that runs on its own: unzip it and open index.html, or put it on a web host', onSelect: guard(exportProject), disabled: !has || !options.player || (folders && !canOpenFolders()) },
             { label: 'Project settings…', onSelect: () => settings('general'), disabled: !has },
             { label: 'Settings…', shortcut: 'Ctrl+,', onSelect: () => settings('editor') },
         ];

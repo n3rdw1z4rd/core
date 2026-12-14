@@ -12,6 +12,7 @@ import { desktopTests } from "./desktop-test";
 import { viteTests } from "./vite-test";
 import { engineTests } from "./engine-test";
 import { editorSessionTests } from "./editor-session-test";
+import { exportTests } from "./export-test";
 import { graphAnimationTests, graphMultiTests, graphSkipTests, graphDisableTests, graphTests, builtinSourceTests, graphGroupTests, moduleKindTests, subgraphTests } from "./graph-test";
 
 declare const process: { argv: string[], exitCode?: number };
@@ -23,7 +24,7 @@ const astar = args.indexOf('astar');
 const seedArg = astar >= 0 ? args[astar + 1] : undefined;
 const seed = seedArg === undefined ? undefined : Number(seedArg);
 
-runTests([regressionTests, signalTests, numbersTests, windowsTests, fixesTests, inputTests, worldTests, editorTests, graphTests, graphAnimationTests, graphMultiTests, graphSkipTests, graphDisableTests, builtinSourceTests, graphGroupTests, moduleKindTests, subgraphTests, desktopTests, viteTests, engineTests, editorSessionTests]).then(() => {
+runTests([regressionTests, signalTests, numbersTests, windowsTests, fixesTests, inputTests, worldTests, editorTests, graphTests, graphAnimationTests, graphMultiTests, graphSkipTests, graphDisableTests, builtinSourceTests, graphGroupTests, moduleKindTests, subgraphTests, desktopTests, viteTests, engineTests, editorSessionTests, exportTests]).then(() => {
     if (astar < 0) return;
 
     if (seed !== undefined && !Number.isFinite(seed)) {
