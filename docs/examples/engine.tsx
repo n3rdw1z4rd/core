@@ -1,8 +1,7 @@
 import { createPlayer, memorySource, newProject, type Player } from "@n3rdw1z4rd/core/engine";
 
-// A play-level script: it only runs in play mode.
+// Bounces the entity. Its component on the cube has "animate" off, so it waits for play mode.
 const BOUNCE = `
-export const runs = 'play';
 export const fields = { height: { type: 'number', default: 1 }, speed: { type: 'number', default: 4 } };
 export function start(entity, self) { self.base = entity.position.y; }
 export function update(entity, self, ctx) {
@@ -22,7 +21,7 @@ export default (el: HTMLElement) => {
     files["project.json"] = JSON.stringify(project);
     files["components/Bounce.js"] = BOUNCE;
     const scene = JSON.parse(files["scenes/main.scene.json"]);
-    scene.entities.find((e: any) => e.name === "Cube").components.Bounce = { height: 1, speed: 4 };
+    scene.entities.find((e: any) => e.name === "Cube").components.Bounce = { height: 1, speed: 4, animate: false };
     files["scenes/main.scene.json"] = JSON.stringify(scene);
 
     const button = document.createElement("button");
@@ -39,7 +38,7 @@ export default (el: HTMLElement) => {
         label();
     };
 
-    // edit mode: Spin (ambient) turns the cube; Bounce (play) waits for play
+    // edit mode: Spin (animate on) turns the cube; Bounce (animate off) waits for play
     createPlayer(el, memorySource(files), { mode: "edit" }).then((p) => {
         if (disposed) return p.dispose();
         player = p;

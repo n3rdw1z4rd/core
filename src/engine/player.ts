@@ -7,7 +7,7 @@ import { Runtime } from './runtime';
 
 /** @category Engine */
 export interface PlayerOptions {
-    /** `'play'` (default) runs the game; `'edit'` runs only `ambient` things, as the editor does */
+    /** `'play'` (default) runs the game; `'edit'` skips the per-frame hooks of components whose `animate` is off, as the editor does */
     mode?: RunMode;
     /** a scene other than the project's start scene */
     scene?: string;

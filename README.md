@@ -2,7 +2,7 @@
 
 A browser-facing TypeScript toolkit for games, graphics and editors: the shared plumbing that kept getting copy-pasted between projects, in one place so it only has to be fixed once.
 
-**[Documentation](https://n3rdw1z4rd.github.io/core/)** · [Getting started](https://n3rdw1z4rd.github.io/core/guide/getting-started) · [API reference](https://n3rdw1z4rd.github.io/core/api/@n3rdw1z4rd/core/)
+**[Documentation](https://n3rdw1z4rd.github.io/core/)** · [Getting started](https://n3rdw1z4rd.github.io/core/guide/getting-started) · [Core Web Editor](https://n3rdw1z4rd.github.io/core/editor/) · [API reference](https://n3rdw1z4rd.github.io/core/api/@n3rdw1z4rd/core/)
 
 ```bash
 npm install @n3rdw1z4rd/core

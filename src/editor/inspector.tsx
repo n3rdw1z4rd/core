@@ -33,9 +33,26 @@ export class Inspector {
             </aside>
         ) as HTMLElement;
         const rebuild = () => this.rebuild();
-        onCleanup(this.node, session.selection.subscribe(rebuild));
+        // a new selection opens the inspector; closing it keeps the selection
+        onCleanup(this.node, session.selection.subscribe((id) => {
+            if (id) this.open.set(true);
+            rebuild();
+        }));
+        onCleanup(this.node, this.open.subscribe(() => this.showOpen()));
         onCleanup(this.node, session.componentsVersion.subscribe(rebuild));
         onCleanup(this.node, session.treeVersion.subscribe(rebuild));
+    }
+
+    /** Whether the inspector is out (it only shows while something is selected). */
+    readonly open = new Signal(false);
+
+    /** Whether it's showing now: open, with something selected. */
+    get showing(): boolean {
+        return this.open.get() && !!this.session.selected();
+    }
+
+    private showOpen(): void {
+        this.node.classList.toggle('editor-inspector-open', this.showing);
     }
 
     /** Copies live values into the fields: call once a frame. */
@@ -57,7 +74,7 @@ export class Inspector {
         this.shape = shape;
         for (const child of [...this.body.childNodes]) unmount(child);
         this.controls = [];
-        this.node.classList.toggle('editor-inspector-open', !!e);
+        this.showOpen();
         if (!e) return;
         this.body.append(this.header(e), this.transform(e), ...this.components(e), this.addMenu(e));
     }
@@ -87,7 +104,7 @@ export class Inspector {
             <div className="editor-inspector-head">
                 {name}
                 <Toggle label="Visible" signal={visible} />
-                <button type="button" className="editor-icon-button" title="Close (Esc)" onClick={() => s.selection.set(null)}>
+                <button type="button" className="editor-icon-button" title="Close (Esc); the entity stays selected" onClick={() => this.open.set(false)}>
                     <Icon name="close" />
                 </button>
             </div>
@@ -149,14 +166,24 @@ export class Inspector {
                     },
                 });
             }
-            const runs = kind ? <span className={`editor-runs editor-runs-${kind.runs}`} title={kind.runs === 'ambient' ? 'Runs while editing, too' : 'Runs in play mode'}>{kind.runs}</span> : "";
+            // the runtime's own field: whether update/fixedUpdate run while editing (only worth
+            // showing for kinds that have them)
+            let animate: Node | string = "";
+            const animateDef = type.schema.fields.animate;
+            if (animateDef && (kind?.update || kind?.fixedUpdate)) {
+                const def = { ...animateDef, hidden: false };
+                const live = () => s.entity(e.uuid)?.userData.components[name] as Record<string, unknown> | undefined;
+                const control = fieldControl('animate', def, live()?.animate !== false, (json) => s.setField(e.uuid, name, 'animate', json), entities);
+                animate = <div className="editor-animate" title="Run this component's updates while editing. In play mode it always runs.">{control.node}</div>;
+                this.controls.push({ sync: () => { const c = live(); if (c) control.sync(c.animate !== false); } });
+            }
             const section = (
                 <Section title={name}>
                     <div className="editor-component-head">
-                        {runs}
                         {kind?.description ? <span className="editor-note">{kind.description}</span> : ""}
                         {remove}
                     </div>
+                    {animate}
                     {fields.length ? fields : <p className="editor-note">No fields.</p>}
                 </Section>
             );

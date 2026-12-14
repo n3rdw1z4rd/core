@@ -1,8 +1,8 @@
 /**
  * The game editor: the game running full size, with panels on top. Pick an entity and the
- * inspector slides out over half the screen while the camera frames it in the other half. Edit
- * mode runs everything that animates or moves (`ambient`); Play runs the game too, and Stop puts
- * the game back while keeping the edits made while playing.
+ * inspector slides out over half the screen while the camera frames it in the other half. While
+ * you edit, every component animates unless its "Animate" box is unticked; Play runs everything,
+ * and Stop puts the game back while keeping the edits made while playing.
  *
  * ```ts
  * import { createEditor } from '@n3rdw1z4rd/core/editor';

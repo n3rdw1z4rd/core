@@ -2,7 +2,7 @@
 
 The game editor is built on the engine: the game runs full size, with a few panels on top. Pick an entity and the inspector slides out over half the screen, while the camera frames the entity in the other half.
 
-**[Open the editor](https://n3rdw1z4rd.github.io/core/editor/)** in your browser: nothing to install. **Try the sample** opens a project kept in memory; save it to a folder (or the browser's storage) to keep it.
+**[Open the editor](https://n3rdw1z4rd.github.io/core/editor/)** in your browser: nothing to install. It opens the last project you worked on, or the first time a sample project, kept in memory; **Save as…** keeps it in the browser's storage.
 
 ::: info Still being built
 This is milestone 2 of the [design](https://github.com/n3rdw1z4rd/core/blob/main/src/engine/DESIGN.md).
@@ -26,7 +26,7 @@ npm run editor:desktop    # the desktop app, staged -> apps/editor/desktop/stage
 
 ## Edit and play
 
-While you edit, everything that animates or moves keeps running: components and systems that run at the `ambient` level (see [the engine](/engine/)). **Play** (Ctrl+Enter) starts the game itself, the `play` components, and looks through the scene's camera.
+While you edit, the game keeps running underneath: every component animates, unless you untick **Animate** on it in the inspector (do that for player control, AI and anything else that shouldn't act while you edit; see [the engine](/engine/)). **Play** (Ctrl+Enter) runs everything, starting each component afresh, and looks through the scene's camera.
 
 **Stop** puts the game back as it was when you pressed Play, then makes again the edits you made while playing. So you can tune a value while the game runs and keep it; the project shows as unsaved (a • after its name).
 
@@ -45,7 +45,8 @@ While you edit, everything that animates or moves keeps running: components and 
 
 | | |
 |---|---|
-| Select | click it in the view or the hierarchy; Esc deselects |
+| Select | click it in the view or the hierarchy. × or Esc closes the inspector and keeps the selection; Esc again deselects |
+| Inspector | I or Enter opens it again, as do clicking the selected entity or double-clicking it in the hierarchy |
 | Move, rotate, scale | the gizmo; W, E and R switch it |
 | Rename | F2 in the hierarchy, or the name at the top of the inspector |
 | Parent | drag it onto another entity in the hierarchy |
@@ -70,10 +71,10 @@ Project settings apply at once and are saved with the project.
 
 ## Where projects are kept
 
-- **A folder on disk**, in the desktop app and in Chrome or Edge: the project is ordinary files, so git and other tools work on it.
-- **The browser's storage**, in browsers that can't open folders (Firefox, Safari), or when you choose it.
+- **On the web:** in the browser's own storage. **New project…** asks for a name; **Open project…** lists the projects kept in this browser.
+- **In the desktop app:** in folders on disk, so a project is ordinary files that git and other tools work on. **New project…** asks where to put it and for a name, and makes a folder of that name there; **Open project…** opens a project's folder.
 
-Recent projects are listed on the start screen and in the project menu. In a browser, reopening a folder asks for access again.
+At start the editor opens the last project you worked on, or the sample if there's none. Recent projects are listed in the project menu. `createEditor`'s `storage` option picks between the two (`'browser'`, the default, or `'folders'`).
 
 ## In your own page
 

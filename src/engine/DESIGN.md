@@ -22,7 +22,7 @@ This is the plan agreed before any code. Change this file when a decision change
 
 | Path | What it is | Published |
 |---|---|---|
-| `src/engine` | the runtime: loop, run levels, built-in components, script and graph components, projects, the player | `./engine` |
+| `src/engine` | the runtime: loop, edit/play mode, built-in components, script and graph components, projects, the player | `./engine` |
 | `src/editor` | the editor as a library: `createEditor(element, options)` mounts all of it | `./editor` |
 | `apps/editor` | the editor app: page, Electron main file, electron-builder config | no |
 
@@ -37,20 +37,26 @@ The engine uses `World`, because only it has component schemas, change events an
 serialization (`SceneDoc`), which the editor needs. Position, rotation and scale live on the
 three.js object, so there is no transform component.
 
-### Run levels
+### Edit and play: the animate field
 
-Every system, and every component type with an update, declares a run level:
+All components run normally in both modes. The runtime adds an `animate` field to every
+component type (default on, saved with the scene, shown as a checkbox in the inspector):
 
-- **`ambient`:** runs in edit mode and in play mode. Animation, particles, tweens, rotators,
-  moving platforms: anything that animates or moves, so the scene looks alive while you edit.
-- **`play`:** runs only in play mode. Game rules, player control, AI, physics.
+- **Edit mode:** a component's `update` and `fixedUpdate` run only while its `animate` is on.
+  Untick it for things that shouldn't act while you edit, such as player control or AI.
+  Systems have an `animate` flag too.
+- **Play mode:** everything runs. Changing mode restarts every component, so the game starts
+  from the scene as it is.
 
-The runtime owns the loop: a fixed timestep for `play` systems that need one (physics), a
-variable one for the rest, pause, and time scale.
+(This replaced an earlier design where each component type declared a run level, `ambient` or
+`play`.)
+
+The runtime owns the loop: a fixed timestep for what needs one (physics), a variable one for the
+rest, pause, and time scale.
 
 ### Three kinds of component, one interface
 
-The runtime treats all three the same: a name, a schema of fields, a run level, and hooks
+The runtime treats all three the same: a name, a schema of fields, and hooks
 (`start`, `update`, `stop`).
 
 1. **Built-in,** written in TypeScript in the engine:
@@ -65,7 +71,6 @@ The runtime treats all three the same: a name, a schema of fields, a run level, 
 
    ```js
    export const fields = { speed: { type: 'number', default: 2 } };
-   export const runs = 'ambient';
    export function update(entity, self, ctx) { entity.rotation.y += self.speed * ctx.dt; }
    ```
 
@@ -117,7 +122,7 @@ game is the player plus the project.
 
 ### Layout
 
-- **The game view:** full screen, the world running at the `ambient` level, seen through the
+- **The game view:** full screen, the world running in edit mode, seen through the
   editor camera. A few panels sit on top: a toolbar (play/stop, save, settings), the scene
   hierarchy, and assets.
 - **Selecting an entity** (click it in the view, or in the hierarchy): an inspector slides out
@@ -132,8 +137,8 @@ game is the player plus the project.
 
 ### Edit and play
 
-- **Edit mode:** `ambient` systems run. Edits go to the live world and mark the project unsaved.
-- **Play:** the editor takes a snapshot (`world.serialize()`), then `play` systems run too. The
+- **Edit mode:** components with `animate` on run. Edits go to the live world and mark the project unsaved.
+- **Play:** the editor takes a snapshot (`world.serialize()`), then everything runs. The
   panels can be hidden, so you're in the game.
 - **Stop:** the editor restores the snapshot, then reapplies the edits you made during play,
   from the undo history. The gameplay goes back to where it started; your tweaks stay, marked
@@ -216,7 +221,7 @@ Each is its own branch off `main`.
 
 ## Milestones
 
-1. **Engine core:** the project and scene model, the loop with run levels, built-in mesh, light and
+1. **Engine core:** the project and scene model, the loop with edit/play modes, built-in mesh, light and
    camera, script components, and the player.
 2. **Editor shell:**
    - the running view, hierarchy, select and inspect with the half-screen camera

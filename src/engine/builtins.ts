@@ -69,10 +69,9 @@ function meshKind(runtime: Runtime): ComponentKind<MeshComponent> {
         metalness: { type: 'number', default: 0, min: 0, max: 1, step: 0.05 },
         castShadow: { type: 'boolean', default: true },
         receiveShadow: { type: 'boolean', default: true },
-    }, runtime.registry) as any;
+    }, null) as any;
     return {
         type,
-        runs: 'ambient',
         origin: 'builtin',
         description: 'A shape with a material: box, sphere, cylinder, cone, capsule, torus or plane.',
         start(entity, m) {
@@ -161,7 +160,7 @@ function lightKind(runtime: Runtime): ComponentKind<LightComponent> {
         range: { type: 'number', default: 0, min: 0, step: 0.5, showIf: (l: LightComponent) => l.kind === 'point' || l.kind === 'spot' },
         angle: { type: 'number', default: 30, min: 1, max: 89, step: 1, showIf: (l: LightComponent) => l.kind === 'spot' },
         castShadow: { type: 'boolean', default: false },
-    }, runtime.registry) as any;
+    }, null) as any;
 
     const build = (entity: ThreeEntity, l: LightComponent) => {
         const light = makeLight(l);
@@ -186,7 +185,6 @@ function lightKind(runtime: Runtime): ComponentKind<LightComponent> {
 
     return {
         type,
-        runs: 'ambient',
         origin: 'builtin',
         description: 'A light: directional, point, spot, ambient or hemisphere.',
         start: build,
@@ -256,7 +254,7 @@ function cameraKind(runtime: Runtime): ComponentKind<CameraComponent> {
         near: { type: 'number', default: 0.1, min: 0.001, step: 0.1 },
         far: { type: 'number', default: 1000, min: 0.01, step: 10 },
         primary: { type: 'boolean', default: true },
-    }, runtime.registry) as any;
+    }, null) as any;
 
     const entities = new Set<ThreeEntity>();
     cameraEntities.set(runtime, entities);
@@ -275,7 +273,6 @@ function cameraKind(runtime: Runtime): ComponentKind<CameraComponent> {
 
     return {
         type,
-        runs: 'ambient',
         origin: 'builtin',
         description: "The game's camera, looking along the entity's -Z axis.",
         start: build,
@@ -322,8 +319,7 @@ export function activeCamera(runtime: Runtime, aspect = 1): PerspectiveCamera | 
 /* ── all of them ───────────────────────────────────────────────── */
 
 /**
- * Defines the built-in components in a runtime: `Mesh`, `Light` and `Camera`. All three are
- * `ambient`, so they show in edit mode.
+ * Defines the built-in components in a runtime: `Mesh`, `Light` and `Camera`.
  *
  * @category Engine
  */

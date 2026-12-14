@@ -8,10 +8,9 @@ import {
 } from '../engine';
 
 /** A kind that records its hook calls. */
-function recorder(runtime: Runtime, name: string, runs: 'ambient' | 'play', log: string[]): ComponentKind {
+function recorder(runtime: Runtime, name: string, log: string[]): ComponentKind {
     return runtime.define({
         type: defineComponent(name, { n: { type: 'number', default: 0 } }, null),
-        runs,
         origin: 'builtin',
         start: (e) => log.push(`start ${name} ${e.name}`),
         update: (_e, self) => { self.n++; },
@@ -22,36 +21,46 @@ function recorder(runtime: Runtime, name: string, runs: 'ambient' | 'play', log:
 const childMeshes = (e: ThreeEntity) => e.children.filter((c) => c instanceof Mesh);
 
 export const engineTests: TestSuite = {
-    'runtime: ambient components run in edit mode, play components only in play'() {
+    'runtime: every component runs in edit mode; with animate off, its updates wait for play'() {
         const log: string[] = [];
         const rt = new Runtime();
-        recorder(rt, 'Bob', 'ambient', log);
-        recorder(rt, 'Brain', 'play', log);
+        const kind = recorder(rt, 'Bob', log);
+        assert.equal(kind.type.schema.fields.animate.type, 'boolean');
         const e = rt.world.create('e');
-        const bob = rt.world.addComponent(e, 'Bob') as { n: number };
-        const brain = rt.world.addComponent(e, 'Brain') as { n: number };
-        assert.deepEqual(log, ['start Bob e']);
+        const bob = rt.world.addComponent(e, 'Bob') as { n: number; animate: boolean };
+        const still = rt.world.addComponent(rt.world.create('f'), 'Bob', { animate: false }) as { n: number; animate: boolean };
+        assert.equal(bob.animate, true);
+        assert.equal(still.animate, false);
+        assert.deepEqual(log, ['start Bob e', 'start Bob f']);
 
         rt.update(0.1);
         assert.equal(bob.n, 1);
-        assert.equal(brain.n, 0);
+        assert.equal(still.n, 0);
+        assert.ok(rt.animates(e, 'Bob'));
 
+        // a mode change restarts everything, then every update runs
+        log.length = 0;
         rt.setMode('play');
-        assert.deepEqual(log, ['start Bob e', 'start Brain e']);
+        assert.deepEqual(log, ['stop Bob e', 'stop Bob f', 'start Bob e', 'start Bob f']);
         rt.update(0.1);
         assert.equal(bob.n, 2);
-        assert.equal(brain.n, 1);
+        assert.equal(still.n, 1);
 
         rt.setMode('edit');
-        assert.deepEqual(log.slice(2), ['stop Brain e']);
+        rt.update(0.1);
+        assert.equal(bob.n, 3);
+        assert.equal(still.n, 1);
         assert.ok(rt.isRunning(e, 'Bob'));
-        assert.ok(!rt.isRunning(e, 'Brain'));
+
+        // animate is saved with the scene
+        const saved = rt.world.serialize().entities.find((d) => d.name === 'f')!;
+        assert.deepEqual(saved.components.Bob, { n: 1, animate: false });
     },
 
     'runtime: components start and stop as components and entities come and go'() {
         const log: string[] = [];
         const rt = new Runtime();
-        recorder(rt, 'Bob', 'ambient', log);
+        recorder(rt, 'Bob', log);
         const parent = rt.world.create('parent');
         const child = rt.world.create('child', parent);
         rt.world.addComponent(parent, 'Bob');
@@ -85,7 +94,6 @@ export const engineTests: TestSuite = {
         let lastDt = -1;
         rt.define({
             type: defineComponent('Phys', {}, null),
-            runs: 'ambient',
             origin: 'builtin',
             fixedUpdate: (_e, _s, ctx) => { fixed++; assert.equal(ctx.dt, 0.1); },
             update: (_e, _s, ctx) => { updates++; lastDt = ctx.dt; },
@@ -109,15 +117,28 @@ export const engineTests: TestSuite = {
         assert.equal(rt.frame, 4);
     },
 
-    'runtime: systems run at their level'() {
+    'runtime: systems run in edit mode unless animate is false'() {
         const rt = new Runtime();
         const seen: string[] = [];
-        rt.addSystem({ runs: 'ambient', update: () => seen.push('ambient') });
-        rt.addSystem({ update: () => seen.push('play') }); // default: play
+        rt.addSystem({ update: () => seen.push('always') }); // default: animate
+        rt.addSystem({ animate: false, update: () => seen.push('play') });
         rt.update(0.1);
         rt.setMode('play');
         rt.update(0.1);
-        assert.deepEqual(seen, ['ambient', 'ambient', 'play']);
+        assert.deepEqual(seen, ['always', 'always', 'play']);
+    },
+
+    'runtime: animate is the runtime\'s own field'() {
+        const rt = new Runtime();
+        let threw = false;
+        try { rt.define({ type: defineComponent('Own', { animate: { type: 'boolean' } }, null), origin: 'builtin' }); } catch { threw = true; }
+        assert.ok(threw, 'a type with its own animate field is refused');
+        // defining a kind again with the same type keeps its components
+        const type = defineComponent('Same', { v: { type: 'number', default: 1 } }, null);
+        rt.define({ type, origin: 'builtin' });
+        const c = rt.world.addComponent(rt.world.create('e'), 'Same');
+        rt.define({ type, origin: 'builtin' });
+        assert.ok(rt.world.query('Same')[0].userData.components.Same === c);
     },
 
     'runtime: a hook that throws stops that one component, reports once, and gets another chance on a mode change'() {
@@ -127,7 +148,6 @@ export const engineTests: TestSuite = {
         let good = 0;
         rt.define({
             type: defineComponent('Flaky', { bad: { type: 'boolean', default: false } }, null),
-            runs: 'ambient',
             origin: 'builtin',
             update: (_e, self) => {
                 if (self.bad) throw new Error('boom');
@@ -155,7 +175,6 @@ export const engineTests: TestSuite = {
         const seen: (string | undefined)[] = [];
         rt.define({
             type: defineComponent('Watch', { x: { type: 'number' } }, null),
-            runs: 'ambient',
             origin: 'builtin',
             changed: (_e, _s, _c, field) => seen.push(field),
         });
@@ -166,18 +185,17 @@ export const engineTests: TestSuite = {
         assert.deepEqual(seen, ['x', undefined]);
     },
 
-    async 'scripts: fields, run level and hooks come from the module'() {
+    async 'scripts: fields and hooks come from the module'() {
         const rt = new Runtime();
         const kind = await rt.defineScript('Spin', `
             export const description = 'turns';
-            export const runs = 'ambient';
             export const fields = { speed: { type: 'number', default: 2 }, axis: { type: 'enum', options: ['x', 'y'], default: 'y' } };
             export function update(entity, self, ctx) { entity.rotation[self.axis] += self.speed * ctx.dt; }
             export function start(entity, self, ctx) { entity.userData.v = new ctx.three.Vector3(1, 2, 3); }
         `);
         assert.equal(kind.origin, 'script');
         assert.equal(kind.description, 'turns');
-        assert.deepEqual(Object.keys(kind.type.schema.fields), ['speed', 'axis']);
+        assert.deepEqual(Object.keys(kind.type.schema.fields), ['speed', 'axis', 'animate']);
         assert.ok(rt.registry.get('Spin') === kind.type);
 
         const e = rt.world.create('e');
@@ -197,11 +215,11 @@ export const engineTests: TestSuite = {
             assert.ok(match.test((error as Error).message), `${name}: "${(error as Error).message}"`);
         };
         await refused('Syntax', 'export const = 1', /Syntax/);
-        await refused('Runs', `export const runs = 'always'`, /runs/);
+        await refused('Animate', `export const fields = { animate: { type: 'boolean' } }`, /"animate"/);
         await refused('Field', `export const fields = { a: { type: 'nope' } }`, /field "a"/);
         await refused('Enum', `export const fields = { a: { type: 'enum' } }`, /options/);
         await refused('Hook', `export const update = 3`, /"update" must be a function/);
-        await refused('Mesh', `export const runs = 'play'`, /builtin component already has this name/);
+        await refused('Mesh', ``, /builtin component already has this name/);
         await refused('9lives', ``, /identifier/);
         await refused('Throws', `throw new Error('at load')`, /at load/);
     },
@@ -211,7 +229,6 @@ export const engineTests: TestSuite = {
         const log: string[] = [];
         (globalThis as any).__engineLog = log;
         await rt.defineScript('Mover', `
-            export const runs = 'ambient';
             export const fields = { speed: { type: 'number', default: 1 }, old: { type: 'string', default: 'x' } };
             export function start() { globalThis.__engineLog.push('start v1'); }
             export function stop() { globalThis.__engineLog.push('stop v1'); }
@@ -226,12 +243,11 @@ export const engineTests: TestSuite = {
         assert.ok(rt.isRunning(e, 'Mover'));
 
         await rt.defineScript('Mover', `
-            export const runs = 'ambient';
             export const fields = { speed: { type: 'number', default: 1 }, added: { type: 'boolean', default: true } };
             export function start() { globalThis.__engineLog.push('start v2'); }
         `);
         assert.deepEqual(log, ['start v1', 'stop v1', 'start v2']);
-        assert.deepEqual({ ...e.userData.components.Mover }, { speed: 7, added: true });
+        assert.deepEqual({ ...e.userData.components.Mover }, { speed: 7, added: true, animate: true });
         delete (globalThis as any).__engineLog;
     },
 
@@ -241,13 +257,12 @@ export const engineTests: TestSuite = {
         rt.world.load({ format: 'n3rdw1z4rd.scene', version: 1, entities: [{ uuid: 'u1', name: 'saved', parent: null, position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1], components: { Late: { v: 5 } } }] });
         assert.ok(!rt.world.has(e));
         await rt.defineScript('Late', `
-            export const runs = 'ambient';
             export const fields = { v: { type: 'number', default: 1 }, w: { type: 'number', default: 2 } };
             export function update(entity, self) { self.v++; }
         `);
         const saved = rt.world.get('u1')!;
         rt.update(0.1);
-        assert.deepEqual({ ...saved.userData.components.Late }, { v: 6, w: 2 });
+        assert.deepEqual({ ...saved.userData.components.Late }, { v: 6, w: 2, animate: true });
     },
 
     'built-ins: Mesh makes a child mesh, follows edits, and leaves nothing behind'() {
@@ -312,7 +327,7 @@ export const engineTests: TestSuite = {
 
         const cube = rt.world.findByName('Cube')[0];
         rt.update(0.5);
-        assert.ok(cube.rotation.y > 0.4, 'Spin is ambient: it turns in edit mode');
+        assert.ok(cube.rotation.y > 0.4, 'Spin animates: it turns in edit mode');
         assert.ok(activeCamera(rt) !== null);
     },
 

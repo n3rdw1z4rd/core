@@ -33,6 +33,8 @@ export class Viewport {
     readonly renderer: WebGLRenderer;
     readonly canvas: HTMLCanvasElement;
     readonly view = new EditorCamera({ projection: 'perspective', fov: 50 });
+    /** called when a click picks the entity that's already selected (the editor reopens the inspector) */
+    onSelectAgain: ((uuid: string) => void) | null = null;
     /** what the gizmo does */
     readonly gizmoMode = new Signal<GizmoMode>('translate');
     /** look through the game's camera instead of the editor's (always, in play mode) */
@@ -320,7 +322,11 @@ export class Viewport {
         const onUp = (e: PointerEvent) => {
             if (!down) return;
             const click = down.button === 0 && !down.alt && moved < 4 && !this.gizmo.dragging && this.gizmo.axis === null;
-            if (click) this.session.selection.set(this.pick(e.offsetX, e.offsetY)?.uuid ?? null);
+            if (click) {
+                const id = this.pick(e.offsetX, e.offsetY)?.uuid ?? null;
+                if (id && id === this.session.selection.get()) this.onSelectAgain?.(id);
+                this.session.selection.set(id);
+            }
             if (down.button === 2) {
                 this.looking = false;
                 this.held.clear();

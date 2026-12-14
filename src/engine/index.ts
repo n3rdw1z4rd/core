@@ -1,8 +1,9 @@
 /**
- * The game engine: runs a `World` (from `./three`) of entities and components, in edit mode (only
- * `ambient` things run, so the scene stays alive while you edit) or play mode (everything runs).
+ * The game engine: runs a `World` (from `./three`) of entities and components, in edit mode (the
+ * scene stays alive while you edit; each component's `animate` field opts it out) or play mode
+ * (everything runs).
  *
- * - {@link Runtime}: the loop, the run levels, and the component kinds it runs.
+ * - {@link Runtime}: the loop, the edit/play mode, and the component kinds it runs.
  * - Components: built-in ({@link defineBuiltins}: `Mesh`, `Light`, `Camera`), or scripts, written
  *   as ES modules and compiled at run time ({@link compileScript}).
  * - Projects: `project.json`, scenes and scripts in a folder ({@link loadProject}).

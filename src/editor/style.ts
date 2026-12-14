@@ -58,9 +58,7 @@ export const EDITOR_CSS = /* css */ `
 .editor-readonly { opacity: 0.6; pointer-events: none; }
 .editor-component-head { display: flex; align-items: center; gap: var(--smoke-spacing-sm); margin-bottom: var(--smoke-spacing-sm); }
 .editor-component-head .editor-icon-button { margin-left: auto; }
-.editor-runs { font-size: var(--smoke-font-size-sm); padding: 1px 6px; border-radius: 8px; border: 1px solid var(--smoke-border); }
-.editor-runs-ambient { color: var(--smoke-success); border-color: var(--smoke-success); }
-.editor-runs-play { color: var(--smoke-warn); border-color: var(--smoke-warn); }
+.editor-animate { margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--smoke-border); }
 .editor-note { color: var(--smoke-fg-muted); font-size: var(--smoke-font-size-sm); }
 .editor-add-component { margin-top: var(--smoke-spacing-md); }
 .editor-status {
@@ -70,26 +68,6 @@ export const EDITOR_CSS = /* css */ `
 .editor-status-error { color: var(--smoke-danger); }
 .editor-status-hint { margin-left: auto; color: var(--smoke-fg-muted); }
 .editor[data-mode="play"] .editor-status-mode { color: var(--smoke-warn); }
-.editor-start {
-    position: absolute; inset: 0; display: grid; place-items: center; z-index: 5;
-    background: color-mix(in srgb, #0b0d12 70%, transparent);
-}
-.editor-start[hidden] { display: none; }
-.editor-start-card {
-    width: min(520px, calc(100% - 32px)); max-height: calc(100% - 32px); overflow: auto; padding: 24px;
-    background: var(--smoke-bg); border: 1px solid var(--smoke-border); border-radius: var(--smoke-radius-md);
-}
-.editor-start h1 { margin: 0 0 16px; font-size: 20px; }
-.editor-start h2 { margin: 20px 0 8px; font-size: 14px; color: var(--smoke-fg-muted); }
-.editor-start-actions { display: grid; gap: 8px; }
-.editor-start button, .editor-recent button {
-    padding: 8px 12px; text-align: left; cursor: pointer; font: inherit; color: var(--smoke-fg);
-    background: var(--smoke-bg-elevated); border: 1px solid var(--smoke-border); border-radius: var(--smoke-radius-sm);
-}
-.editor-start button:hover, .editor-recent button:hover { border-color: var(--smoke-accent); }
-.editor-start .editor-primary { background: var(--smoke-accent); color: #fff; border-color: transparent; font-weight: 600; }
-.editor-recent { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-.editor-recent button { width: 100%; display: flex; justify-content: space-between; gap: 8px; }
 .editor-settings-page { padding-top: var(--smoke-spacing-md); min-height: 320px; }
 .editor-settings-page .editor-text { max-width: 18em; }
 .editor-button {

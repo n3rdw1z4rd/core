@@ -27,14 +27,17 @@ import { Viewport, type GizmoMode } from './viewport';
  * @category Editor
  */
 export interface EditorOptions {
-    /** reopen the last project without asking (the desktop app, where folder access is kept); default false */
-    reopenLast?: boolean;
     /** the game's input; default: none (scripts see `ctx.input` as null) */
     input?: InputActionMap | null;
-    /** open this project at start, e.g. a sample; default: the start screen */
+    /** open this project at start; default: the last project opened, or else the sample */
     project?: ProjectStore;
-    /** shown in the start screen, e.g. the app's version */
+    /** shown in Settings, e.g. the app's version */
     version?: string;
+    /**
+     * Where projects are kept: `'browser'` (default), in the browser's own storage, as the web
+     * editor does; `'folders'`, in folders on disk, as the desktop app does.
+     */
+    storage?: 'browser' | 'folders';
 }
 
 /**
@@ -71,13 +74,13 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
     container.append(root);
     const viewport = new Viewport(stage, session);
     const inspector = new Inspector(session);
+    viewport.onSelectAgain = () => inspector.open.set(true);
     const unbindPrefs = bindPrefs(viewport);
     const settings = (tab: SettingsTab = 'editor') => openSettings(session, viewport, tab, {
         version: options.version,
         clearRecent: guard(async () => {
             await clearRecentProjects();
             await refreshLists();
-            await fillRecent();
             say('Cleared the Recent list');
         }),
     });
@@ -107,9 +110,8 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
     const open = async (store: ProjectStore) => {
         if (!(await confirmDiscard())) return;
         await session.open(store);
-        if (store.kind !== 'memory') rememberProject(store).catch(() => {});
+        if (store.kind !== 'memory') await rememberProject(store).catch(() => {});
         for (const err of session.scriptErrors.get()) toast(`${err.name}: ${err.message}`, { kind: 'error', ms: 0 });
-        startScreen.hidden = true;
         say(`Opened ${session.project.get()?.doc.name}`);
     };
 
@@ -132,46 +134,66 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
         return r ? String(r.name).trim() : "";
     };
 
-    const newInFolder = async () => {
-        const store = await pickFolder();
-        if (!store) return;
-        if (await store.exists('project.json')) {
-            const go = await ask('Open this project?', `${store.name} already holds a project.`, [
-                { label: 'Cancel', value: 'no' },
-                { label: 'Open it', value: 'open', primary: true },
-            ]);
-            if (go === 'open') await open(store);
-            return;
+    const folders = options.storage === 'folders';
+    // whether this editor can keep projects at all (the sample works either way)
+    const canStore = () => (folders ? canOpenFolders() : hasBrowserStorage());
+
+    /**
+     * A new, empty project folder: in browser storage, by name; on disk, a folder of that name
+     * made inside one the user picks. Null if cancelled, or the name is taken.
+     */
+    const newProjectStore = async (title: string, value = 'My game'): Promise<ProjectStore | null> => {
+        if (!folders) {
+            const name = await askName(title, value);
+            if (!name) return null;
+            if ((await browserProjects()).includes(name)) {
+                await alertBox('Name taken', `There's already a project called ${name}.`);
+                return null;
+            }
+            return browserStore(name, true);
         }
-        const name = await askName('New project', store.name);
-        if (!name || !(await confirmDiscard())) return;
-        await session.create(store, name);
-        rememberProject(store, name).catch(() => {});
-        startScreen.hidden = true;
+        const parent = await pickFolder();
+        if (!parent?.handle) return null;
+        const name = (await askName(title, value)).replace(/[\\/:*?"<>|]+/g, '-').trim();
+        if (!name) return null;
+        let taken = true;
+        try { await parent.handle.getDirectoryHandle(name); } catch { taken = false; }
+        if (taken) {
+            await alertBox('Name taken', `${parent.name} already has a folder called ${name}. Pick another name or place.`);
+            return null;
+        }
+        return directoryStore(await parent.handle.getDirectoryHandle(name, { create: true }), 'folder');
     };
 
-    const openFolder = async () => {
-        const store = await pickFolder();
-        if (!store) return;
-        if (!(await store.exists('project.json'))) {
-            await alertBox('No project here', `${store.name} has no project.json. Use New project to start one in it.`);
-            return;
-        }
-        await open(store);
-    };
-
-    const newInBrowser = async () => {
-        const name = await askName('New project in browser storage');
-        if (!name) return;
-        if ((await browserProjects()).includes(name)) {
-            await alertBox('Name taken', `There's already a project called ${name} in browser storage.`);
-            return;
-        }
+    const newProjectAction = async () => {
         if (!(await confirmDiscard())) return;
-        const store = await browserStore(name, true);
-        await session.create(store, name);
-        rememberProject(store, name).catch(() => {});
-        startScreen.hidden = true;
+        const store = await newProjectStore('New project');
+        if (!store) return;
+        await session.create(store, store.name);
+        await rememberProject(store, store.name).catch(() => {});
+        say(`Made ${store.name}`);
+    };
+
+    const openProject = async () => {
+        if (folders) {
+            const store = await pickFolder();
+            if (!store) return;
+            if (!(await store.exists('project.json'))) {
+                await alertBox('No project here', `${store.name} has no project.json. Pick a project's folder, or use New project to make one.`);
+                return;
+            }
+            return open(store);
+        }
+        const names = await browserProjects();
+        if (!names.length) {
+            await alertBox('No projects yet', 'There are no projects in this browser yet. Use New project to make one.');
+            return;
+        }
+        const r = await promptBox('Open project', {
+            fields: [{ name: 'name', label: 'Project', type: 'select', value: names[0], options: names.map((n) => ({ value: n, label: n })) }],
+            ok: 'Open',
+        });
+        if (r) await open(await browserStore(String(r.name)));
     };
 
     const openRecent = async (r: RecentProject) => {
@@ -203,20 +225,8 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
         const p = session.project.get();
         if (!p) return;
         if (session.mode.get() === 'play') session.stop();
-        let store: ProjectStore | null = null;
-        if (canOpenFolders()) store = await pickFolder();
-        else if (hasBrowserStorage()) {
-            const name = await askName('Save to browser storage', p.doc.name);
-            if (name) store = await browserStore(name, true);
-        }
+        const store = await newProjectStore(folders ? 'Save to a new folder' : 'Save as', p.doc.name);
         if (!store) return;
-        if (await store.exists('project.json')) {
-            const go = await ask('Replace project?', `${store.name} already holds a project. Saving replaces its project.json and scenes.`, [
-                { label: 'Cancel', value: 'no' },
-                { label: 'Replace', value: 'yes', danger: true },
-            ]);
-            if (go !== 'yes') return;
-        }
         await session.saveTo(store, p.store.kind === 'memory' ? store.name : p.doc.name);
         rememberProject(store).catch(() => {});
         say(`Saved to ${store.name}`);
@@ -225,12 +235,12 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
     /* ── the toolbar ───────────────────────────────────────────── */
 
     const recentEntries = (recent: RecentProject[]): MenuEntry[] =>
-        recent.length ? recent.map((r) => ({ label: r.name, title: r.kind === 'browser' ? 'Browser storage' : 'Folder', onSelect: guard(() => openRecent(r)) })) : [{ note: 'No recent projects' }];
+        recent.length ? recent.map((r) => ({ label: r.name, onSelect: guard(() => openRecent(r)) })) : [{ note: 'No recent projects' }];
     let recentCache: RecentProject[] = [];
-    let browserCache: string[] = [];
+    // only this editor's kind of project: browser storage on the web, folders on the desktop
+    const ownRecent = async () => (await recentProjects().catch(() => [])).filter((r) => r.kind === (folders ? 'folder' : 'browser'));
     const refreshLists = async () => {
-        recentCache = await recentProjects().catch(() => []);
-        browserCache = hasBrowserStorage() ? await browserProjects().catch(() => []) : [];
+        recentCache = await ownRecent();
     };
 
     const projectMenu = (): MenuEntry[] => {
@@ -238,24 +248,13 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
         const playing = session.mode.get() === 'play';
         const has = !!session.project.get();
         return [
-            { label: 'New project in folder…', onSelect: guard(newInFolder), disabled: !canOpenFolders() },
-            { label: 'Open folder…', onSelect: guard(openFolder), disabled: !canOpenFolders() },
-            {
-                label: 'Browser storage',
-                disabled: !hasBrowserStorage(),
-                items: () => [
-                    { label: 'New project…', onSelect: guard(newInBrowser) },
-                    'separator',
-                    ...(browserCache.length
-                        ? browserCache.map((name) => ({ label: name, onSelect: guard(async () => open(await browserStore(name))) }))
-                        : [{ note: 'No projects' }]),
-                ],
-            },
+            { label: 'New project…', onSelect: guard(newProjectAction), disabled: !canStore() },
+            { label: 'Open project…', onSelect: guard(openProject), disabled: !canStore() },
             { label: 'Recent', items: () => recentEntries(recentCache) },
             { label: 'Sample project', onSelect: guard(sample) },
             'separator',
             { label: 'Save', shortcut: 'Ctrl+S', onSelect: guard(save), disabled: !has || playing },
-            { label: 'Save to…', onSelect: guard(saveTo), disabled: !has || playing },
+            { label: folders ? 'Save to…' : 'Save as…', onSelect: guard(saveTo), disabled: !has || playing || !canStore() },
             { label: 'Revert to saved', onSelect: guard(async () => (await confirmDiscard()) && session.revert()), disabled: !has || session.project.get()?.store.kind === 'memory' },
             'separator',
             { label: 'Project settings…', onSelect: () => settings('general'), disabled: !has },
@@ -347,7 +346,7 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
     const hierarchy = (
         <nav className="editor-hierarchy" aria-label="Hierarchy">
             <Tree label="Scene" nodes={nodes} selected={session.selection} filter={true}
-                onActivate={(id) => viewport.focus(id)}
+                onActivate={(id) => { inspector.open.set(true); viewport.focus(id); }}
                 onRename={(id, name) => session.rename(id, name)}
                 onToggleHidden={(id) => session.setVisible(id, !session.entity(id)?.visible)}
                 onMove={(id, parent) => guard(() => session.reparent(id, parent))()} />
@@ -372,49 +371,15 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
 
     /* ── start screen ──────────────────────────────────────────── */
 
-    const recentList = <ul className="editor-recent" /> as HTMLElement;
-    const fillRecent = async () => {
-        const recent = await recentProjects().catch(() => []);
-        for (const c of [...recentList.childNodes]) unmount(c);
-        if (!recent.length) recentList.append(<li className="editor-note">No recent projects</li>);
-        for (const r of recent) {
-            recentList.append(
-                <li>
-                    <button type="button" onClick={guard(() => openRecent(r))}>
-                        <strong>{r.name}</strong>
-                        <span className="editor-note">{r.kind === 'browser' ? 'browser storage' : 'folder'} · {new Date(r.openedAt).toLocaleDateString()}</span>
-                    </button>
-                </li>,
-            );
-        }
-    };
-    const startScreen = (
-        <div className="editor-start" role="dialog" aria-label="Start">
-            <div className="editor-start-card">
-                <h1>Editor{options.version ? <span className="editor-note"> {options.version}</span> : ""}</h1>
-                <div className="editor-start-actions">
-                    <button type="button" className="editor-primary" onClick={guard(sample)}>Try the sample</button>
-                    {canOpenFolders() ? <button type="button" onClick={guard(newInFolder)}>New project in a folder…</button> : ""}
-                    {canOpenFolders() ? <button type="button" onClick={guard(openFolder)}>Open a folder…</button> : ""}
-                    {hasBrowserStorage() ? <button type="button" onClick={guard(newInBrowser)}>New project in browser storage…</button> : ""}
-                </div>
-                {canOpenFolders() ? "" : <p className="editor-note">This browser can't open folders, so projects are kept in its own storage. Chrome and Edge, and the desktop app, can open folders on disk.</p>}
-                <h2>Recent</h2>
-                {recentList}
-            </div>
-        </div>
-    ) as HTMLElement;
-
-    root.append(toolbar, hierarchy, inspector.node, status, startScreen);
+    root.append(toolbar, hierarchy, inspector.node, status);
     refreshLists();
-    fillRecent();
 
     /* ── wiring ────────────────────────────────────────────────── */
 
     // what the panels cover, for framing; from their layout size (the inspector slides in with a
     // transform, which offsetWidth ignores)
     const layout = () => {
-        const open = inspector.node.classList.contains('editor-inspector-open');
+        const open = inspector.showing;
         viewport.insets = {
             l: hierarchy.offsetLeft + hierarchy.offsetWidth,
             r: open ? root.clientWidth - inspector.node.offsetLeft : 0,
@@ -440,6 +405,13 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
                 viewport.focus(id);
             });
         }),
+        inspector.open.subscribe((open) => {
+            requestAnimationFrame(() => {
+                layout();
+                const id = session.selection.get();
+                if (open && id) viewport.focus(id);
+            });
+        }),
         session.mode.subscribe((m) => {
             if (m === 'play') viewport.gameView.set(false);
         }),
@@ -461,7 +433,9 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
         if (mod(e) || e.altKey || viewport.flying) return;
         const id = session.selection.get();
         if ((e.key === 'Delete' || e.key === 'Backspace') && id) return run(() => session.removeEntity(id));
-        if (e.key === 'Escape' && id) return run(() => session.selection.set(null));
+        // Esc closes the inspector first, then deselects; I (or Enter) opens it again
+        if (e.key === 'Escape' && id) return run(() => (inspector.showing ? inspector.open.set(false) : session.selection.set(null)));
+        if ((k === 'i' || e.key === 'Enter') && id && !inspector.showing) return run(() => inspector.open.set(true));
         if (k === 'f' && id) return run(() => viewport.focus(id));
         if (k === 'w') return run(() => viewport.gizmoMode.set('translate'));
         if (k === 'e') return run(() => viewport.gizmoMode.set('rotate'));
@@ -503,16 +477,21 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
         },
     };
 
-    // what opens first
+    // what opens first: the project given, else the last one opened, else the sample
     (async () => {
         if (options.project) return open(options.project);
-        if (options.reopenLast) {
-            const [last] = await recentProjects().catch(() => []);
-            if (last && (await ensureAccess(last.handle).catch(() => false))) {
-                const store = directoryStore(last.handle, last.kind);
-                if (await store.exists('project.json')) return open(store);
+        const [last] = await ownRecent();
+        if (last) {
+            try {
+                if (await ensureAccess(last.handle)) {
+                    const store = directoryStore(last.handle, last.kind);
+                    if (await store.exists('project.json')) return await open(store);
+                }
+            } catch (e) {
+                fail(e);
             }
         }
+        await sample();
     })().catch(fail);
 
     return editor;

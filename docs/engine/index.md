@@ -8,18 +8,20 @@ npm install three
 
 <Demo name="engine" height="360px" />
 
-The cube turns while the example is in **edit mode**: `Spin` is an `ambient` script. Press **Play** and it bounces too: `Bounce` is a `play` script. Press **Stop** and it settles back.
+The cube turns while the example is in **edit mode**: its `Spin` component animates. Press **Play** and it bounces too: its `Bounce` component has **animate** turned off, so it waits for play. Press **Stop** and it settles back.
 
 ## Edit mode and play mode
 
-Every component type, and every system, has a run level:
+Every component runs in both modes: it starts, hears its fields change, and stops. The difference is the per-frame hooks, `update` and `fixedUpdate`:
 
-| Level | Runs in | For |
-|---|---|---|
-| `ambient` | edit and play | anything that animates or moves: animation, particles, rotators, moving platforms |
-| `play` | play only | game rules, player control, AI, physics |
+| Mode | Per-frame hooks run for |
+|---|---|
+| `edit` | components whose `animate` field is on (the default), and systems whose `animate` isn't `false` |
+| `play` | everything |
 
-`runtime.setMode('play')` starts every `play` component; `setMode('edit')` stops them again.
+The runtime adds the `animate` field to every component type, and saves it with the scene, so it's set per component: turn it off for one that shouldn't act while you edit, such as player control or AI. The editor shows it as a checkbox on the component.
+
+`runtime.setMode(mode)` stops every component and starts it again in the new mode, so the game starts from the scene as it is. `runtime.animates(entity, name)` says whether a component's per-frame hooks run right now.
 
 ## The runtime
 
@@ -57,7 +59,7 @@ All components have the same shape: a type with a schema of fields, a run level,
 
 ### Built-in components
 
-`defineBuiltins(runtime)` defines three, all `ambient`:
+`defineBuiltins(runtime)` defines three:
 
 - **`Mesh`:** a box, sphere, cylinder, cone, capsule, torus or plane, with a colour, roughness and metalness.
 - **`Light`:** directional, point, spot, ambient or hemisphere. Directional and spot lights shine along the entity's -Z axis.
@@ -71,7 +73,6 @@ A script component is a plain ES module, compiled at run time:
 
 ```js
 export const description = "Turns the entity around an axis.";
-export const runs = "ambient";               // or 'play', the default
 export const fields = {
     speed: { type: "number", default: 1, step: 0.1 },
     axis: { type: "enum", options: ["x", "y", "z"], default: "y" },
@@ -85,7 +86,7 @@ export function update(entity, self, ctx) {
 await runtime.defineScript("Spin", source);
 ```
 
-Fields use the same field types as any component schema. Defining a script again (an edit) rebuilds its components with the new fields, keeping the values they had. If the new version doesn't compile, `defineScript` throws a `ScriptError` and the old version keeps running.
+Fields use the same field types as any component schema, except that `animate` is taken (the runtime's own field). Defining a script again (an edit) rebuilds its components with the new fields, keeping the values they had. If the new version doesn't compile, `defineScript` throws a `ScriptError` and the old version keeps running.
 
 A script can't import other modules: three.js math comes in as `ctx.three`. Scripts run with the page's privileges, so only run projects you trust.
 
