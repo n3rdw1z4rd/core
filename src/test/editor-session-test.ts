@@ -176,6 +176,66 @@ export const editorSessionTests: TestSuite = {
         assert.ok(s.runtime.isRunning(cube, 'Rise') && !s.runtime.animates(cube, 'Rise'));
     },
 
+    async 'scripts: new, edit (a broken edit keeps the last good version), save, delete'() {
+        const store = project();
+        (store as any).kind = 'browser'; // so it can be saved
+        const s = new EditorSession();
+        await s.open(store);
+        const cube = s.world.findByName('Cube')[0];
+
+        // names are checked
+        assert.ok(s.checkScriptName('9x'));
+        assert.ok(s.checkScriptName('Spin'), 'taken by a script');
+        assert.ok(s.checkScriptName('Mesh'), 'taken by a built-in');
+        assert.equal(s.checkScriptName('Wobble'), null);
+
+        await s.newScript('Wobble', `export const fields = { amount: { type: 'number', default: 1 } };
+            export function update(entity, self) { entity.position.x += self.amount; }`);
+        assert.ok(s.dirty.get());
+        assert.deepEqual(s.scripts(), ['Spin', 'Rise', 'Wobble']);
+        s.addComponent(cube.uuid, 'Wobble', { amount: 2 });
+        s.runtime.update(0.1);
+        assert.equal(cube.position.x, 2);
+
+        // an edit that compiles: new fields, the old value kept
+        assert.equal(await s.editScript('Wobble', `export const fields = { amount: { type: 'number', default: 1 }, extra: { type: 'boolean', default: true } };
+            export function update(entity, self) { entity.position.x += self.amount * 10; }`), null);
+        assert.deepEqual({ ...cube.userData.components.Wobble }, { amount: 2, extra: true, animate: true });
+        s.runtime.update(0.1);
+        assert.equal(cube.position.x, 22);
+
+        // a broken edit: reported, the last good version keeps running, the draft is what's saved
+        const broken = 'export const fields = {';
+        const error = await s.editScript('Wobble', broken);
+        assert.ok(error && /Wobble/.test(error.message));
+        assert.deepEqual(s.scriptErrors.get().map((e) => e.component), ['Wobble']);
+        s.runtime.update(0.1);
+        assert.equal(cube.position.x, 42);
+        assert.equal(await s.scriptSource('Wobble'), broken);
+
+        await s.save();
+        assert.ok(!s.dirty.get());
+        assert.equal(store.files['components/Wobble.js'], broken);
+        assert.ok(JSON.parse(store.files['project.json']).components.some((c: any) => c.name === 'Wobble'));
+
+        // fixing it clears the error
+        await s.editScript('Wobble', 'export function update() {}');
+        assert.deepEqual(s.scriptErrors.get(), []);
+
+        // delete: no longer listed or running; the components stay as saved
+        s.deleteScript('Wobble');
+        assert.deepEqual(s.scripts(), ['Spin', 'Rise']);
+        assert.equal(s.runtime.kind('Wobble'), undefined);
+        assert.ok('Wobble' in cube.userData.components);
+        await s.save();
+        assert.ok(!JSON.parse(store.files['project.json']).components.some((c: any) => c.name === 'Wobble'));
+
+        // reopening: a script that doesn't compile can still be read, to fix it
+        store.files['components/Spin.js'] = 'export const = ';
+        await s.open(store);
+        assert.equal(await s.scriptSource('Spin'), 'export const = ');
+    },
+
     async 'session: undoing back to the saved state is saved again; settings changes count'() {
         const { s, uuid } = await opened();
         s.setField(uuid, 'Mesh', 'color', '#123456');

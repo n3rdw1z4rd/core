@@ -229,7 +229,8 @@ Each is its own branch off `main`.
    - undo, edit/play with snapshot and replay
    - save and load, storage
    - the settings modal
-3. **Writing components:** the script editor, and creating component types.
+3. **Writing components:** the script editor (CodeMirror, compiling as you type), and creating,
+   editing and deleting script components.
 4. **Export.**
 5. **Graph components.**
 6. **Assets and prefabs:** glTF, textures, audio.

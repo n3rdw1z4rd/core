@@ -12,6 +12,7 @@ import { Tree, type TreeNode } from '../smoke-ui/components/Tree';
 import { newProject } from '../engine/project';
 import type { ThreeEntity } from '../three/ecs';
 import { Inspector } from './inspector';
+import { ScriptPanel } from './script-panel';
 import { ENTITY_TEMPLATES, EditorSession } from './session';
 import {
     browserProjects, browserStore, canOpenFolders, clearRecentProjects, directoryStore, ensureAccess, forgetProject, hasBrowserStorage,
@@ -48,6 +49,8 @@ export interface EditorOptions {
 export interface Editor {
     readonly session: EditorSession;
     readonly viewport: Viewport;
+    /** the script editor */
+    readonly scripts: ScriptPanel;
     readonly root: HTMLElement;
     /** opens a project, remembering it in Recent */
     open(store: ProjectStore): Promise<void>;
@@ -75,6 +78,7 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
     const viewport = new Viewport(stage, session);
     const inspector = new Inspector(session);
     viewport.onSelectAgain = () => inspector.open.set(true);
+    const scripts = new ScriptPanel(session);
     const unbindPrefs = bindPrefs(viewport);
     const settings = (tab: SettingsTab = 'editor') => openSettings(session, viewport, tab, {
         version: options.version,
@@ -243,6 +247,47 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
         recentCache = await ownRecent();
     };
 
+    /* ── script components ─────────────────────────────────────── */
+
+    /** Asks for a new component's name and makes it; adds it to `uuid`'s entity if given. */
+    const newComponent = async (uuid?: string) => {
+        if (!session.project.get()) return;
+        let value = 'MyComponent';
+        for (;;) {
+            const r = await promptBox('New component', {
+                message: 'A script component. Its name is what scenes save it under: letters, digits and _.',
+                fields: [{ name: 'name', label: 'Name', value, required: true }],
+                ok: 'Create',
+            });
+            if (!r) return;
+            value = String(r.name).trim();
+            const bad = session.checkScriptName(value);
+            if (!bad) break;
+            await alertBox("Can't use that name", bad);
+        }
+        await session.newScript(value);
+        if (uuid && session.entity(uuid)) session.addComponent(uuid, value);
+        await scripts.open(value);
+        say(`Made ${value}: it's saved with the project`);
+    };
+
+    const componentsMenu = (): MenuEntry[] => {
+        const names = session.scripts();
+        const errors = new Set(session.scriptErrors.get().map((e) => e.component));
+        return [
+            ...(names.length
+                ? names.map((n) => ({ label: n, title: errors.has(n) ? "Doesn't compile" : session.runtime.kind(n)?.description, shortcut: errors.has(n) ? '⚠' : undefined, onSelect: guard(() => scripts.open(n)) }))
+                : [{ note: 'No script components' }]),
+            'separator',
+            { label: 'New component…', onSelect: guard(() => newComponent()) },
+        ];
+    };
+
+    inspector.onEditScript = (name) => guard(() => scripts.open(name))();
+    inspector.onNewScript = (uuid) => guard(() => newComponent(uuid))();
+    scripts.onSave = () => guard(save)();
+    scripts.onDelete = (name) => say(`Deleted ${name} from the project`);
+
     const projectMenu = (): MenuEntry[] => {
         refreshLists();
         const playing = session.mode.get() === 'play';
@@ -257,6 +302,7 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
             { label: folders ? 'Save to…' : 'Save as…', onSelect: guard(saveTo), disabled: !has || playing || !canStore() },
             { label: 'Revert to saved', onSelect: guard(async () => (await confirmDiscard()) && session.revert()), disabled: !has || session.project.get()?.store.kind === 'memory' },
             'separator',
+            { label: 'Components', items: componentsMenu, disabled: !has },
             { label: 'Project settings…', onSelect: () => settings('general'), disabled: !has },
             { label: 'Settings…', shortcut: 'Ctrl+,', onSelect: () => settings('editor') },
         ];
@@ -371,7 +417,7 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
 
     /* ── start screen ──────────────────────────────────────────── */
 
-    root.append(toolbar, hierarchy, inspector.node, status);
+    root.append(toolbar, hierarchy, inspector.node, scripts.node, status);
     refreshLists();
 
     /* ── wiring ────────────────────────────────────────────────── */
@@ -379,10 +425,10 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
     // what the panels cover, for framing; from their layout size (the inspector slides in with a
     // transform, which offsetWidth ignores)
     const layout = () => {
-        const open = inspector.showing;
+        const panel = scripts.showing ? scripts.node : inspector.showing ? inspector.node : null;
         viewport.insets = {
             l: hierarchy.offsetLeft + hierarchy.offsetWidth,
-            r: open ? root.clientWidth - inspector.node.offsetLeft : 0,
+            r: panel ? root.clientWidth - panel.offsetLeft : 0,
             t: (toolbar as HTMLElement).offsetTop + (toolbar as HTMLElement).offsetHeight,
             b: root.clientHeight - (status as HTMLElement).offsetTop,
         };
@@ -405,6 +451,7 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
                 viewport.focus(id);
             });
         }),
+        scripts.script.subscribe(() => requestAnimationFrame(layout)),
         inspector.open.subscribe((open) => {
             requestAnimationFrame(() => {
                 layout();
@@ -463,6 +510,7 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
     const editor: Editor = {
         session,
         viewport,
+        scripts,
         root,
         open: (store) => open(store),
         dispose() {
@@ -471,6 +519,7 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
             removeEventListener('beforeunload', beforeUnload);
             unbindPrefs();
             for (const off of offs) off();
+            scripts.dispose();
             viewport.dispose();
             session.runtime.dispose();
             unmount(root);

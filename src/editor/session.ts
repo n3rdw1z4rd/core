@@ -3,7 +3,7 @@ import { defineBuiltins } from '../engine/builtins';
 import type { RunMode } from '../engine/kinds';
 import { applySettings, loadProject, newProject, parseProject, type ProjectDoc } from '../engine/project';
 import { Runtime } from '../engine/runtime';
-import type { ScriptError } from '../engine/script';
+import { compileScript, SCRIPT_TEMPLATE, ScriptError } from '../engine/script';
 import type { InputActionMap } from '../input/input-action-map';
 import { Signal } from '../signal';
 import type { ThreeEntity } from '../three/ecs';
@@ -69,6 +69,13 @@ export class EditorSession {
     readonly treeVersion = new Signal(0);
     /** bumped when components are added, removed or edited (by the editor or the game) */
     readonly componentsVersion = new Signal(0);
+    /** bumped when a component kind is defined, replaced or removed (a script edit) */
+    readonly kindsVersion = new Signal(0);
+
+    /** script sources as last edited, which may not compile; saved with the project */
+    private readonly drafts = new Map<string, string>();
+    /** scripts changed since the last save: written by Save */
+    private readonly scriptsChanged = new Set<string>();
 
     private snapshot: SceneDoc | null = null;
     /** the history's head when last saved or opened; dirty while it's another */
@@ -113,6 +120,7 @@ export class EditorSession {
         this.markSaved();
         this.selection.set(null);
         this.scriptErrors.set(loaded.errors);
+        this.drafts.clear();
         this.project.set({ doc: loaded.doc, store, scene: loaded.scene });
         this.bumpTree();
         this.bumpComponents();
@@ -134,6 +142,9 @@ export class EditorSession {
         if (!p) throw new Error('no project is open');
         if (this.mode.get() === 'play') throw new Error('stop playing before saving');
         if (p.store.kind === 'memory') throw new Error('this project is only in memory: save it to a folder');
+        for (const c of p.doc.components) {
+            if (this.scriptsChanged.has(c.name)) await p.store.write(c.file, await this.scriptSource(c.name));
+        }
         await p.store.write('project.json', JSON.stringify(p.doc, null, 4));
         await p.store.write(p.scene, JSON.stringify(this.world.serialize(), null, 4));
         this.markSaved();
@@ -151,7 +162,7 @@ export class EditorSession {
         for (const scene of doc.scenes) {
             if (scene !== p.scene) await store.write(scene, await p.store.read(scene));
         }
-        for (const c of doc.components) await store.write(c.file, await p.store.read(c.file));
+        for (const c of doc.components) await store.write(c.file, await this.scriptSource(c.name));
         await store.write(p.scene, JSON.stringify(this.world.serialize(), null, 4));
         await store.write('project.json', JSON.stringify(doc, null, 4));
         this.project.set({ doc, store, scene: p.scene });
@@ -180,11 +191,100 @@ export class EditorSession {
         this.history.seal();
         this.savedHead = this.history.head;
         this.settingsChanged = false;
+        this.scriptsChanged.clear();
         this.updateDirty();
     }
 
     private updateDirty(): void {
-        this.dirty.set(this.settingsChanged || this.history.head !== this.savedHead);
+        this.dirty.set(this.settingsChanged || this.scriptsChanged.size > 0 || this.history.head !== this.savedHead);
+    }
+
+    /* ── script components ─────────────────────────────────────── */
+
+    /** The project's script components, by name, in the order the project lists them. */
+    scripts(): string[] {
+        return this.project.get()?.doc.components.map((c) => c.name) ?? [];
+    }
+
+    /**
+     * A script's source as last edited: the draft if it was edited (it may not compile), else the
+     * running version, else the file in the project (a script that didn't compile at load).
+     */
+    async scriptSource(name: string): Promise<string> {
+        const draft = this.drafts.get(name);
+        if (draft !== undefined) return draft;
+        const source = this.runtime.kind(name)?.source;
+        if (source !== undefined) return source;
+        const p = this.project.get();
+        const file = p?.doc.components.find((c) => c.name === name)?.file;
+        if (!p || !file) throw new Error(`no script component called ${name}`);
+        return p.store.read(file);
+    }
+
+    /** Why `name` can't be a new component's name, or null if it can. */
+    checkScriptName(name: string): string | null {
+        if (!/^[A-Za-z_$][\w$]*$/.test(name)) return 'A name is letters, digits and _, not starting with a digit (it\'s what scenes save the component under).';
+        if (this.runtime.kind(name) || this.scripts().includes(name)) return `There's already a component called ${name}.`;
+        return null;
+    }
+
+    /**
+     * Makes a new script component in the project, from `source` (default: a starter that turns
+     * its entity), and defines it. Not undoable: delete it to take it back. Saved with Save.
+     */
+    async newScript(name: string, source = SCRIPT_TEMPLATE): Promise<void> {
+        const p = this.project.get();
+        if (!p) throw new Error('no project is open');
+        const bad = this.checkScriptName(name);
+        if (bad) throw new Error(bad);
+        const kind = await compileScript(this.runtime, name, source); // throws if it doesn't compile
+        const doc: ProjectDoc = { ...p.doc, components: [...p.doc.components, { name, file: `components/${name}.js` }] };
+        this.project.set({ ...p, doc });
+        this.drafts.set(name, source);
+        this.runtime.define(kind);
+        this.scriptsChanged.add(name);
+        this.settingsChanged = true; // project.json lists it
+        this.updateDirty();
+    }
+
+    /**
+     * Changes a script's source and, if it compiles, redefines it: its components are rebuilt
+     * with the new fields, keeping their values, and start again. If it doesn't compile, the
+     * previous version keeps running and the error is returned (and listed in
+     * {@link EditorSession.scriptErrors}); the source is kept as a draft either way.
+     */
+    async editScript(name: string, source: string): Promise<ScriptError | null> {
+        if (!this.scripts().includes(name)) throw new Error(`no script component called ${name}`);
+        this.drafts.set(name, source);
+        this.scriptsChanged.add(name);
+        this.updateDirty();
+        let error: ScriptError | null = null;
+        try {
+            await this.runtime.defineScript(name, source);
+        } catch (e) {
+            error = e instanceof ScriptError ? e : new ScriptError(name, e instanceof Error ? e.message : String(e), { cause: e });
+        }
+        // a newer edit may have landed while this one compiled: the latest one wins
+        if (this.drafts.get(name) !== source) return error;
+        this.scriptErrors.set([...this.scriptErrors.get().filter((x) => x.component !== name), ...(error ? [error] : [])]);
+        return error;
+    }
+
+    /**
+     * Takes a script component out of the project: it stops, and is no longer listed or saved.
+     * Components of it on entities stay, as saved, but don't run (remove them, or make the script
+     * again). Its file is left where it was. Not undoable.
+     */
+    deleteScript(name: string): void {
+        const p = this.project.get();
+        if (!p || !this.scripts().includes(name)) return;
+        this.project.set({ ...p, doc: { ...p.doc, components: p.doc.components.filter((c) => c.name !== name) } });
+        this.runtime.undefine(name);
+        this.drafts.delete(name);
+        this.scriptsChanged.delete(name);
+        this.scriptErrors.set(this.scriptErrors.get().filter((x) => x.component !== name));
+        this.settingsChanged = true;
+        this.updateDirty();
     }
 
     /* ── edit and play ─────────────────────────────────────────── */
@@ -501,6 +601,7 @@ export class EditorSession {
             w.on('componentAdded', comps),
             w.on('componentRemoved', comps),
             w.on('changed', (_e, component) => (component === undefined ? this.bumpTree() : this.bumpComponents())),
+            this.runtime.on('kind', () => this.kindsVersion.set(this.kindsVersion.get() + 1)),
         ];
     }
 

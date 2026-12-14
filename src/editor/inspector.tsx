@@ -40,8 +40,14 @@ export class Inspector {
         }));
         onCleanup(this.node, this.open.subscribe(() => this.showOpen()));
         onCleanup(this.node, session.componentsVersion.subscribe(rebuild));
+        onCleanup(this.node, session.kindsVersion.subscribe(rebuild));
         onCleanup(this.node, session.treeVersion.subscribe(rebuild));
     }
+
+    /** called to open a script component's source (the editor's script panel) */
+    onEditScript: ((name: string) => void) | null = null;
+    /** called for Add component → New component… on the entity */
+    onNewScript: ((uuid: string) => void) | null = null;
 
     /** Whether the inspector is out (it only shows while something is selected). */
     readonly open = new Signal(false);
@@ -63,7 +69,11 @@ export class Inspector {
     /** What the inspector shows: rebuilt only when this changes, not on every edit. */
     private shapeOf(e: ThreeEntity | undefined): string {
         if (!e) return '';
-        const kinds = Object.keys(e.userData.components).map((name) => `${name}:${this.session.runtime.typeOf(name) ? 1 : 0}`);
+        // a script edit can change a type's fields: they're part of the shape
+        const kinds = Object.keys(e.userData.components).map((name) => {
+            const type = this.session.runtime.typeOf(name);
+            return `${name}:${type ? Object.keys(type.schema.fields).join('/') : '-'}`;
+        });
         return `${e.uuid}|${kinds.join(',')}|${this.session.project.get()?.scene ?? ''}`;
     }
 
@@ -140,11 +150,21 @@ export class Inspector {
                     <Icon name="trash" />
                 </button>
             );
+            const isScript = s.scripts().includes(name);
+            const edit = isScript
+                ? (
+                    <button type="button" className="editor-icon-button" title={`Edit the ${name} script`} onClick={() => this.onEditScript?.(name)}>
+                        <Icon name="code" />
+                    </button>
+                )
+                : "";
             if (!type) {
                 return (
                     <Section title={name}>
-                        <p className="editor-note">This component's script isn't loaded (it doesn't compile, or is missing), so it can't be edited. It's kept and saved as it is.</p>
-                        {remove}
+                        <p className="editor-note">{isScript
+                            ? "This component's script doesn't compile, so its fields can't be edited. Fix it in the script editor; until then the component is kept and saved as it is."
+                            : "There's no component of this name in the project, so it can't be edited. It's kept and saved as it is."}</p>
+                        <div className="editor-component-head">{edit}{remove}</div>
                     </Section>
                 );
             }
@@ -181,6 +201,7 @@ export class Inspector {
                 <Section title={name}>
                     <div className="editor-component-head">
                         {kind?.description ? <span className="editor-note">{kind.description}</span> : ""}
+                        {edit}
                         {remove}
                     </div>
                     {animate}
@@ -207,7 +228,9 @@ export class Inspector {
             const out: MenuEntry[] = [...builtins];
             if (builtins.length && scripts.length) out.push('separator');
             out.push(...scripts);
-            return out.length ? out : [{ note: 'Every component is already added' }];
+            if (!out.length) out.push({ note: 'Every component is already added' });
+            if (this.onNewScript) out.push('separator', { label: 'New component…', title: 'Write a new script component, and add it here', onSelect: () => this.onNewScript?.(e.uuid) });
+            return out;
         };
         return <div className="editor-add-component"><Menu label="Add component" items={items} /></div>;
     }

@@ -42,6 +42,19 @@ export const EDITOR_CSS = /* css */ `
     transform: translateX(calc(100% + 16px)); transition: transform 0.25s ease; visibility: hidden;
 }
 .editor-inspector.editor-inspector-open { transform: none; visibility: visible; }
+.editor-script {
+    position: absolute; top: 56px; right: 8px; bottom: 40px; width: calc(50% - 8px); z-index: 3;
+    display: flex; flex-direction: column; overflow: hidden;
+    background: var(--smoke-bg); border: 1px solid var(--smoke-border); border-radius: var(--smoke-radius-md);
+    transform: translateX(calc(100% + 16px)); transition: transform 0.25s ease; visibility: hidden;
+}
+.editor-script.editor-script-open { transform: none; visibility: visible; }
+.editor-script-head { display: flex; align-items: center; gap: var(--smoke-spacing-sm); padding: 6px 8px; border-bottom: 1px solid var(--smoke-border); }
+.editor-script-title { flex: 1; font-family: ui-monospace, Menlo, Consolas, monospace; }
+.editor-script-code { flex: 1; min-height: 0; overflow: hidden; padding: 0; color: var(--smoke-fg-muted); }
+.editor-script-code > .cm-editor { height: 100%; }
+.editor-script-status { padding: 6px 10px; border-top: 1px solid var(--smoke-border); font-size: var(--smoke-font-size-sm); color: var(--smoke-success); white-space: pre-wrap; max-height: 30%; overflow: auto; }
+.editor-script-status.editor-script-error { color: var(--smoke-danger); }
 .editor-inspector-body { padding: var(--smoke-spacing-md); }
 .editor-inspector-head { display: flex; align-items: center; gap: var(--smoke-spacing-sm); margin-bottom: var(--smoke-spacing-md); }
 .editor-name, .editor-text {
@@ -57,7 +70,7 @@ export const EDITOR_CSS = /* css */ `
 .editor-field[hidden] { display: none; }
 .editor-readonly { opacity: 0.6; pointer-events: none; }
 .editor-component-head { display: flex; align-items: center; gap: var(--smoke-spacing-sm); margin-bottom: var(--smoke-spacing-sm); }
-.editor-component-head .editor-icon-button { margin-left: auto; }
+.editor-component-head > .editor-icon-button:first-of-type { margin-left: auto; }
 .editor-animate { margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--smoke-border); }
 .editor-note { color: var(--smoke-fg-muted); font-size: var(--smoke-font-size-sm); }
 .editor-add-component { margin-top: var(--smoke-spacing-md); }
