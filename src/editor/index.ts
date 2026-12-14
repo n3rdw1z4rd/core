@@ -17,6 +17,7 @@ export * from './editor';
 export * from './fields';
 export * from './history';
 export * from './inspector';
+export * from './script-panel';
 export * from './session';
 export * from './settings';
 export * from './store';

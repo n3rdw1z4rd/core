@@ -58,6 +58,18 @@ While you edit, the game keeps running underneath: every component animates, unl
 
 The inspector shows the entity's transform and each of its components, with their fields. Fields update while the game runs. **Add component** lists the built-in components and the project's scripts. A component whose script doesn't compile is kept and saved as it is, but can't be edited until it does.
 
+## Writing components
+
+A script component is a small JavaScript module (see [script components](/engine/#script-components)). To write one:
+
+- **New:** **Add component → New component…** in the inspector makes one and adds it to the selected entity. **Project → Components → New component…** makes one without adding it.
+- **Edit:** the **‹›** button on a script component in the inspector, or **Project → Components** and its name. The script editor opens in the right half of the screen, with the entity still framed in the other half.
+- **Live:** the script compiles a moment after you stop typing. If it compiles, the change runs in the scene straight away: components of it keep their values, and new fields appear in the inspector. If it doesn't, the error shows under the code and the last version that compiled keeps running.
+- **Save:** scripts are saved with the project (Ctrl+S works in the code too). A script that doesn't compile is saved as you left it, and can be fixed after reopening.
+- **Delete:** the bin in the script editor's header takes the component out of the project. Components of it on entities stay, as saved, but don't run.
+
+Esc closes the script editor.
+
 ## Settings
 
 **Settings** (Ctrl+, or ⚙) has four tabs:
