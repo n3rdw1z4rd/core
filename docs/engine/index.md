@@ -59,11 +59,13 @@ All components have the same shape: a type with a schema of fields, a run level,
 
 ### Built-in components
 
-`defineBuiltins(runtime)` defines three:
+`defineBuiltins(runtime)` defines five:
 
-- **`Mesh`:** a box, sphere, cylinder, cone, capsule, torus or plane, with a colour, roughness and metalness.
+- **`Mesh`:** a box, sphere, cylinder, cone, capsule, torus or plane, with a colour, an optional texture (an image asset), roughness and metalness.
 - **`Light`:** directional, point, spot, ambient or hemisphere. Directional and spot lights shine along the entity's -Z axis.
 - **`Camera`:** the game's camera, perspective or orthographic, looking along -Z. The player looks through the one marked `primary`. A 2D game is an orthographic camera.
+- **`Model`:** a glTF model (`.glb`, or `.gltf` with its files), from the project's assets. It can play one of the model's animation clips, at a speed; the clip plays whenever the component animates (in edit mode too, unless its Animate switch is off). `modelOf(component)` is the loaded scene, `modelAnimations(component)` its clip names.
+- **`Audio`:** a sound asset (`.mp3`, `.ogg`, `.wav`, `.m4a`). It plays in play mode only: on start (`autoplay`), or from a script. With `positional` it's heard from the entity's position, quieter further away. Every sound is heard through the game's camera. A script reaches it as the entity's child named `Audio`: `entity.getObjectByName("Audio").play()`.
 
 The objects they make (the three.js mesh, light, camera) are children of the entity but not entities themselves, so they aren't saved: they're rebuilt from the component when a scene loads.
 
@@ -95,14 +97,27 @@ A script can't import other modules: three.js math comes in as `ctx.three`. Scri
 A project is a folder:
 
 ```
-project.json             name, start scene, scenes, components, settings
+project.json             name, start scene, scenes, components, assets, settings
 scenes/main.scene.json   a scene (World.serialize())
 components/Spin.js       a script component
+assets/robot.glb         an asset: a model, texture or sound
 ```
 
-`loadProject(runtime, source)` reads `project.json`, compiles its scripts, applies its settings (background, fog, input actions) and loads the start scene. A script that doesn't compile is listed in `errors`; its components stay in the scene, as saved, but don't run.
+`loadProject(runtime, source)` reads `project.json`, reads its assets, compiles its scripts, applies its settings (background, fog, input actions) and loads the start scene. A script that doesn't compile is listed in `errors`; its components stay in the scene, as saved, but don't run. An asset that can't be read is listed in `missing`; components that use it show nothing.
 
-Where the files come from is a `ProjectSource`: `fetchSource(url)` for a project on a web server, `memorySource(files)` for one in memory. `newProject(name)` makes the files of a starter project: a camera, two lights, a floor and a spinning cube.
+Where the files come from is a `ProjectSource`: `fetchSource(url)` for a project on a web server, `memorySource(files, assets)` for one in memory. `newProject(name)` makes the files of a starter project: a camera, two lights, a floor and a spinning cube.
+
+### Assets
+
+`project.json` lists the project's assets (`"assets": ["assets/robot.glb", …]`). While the project runs they're in `runtime.assets`, an `AssetLibrary`: each asset's bytes and a `blob:` URL, by path. A component names an asset by its path, in a field of type `asset`; its `accept` lists the file types it takes, so the editor offers only those.
+
+```ts
+runtime.assets.set("assets/robot.glb", bytes);   // add, or replace: components that use it reload
+runtime.assets.url("assets/robot.glb");          // a blob: URL, for any three.js loader
+runtime.assets.paths("model");                   // the models; also "texture", "audio"
+```
+
+A `.gltf` finds its `.bin` and textures among the assets, relative to itself, so import them together.
 
 ## The player
 
@@ -119,4 +134,4 @@ player.dispose();
 
 ## Exporting
 
-`exportGame(files, { player })` turns a project's files into a game that runs on its own: `index.html`, `player.js` (the prebuilt player, given as `player`) and `game.js` (the project's files). Both scripts are classic scripts, so the game runs opened from disk as well as from a web host. The prebuilt player is a bundle of `runExportedGame()`, which runs the project `game.js` holds, in play mode, and shows a load error on the page. The editor's **Export game…** does all of this; see [the editor](/engine/editor).
+`exportGame(files, { player })` turns a project's files into a game that runs on its own: `index.html`, `player.js` (the prebuilt player, given as `player`) and `game.js` (the project's files, and its assets as base64: `exportGame(files, { player }, assets)`). Both scripts are classic scripts, so the game runs opened from disk as well as from a web host. The prebuilt player is a bundle of `runExportedGame()`, which runs the project `game.js` holds, in play mode, and shows a load error on the page. The editor's **Export game…** does all of this; see [the editor](/engine/editor).

@@ -104,7 +104,105 @@ export function vec3Control(title: string, value: [number, number, number], comm
 }
 
 /**
- * The control for one schema field. `entities` lists the scene's entities, for an `entity` field.
+ * What an `asset` field offers: the project's assets that match its `accept`, and a way to
+ * import one.
+ *
+ * @category Editor
+ */
+export interface AssetChoices {
+    list(accept: readonly string[] | undefined): string[];
+    /** asks for a file, imports it, and returns its path (null if cancelled) */
+    import(accept: readonly string[] | undefined): Promise<string | null>;
+}
+
+/** One choice in a dropdown. @category Editor */
+export interface Choice {
+    value: string;
+    label: string;
+}
+
+const IMPORT = '\u0000import';
+const fileName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
+
+function assetControl(name: string, def: FieldDef, json: unknown, commit: (json: unknown) => void, assets: AssetChoices, lock: (n: Node) => Node): FieldControl {
+    const accept = (def as FieldDef & { accept?: readonly string[] }).accept;
+    const choices = (current: string): Choice[] => {
+        const list = assets.list(accept);
+        const out: Choice[] = [{ value: '', label: '(none)' }, ...list.map((p) => ({ value: p, label: fileName(p) }))];
+        if (current && !list.includes(current)) out.push({ value: current, label: `${fileName(current)} (missing)` });
+        out.push({ value: IMPORT, label: 'Import…' });
+        return out;
+    };
+    let value = String(json ?? '');
+    const options = new Signal(choices(value));
+    const b = bound(value, (v) => {
+        if (v !== IMPORT) {
+            value = v;
+            return commit(v);
+        }
+        // put the shown value back, then import: picking the new asset commits it
+        queueMicrotask(() => b.sync(value));
+        void assets.import(accept).then((path) => {
+            options.set(choices(path ?? value));
+            if (path && path !== value) {
+                value = path;
+                b.sync(path);
+                commit(path);
+            }
+        });
+    });
+    const node = b.node(<Row label={name}><Select options={options} signal={b.signal} label={name} /></Row>) as HTMLElement;
+    node.addEventListener('pointerdown', () => options.set(choices(value)), true);
+    return {
+        node: lock(node),
+        sync: (v) => {
+            const next = String(v ?? '');
+            if (next !== value) {
+                value = next;
+                options.set(choices(next));
+            }
+            b.sync(next);
+        },
+    };
+}
+
+/**
+ * A dropdown of choices that are worked out when it's opened (`list`), e.g. a model's animation
+ * clips, which are only known once it has loaded.
+ *
+ * @category Editor
+ */
+export function choiceControl(key: string, json: unknown, commit: (json: unknown) => void, list: () => Choice[], def?: FieldDef): FieldControl {
+    const name = label(key, def);
+    let value = String(json ?? '');
+    const choices = () => {
+        const out = list();
+        if (!out.some((c) => c.value === value)) out.push({ value, label: value ? `${value} (not found)` : '(none)' });
+        return out;
+    };
+    const options = new Signal(choices());
+    const b = bound(value, (v) => {
+        value = v;
+        commit(v);
+    });
+    const node = b.node(<Row label={name}><Select options={options} signal={b.signal} label={name} /></Row>) as HTMLElement;
+    node.addEventListener('pointerdown', () => options.set(choices()), true);
+    return {
+        node,
+        sync: (v) => {
+            const next = String(v ?? '');
+            if (next !== value) {
+                value = next;
+                options.set(choices());
+            }
+            b.sync(next);
+        },
+    };
+}
+
+/**
+ * The control for one schema field. `entities` lists the scene's entities, for an `entity` field;
+ * `assets` lists the project's assets, for an `asset` field (without it, the path is text).
  *
  * @category Editor
  */
@@ -113,13 +211,15 @@ export function fieldControl(
     def: FieldDef,
     json: unknown,
     commit: (json: unknown) => void,
-    entities: () => { value: string; label: string }[],
+    entities: () => Choice[],
+    assets?: AssetChoices,
 ): FieldControl {
     const name = label(key, def);
     const lock = (n: Node) => {
         if (def.readonly) (n as HTMLElement).classList?.add('editor-readonly');
         return n;
     };
+    if (def.type === 'asset' && assets) return assetControl(name, def, json, commit, assets, lock);
     switch (def.type) {
         case 'number': {
             const b = bound(round(Number(json ?? 0)), commit);

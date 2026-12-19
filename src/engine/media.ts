@@ -1,0 +1,397 @@
+import {
+    AnimationMixer, Audio, AudioListener, LoadingManager, Object3D, PositionalAudio, SRGBColorSpace, Texture, TextureLoader,
+    type AnimationAction, type AnimationClip, type Mesh,
+} from 'three';
+import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import type { ThreeEntity } from '../three/ecs';
+import { defineComponent, type FieldDef } from '../three/schema';
+import { ASSET_TYPES, normalizePath, type Asset } from './assets';
+import type { ComponentKind } from './kinds';
+import type { Runtime } from './runtime';
+
+/*
+ * The built-in components that use assets: Model and Audio, and the textures Mesh uses. Each
+ * asset is read once per runtime (a model's parsed glTF, a texture, an audio buffer) and shared by
+ * every component that names it; replacing or removing an asset reloads the components that use it.
+ */
+
+/** an `asset` field that takes these file types */
+export const assetField = (accept: readonly string[], label?: string): FieldDef =>
+    ({ type: 'asset', default: '', accept, ...(label ? { label } : {}) }) as FieldDef;
+
+const dirOf = (path: string) => path.slice(0, path.lastIndexOf('/') + 1);
+const bufferOf = (bytes: Uint8Array): ArrayBuffer => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+
+/**
+ * What a runtime made from its assets, by path. An entry is kept with the asset it was made from,
+ * so a replaced asset makes a new one, whichever change listener runs first.
+ */
+class AssetCache<T> {
+    private readonly items = new Map<string, { asset: Asset; value: T }>();
+    constructor(private readonly runtime: Runtime, private readonly dispose?: (value: T) => void) {}
+
+    get(path: string, make: (asset: Asset) => T): T | undefined {
+        const asset = this.runtime.assets.get(path);
+        const hit = this.items.get(path);
+        if (hit && hit.asset === asset) return hit.value;
+        if (hit) this.dispose?.(hit.value);
+        this.items.delete(path);
+        if (!asset) return undefined;
+        const value = make(asset);
+        this.items.set(path, { asset, value });
+        return value;
+    }
+
+    clear(): void {
+        if (this.dispose) for (const { value } of this.items.values()) this.dispose(value);
+        this.items.clear();
+    }
+}
+
+function cacheFor<T>(store: WeakMap<Runtime, AssetCache<T>>, runtime: Runtime, dispose?: (value: T) => void): AssetCache<T> {
+    let cache = store.get(runtime);
+    if (!cache) store.set(runtime, (cache = new AssetCache<T>(runtime, dispose)));
+    return cache;
+}
+
+/* ── textures ──────────────────────────────────────────────────── */
+
+const textureCaches = new WeakMap<Runtime, AssetCache<Texture>>();
+
+/**
+ * The texture of an image asset, loaded once per runtime, or null if there's no such asset.
+ * Colour textures are sRGB.
+ *
+ * @category Engine
+ */
+export function textureAsset(runtime: Runtime, path: string): Texture | null {
+    const key = normalizePath(path);
+    if (!key) return null;
+    return cacheFor(textureCaches, runtime, (t) => t.dispose()).get(key, (asset) => {
+        const texture = typeof document === 'undefined' ? new Texture() : new TextureLoader().load(asset.url);
+        texture.colorSpace = SRGBColorSpace;
+        texture.name = key;
+        return texture;
+    }) ?? null;
+}
+
+/* ── Model ─────────────────────────────────────────────────────── */
+
+/**
+ * The fields of a built-in `Model` component.
+ *
+ * @category Engine
+ */
+export interface ModelComponent {
+    /** a `.glb` or `.gltf` asset */
+    model: string;
+    /** the animation clip to play, by name; `''` plays none */
+    animation: string;
+    /** the animation's speed (1: as made) */
+    speed: number;
+    castShadow: boolean;
+    receiveShadow: boolean;
+}
+
+interface ModelState {
+    root: Object3D | null;
+    clips: AnimationClip[];
+    mixer: AnimationMixer | null;
+    action: AnimationAction | null;
+    error: string | null;
+}
+
+const models = new WeakMap<object, ModelState>();
+const gltfCaches = new WeakMap<Runtime, AssetCache<Promise<GLTF>>>();
+
+const isModel = (path: string) => ASSET_TYPES.model.some((e) => path.endsWith(e));
+
+function loadGltf(runtime: Runtime, path: string): Promise<GLTF> {
+    let cache = gltfCaches.get(runtime);
+    if (!cache) {
+        gltfCaches.set(runtime, (cache = new AssetCache(runtime)));
+        // a .gltf's .bin and textures are assets too: when another file changes, parse again
+        const made = cache;
+        runtime.assets.onChange((p) => { if (!isModel(p)) made.clear(); });
+    }
+    return cache.get(path, (asset) => {
+        // the model's own files are found relative to it, among the project's assets
+        const manager = new LoadingManager();
+        manager.setURLModifier((url) => {
+            if (!url.startsWith('asset:/')) return url;
+            const target = normalizePath(decodeURIComponent(url.slice('asset:/'.length)));
+            return runtime.assets.url(target) ?? url;
+        });
+        return new GLTFLoader(manager).parseAsync(bufferOf(asset.bytes), `asset:/${dirOf(asset.path)}`);
+    }) ?? Promise.reject(new Error(`no asset "${path}"`));
+}
+
+function applyShadows(root: Object3D, m: ModelComponent): void {
+    root.traverse((o) => {
+        if ((o as Mesh).isMesh) {
+            o.castShadow = m.castShadow;
+            o.receiveShadow = m.receiveShadow;
+        }
+    });
+}
+
+function playClip(state: ModelState, m: ModelComponent): void {
+    state.action?.stop();
+    state.action = null;
+    const clip = m.animation ? state.clips.find((c) => c.name === m.animation) : undefined;
+    if (clip && state.mixer) state.action = state.mixer.clipAction(clip).play();
+}
+
+/**
+ * The scene a `Model` component made, once its model has loaded; null before, or if it failed.
+ *
+ * @category Engine
+ */
+export function modelOf(component: object): Object3D | null {
+    return models.get(component)?.root ?? null;
+}
+
+/**
+ * The names of a running `Model` component's animation clips, once its model has loaded.
+ *
+ * @category Engine
+ */
+export function modelAnimations(component: object): string[] {
+    return models.get(component)?.clips.map((c) => c.name) ?? [];
+}
+
+/** Why a `Model` component shows nothing, if it failed to load. @category Engine */
+export function modelError(component: object): string | null {
+    return models.get(component)?.error ?? null;
+}
+
+function modelKind(runtime: Runtime): ComponentKind<ModelComponent> {
+    const type = defineComponent('Model', {
+        model: assetField(ASSET_TYPES.model),
+        animation: { type: 'string', default: '' },
+        speed: { type: 'number', default: 1, step: 0.1 },
+        castShadow: { type: 'boolean', default: true },
+        receiveShadow: { type: 'boolean', default: true },
+    }, null) as any;
+
+    const running = new Map<object, ThreeEntity>();
+
+    const build = (entity: ThreeEntity, m: ModelComponent) => {
+        const state: ModelState = { root: null, clips: [], mixer: null, action: null, error: null };
+        models.set(m, state);
+        running.set(m, entity);
+        const path = normalizePath(m.model ?? '');
+        if (!path) return;
+        loadGltf(runtime, path).then((gltf) => {
+            if (models.get(m) !== state) return; // stopped, or reloaded, while it loaded
+            const root = cloneSkinned(gltf.scene);
+            root.name = 'Model';
+            applyShadows(root, m);
+            state.root = root;
+            state.clips = gltf.animations;
+            if (gltf.animations.length) state.mixer = new AnimationMixer(root);
+            playClip(state, m);
+            entity.add(root);
+        }, (error) => {
+            if (models.get(m) !== state) return;
+            state.error = error instanceof Error ? error.message : String(error);
+            console.warn(`Model "${path}": ${state.error}`);
+        });
+    };
+    const remove = (m: ModelComponent) => {
+        const state = models.get(m);
+        if (!state) return;
+        state.mixer?.stopAllAction();
+        state.root?.removeFromParent(); // the geometry and materials are the cached glTF's, shared
+        models.delete(m);
+        running.delete(m);
+    };
+
+    runtime.assets.onChange((path) => {
+        for (const [m, entity] of [...running]) {
+            const c = m as ModelComponent;
+            const own = normalizePath(c.model ?? '');
+            if (own === path || (own && !isModel(path))) {
+                remove(c);
+                build(entity, c);
+            }
+        }
+    });
+
+    return {
+        type,
+        origin: 'builtin',
+        description: 'A glTF model (.glb or .gltf), optionally playing one of its animations.',
+        start: build,
+        update(_entity, m, ctx) {
+            models.get(m)?.mixer?.update(ctx.dt * (Number(m.speed) || 0));
+        },
+        changed(entity, m, _ctx, field) {
+            const state = models.get(m);
+            if (!state) return;
+            if (field === undefined || field === 'model') {
+                remove(m);
+                build(entity, m);
+            } else if (field === 'animation') {
+                playClip(state, m);
+            } else if (state.root) {
+                applyShadows(state.root, m);
+            }
+        },
+        stop: (_entity, m) => remove(m),
+    };
+}
+
+/* ── Audio ─────────────────────────────────────────────────────── */
+
+/**
+ * The fields of a built-in `Audio` component. It plays in play mode only; while you edit it's
+ * silent.
+ *
+ * @category Engine
+ */
+export interface AudioComponent {
+    /** an `.mp3`, `.ogg`, `.wav` or `.m4a` asset */
+    clip: string;
+    volume: number;
+    loop: boolean;
+    /** start playing when play starts (else a script plays it: `audioOf(component).play()`) */
+    autoplay: boolean;
+    /** heard from the entity's position, quieter further away */
+    positional: boolean;
+    /** with `positional`: the distance it starts getting quieter at */
+    distance: number;
+}
+
+const sounds = new WeakMap<object, Audio | PositionalAudio>();
+const listeners = new WeakMap<Runtime, AudioListener>();
+const bufferCaches = new WeakMap<Runtime, AssetCache<Promise<AudioBuffer>>>();
+
+const canPlayAudio = () => typeof AudioContext === 'function';
+
+/**
+ * The runtime's audio listener: what every `Audio` component is heard through. It follows the
+ * game's camera (`activeCamera`), and is made the first time a sound starts.
+ *
+ * @category Engine
+ */
+export function audioListener(runtime: Runtime): AudioListener | null {
+    if (!canPlayAudio()) return null;
+    let listener = listeners.get(runtime);
+    if (!listener) {
+        listener = new AudioListener();
+        listener.name = 'AudioListener';
+        listeners.set(runtime, listener);
+        // browsers start audio suspended until the page is used: resume on the first input
+        const context = listener.context;
+        const resume = () => {
+            if (context.state === 'suspended') void context.resume();
+            if (context.state === 'running') for (const t of ['pointerdown', 'keydown', 'touchstart']) removeEventListener(t, resume, true);
+        };
+        for (const t of ['pointerdown', 'keydown', 'touchstart']) addEventListener(t, resume, true);
+    }
+    return listener;
+}
+
+function loadBuffer(runtime: Runtime, listener: AudioListener, path: string): Promise<AudioBuffer> {
+    return cacheFor(bufferCaches, runtime).get(path, (asset) => listener.context.decodeAudioData(bufferOf(asset.bytes)))
+        ?? Promise.reject(new Error(`no asset "${path}"`));
+}
+
+/**
+ * The three.js sound a running `Audio` component made (`Audio`, or `PositionalAudio`), to play or
+ * stop it; also a child of the entity named `Audio`, for scripts: `entity.getObjectByName('Audio')`.
+ * Null in edit mode, and where there's no Web Audio.
+ *
+ * @category Engine
+ */
+export function audioOf(component: object): Audio | PositionalAudio | null {
+    return sounds.get(component) ?? null;
+}
+
+function audioKind(runtime: Runtime, cameraOf: (runtime: Runtime) => Object3D | null): ComponentKind<AudioComponent> {
+    const type = defineComponent('Audio', {
+        clip: assetField(ASSET_TYPES.audio),
+        volume: { type: 'number', default: 1, min: 0, max: 2, step: 0.05 },
+        loop: { type: 'boolean', default: false },
+        autoplay: { type: 'boolean', default: true },
+        positional: { type: 'boolean', default: false },
+        distance: { type: 'number', default: 5, min: 0.01, step: 0.5, showIf: (a: AudioComponent) => a.positional },
+    }, null) as any;
+
+    const running = new Map<object, ThreeEntity>();
+    const sync = (sound: Audio | PositionalAudio, a: AudioComponent) => {
+        sound.setVolume(Number(a.volume) || 0);
+        sound.setLoop(!!a.loop);
+        if (sound instanceof PositionalAudio) sound.setRefDistance(Number(a.distance) || 1);
+    };
+    const build = (entity: ThreeEntity, a: AudioComponent) => {
+        running.set(a, entity);
+        const listener = runtime.mode === 'play' ? audioListener(runtime) : null;
+        const path = normalizePath(a.clip ?? '');
+        if (!listener || !path) return;
+        const sound = a.positional ? new PositionalAudio(listener) : new Audio(listener);
+        sound.name = 'Audio';
+        sync(sound, a);
+        sounds.set(a, sound);
+        entity.add(sound);
+        loadBuffer(runtime, listener, path).then((buffer) => {
+            if (sounds.get(a) !== sound) return;
+            sound.setBuffer(buffer);
+            if (a.autoplay) sound.play();
+        }, (error) => console.warn(`Audio "${path}": ${error instanceof Error ? error.message : String(error)}`));
+    };
+    const remove = (a: AudioComponent) => {
+        const sound = sounds.get(a);
+        if (sound) {
+            if (sound.isPlaying) sound.stop();
+            sound.disconnect?.();
+            sound.removeFromParent();
+        }
+        sounds.delete(a);
+        running.delete(a);
+    };
+
+    runtime.assets.onChange((path) => {
+        for (const [a, entity] of [...running]) {
+            const c = a as AudioComponent;
+            if (normalizePath(c.clip ?? '') !== path) continue;
+            remove(c);
+            build(entity, c);
+        }
+    });
+
+    // the listener rides on the game's camera
+    runtime.addSystem({
+        animate: false,
+        update() {
+            const listener = listeners.get(runtime);
+            if (!listener) return;
+            const camera = cameraOf(runtime);
+            if (camera && listener.parent !== camera) camera.add(listener);
+        },
+    });
+
+    return {
+        type,
+        origin: 'builtin',
+        description: 'A sound, played in play mode: on start, or from a script.',
+        start: build,
+        changed(entity, a, _ctx, field) {
+            const sound = sounds.get(a);
+            if (field === undefined || field === 'clip' || field === 'positional' || !sound) {
+                remove(a);
+                build(entity, a);
+            } else {
+                sync(sound, a);
+            }
+        },
+        stop: (_entity, a) => remove(a),
+    };
+}
+
+/** The asset components, for `defineBuiltins`. @internal */
+export function mediaKinds(runtime: Runtime, cameraOf: (runtime: Runtime) => Object3D | null): ComponentKind[] {
+    return [modelKind(runtime), audioKind(runtime, cameraOf)] as ComponentKind[];
+}

@@ -1,3 +1,4 @@
+import { AssetLibrary } from './assets';
 import { Color, Euler, MathUtils, Quaternion, Vector2, Vector3 } from 'three';
 import type { InputActionMap } from '../input/input-action-map';
 import type { ThreeEntity } from '../three/ecs';
@@ -105,6 +106,8 @@ export class Runtime {
     readonly world: World;
     readonly registry: ComponentRegistry;
     input: InputActionMap | null;
+    /** the project's models, textures and audio, by path (see {@link loadProject}) */
+    readonly assets = new AssetLibrary();
 
     /** seconds per fixed update */
     fixedStep: number;
@@ -332,6 +335,7 @@ export class Runtime {
         for (const name of this.kinds.keys()) this.stopKind(name);
         for (const off of this.unsubscribe) off();
         this.listeners.clear();
+        this.assets.clear();
     }
 
     /* ── internals ─────────────────────────────────────────────── */

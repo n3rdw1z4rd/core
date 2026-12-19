@@ -20,9 +20,11 @@
  * @packageDocumentation
  * @module @n3rdw1z4rd/core/engine
  */
+export * from './assets';
 export * from './builtins';
 export * from './export';
 export * from './kinds';
+export { audioListener, audioOf, modelAnimations, modelError, modelOf, textureAsset, type AudioComponent, type ModelComponent } from './media';
 export * from './player';
 export * from './project';
 export * from './runtime';

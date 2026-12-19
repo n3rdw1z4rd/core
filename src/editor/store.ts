@@ -13,6 +13,10 @@ export interface ProjectStore extends ProjectSource {
     readonly name: string;
     /** writes a file, making folders on the way */
     write(path: string, text: string): Promise<void>;
+    /** a file's bytes (an asset); rejects if there is none */
+    readBytes(path: string): Promise<Uint8Array>;
+    /** writes a file's bytes (an asset), making folders on the way */
+    writeBytes(path: string, bytes: Uint8Array): Promise<void>;
     /** whether a file exists */
     exists(path: string): Promise<boolean>;
     /** the folder handle, for a folder or browser store (kept in Recent) */
@@ -51,6 +55,16 @@ export function directoryStore(handle: FileSystemDirectoryHandle, kind: 'folder'
             await writable.write(text);
             await writable.close();
         },
+        async readBytes(path) {
+            const [dir, name] = await dirOf(handle, path, false);
+            return new Uint8Array(await (await (await dir.getFileHandle(name)).getFile()).arrayBuffer());
+        },
+        async writeBytes(path, bytes) {
+            const [dir, name] = await dirOf(handle, path, true);
+            const writable = await (await dir.getFileHandle(name, { create: true })).createWritable();
+            await writable.write(bytes as Uint8Array<ArrayBuffer>);
+            await writable.close();
+        },
         async exists(path) {
             try {
                 const [dir, name] = await dirOf(handle, path, false);
@@ -68,11 +82,16 @@ export function directoryStore(handle: FileSystemDirectoryHandle, kind: 'folder'
  *
  * @category Editor
  */
-export function memoryStore(files: Record<string, string>, name = 'Untitled'): ProjectStore & { files: Record<string, string> } {
+export function memoryStore(
+    files: Record<string, string>,
+    name = 'Untitled',
+    bytes: Record<string, Uint8Array> = {},
+): ProjectStore & { files: Record<string, string>; bytes: Record<string, Uint8Array> } {
     return {
         kind: 'memory',
         name,
         files,
+        bytes,
         async read(path) {
             const text = files[path];
             if (text === undefined) throw new Error(`${path}: no such file`);
@@ -81,8 +100,16 @@ export function memoryStore(files: Record<string, string>, name = 'Untitled'): P
         async write(path, text) {
             files[path] = text;
         },
+        async readBytes(path) {
+            const data = bytes[path];
+            if (data === undefined) throw new Error(`${path}: no such file`);
+            return data;
+        },
+        async writeBytes(path, data) {
+            bytes[path] = data;
+        },
         async exists(path) {
-            return path in files;
+            return path in files || path in bytes;
         },
     };
 }

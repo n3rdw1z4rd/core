@@ -19,6 +19,22 @@ import { memorySource } from './project';
 /** The global `game.js` puts the project's files in. @category Engine */
 export const GAME_GLOBAL = '__n3rdw1z4rdGame';
 
+/** The global `game.js` puts the project's assets in, as base64 by path. @category Engine */
+export const GAME_ASSETS_GLOBAL = '__n3rdw1z4rdGameAssets';
+
+const toBase64 = (bytes: Uint8Array): string => {
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+};
+
+const fromBase64 = (text: string): Uint8Array => {
+    const s = atob(text);
+    const bytes = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i);
+    return bytes;
+};
+
 /** @category Engine */
 export interface ExportOptions {
     /** the prebuilt player script, e.g. the editor's `player.js` (see {@link runExportedGame}) */
@@ -32,12 +48,13 @@ export interface ExportOptions {
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /**
- * The files of an exported game, from a project's files (`project.json`, scenes, scripts) and
- * the prebuilt player.
+ * The files of an exported game, from a project's files (`project.json`, scenes, scripts), its
+ * assets' bytes by path, and the prebuilt player. The assets go in `game.js` as base64, so the
+ * game still fetches nothing.
  *
  * @category Engine
  */
-export function exportGame(files: Record<string, string>, options: ExportOptions): Record<string, string> {
+export function exportGame(files: Record<string, string>, options: ExportOptions, assets: Record<string, Uint8Array> = {}): Record<string, string> {
     if (!files['project.json']) throw new Error('the project has no project.json');
     let doc: { name?: string; settings?: { background?: string } };
     try {
@@ -68,7 +85,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: ${escapeHtml
 </html>
 `;
     // JSON is valid JavaScript; </script> can't matter in a .js file
-    const game = `// ${title.replace(/\s+/g, ' ')}: the project's files, read by player.js\nglobalThis.${GAME_GLOBAL} = ${JSON.stringify(files)};\n`;
+    let game = `// ${title.replace(/\s+/g, ' ')}: the project's files, read by player.js\nglobalThis.${GAME_GLOBAL} = ${JSON.stringify(files)};\n`;
+    const encoded = Object.fromEntries(Object.entries(assets).map(([path, bytes]) => [path, toBase64(bytes)]));
+    if (Object.keys(encoded).length) game += `globalThis.${GAME_ASSETS_GLOBAL} = ${JSON.stringify(encoded)};\n`;
     return { 'index.html': html, 'game.js': game, 'player.js': options.player };
 }
 
@@ -80,10 +99,12 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: ${escapeHtml
  */
 export async function runExportedGame(options: PlayerOptions = {}): Promise<Player | null> {
     const files = (globalThis as Record<string, unknown>)[GAME_GLOBAL] as Record<string, string> | undefined;
+    const encoded = ((globalThis as Record<string, unknown>)[GAME_ASSETS_GLOBAL] ?? {}) as Record<string, string>;
     const container = document.getElementById('game') ?? document.body;
     try {
         if (!files) throw new Error('No game: game.js is missing, or loads after player.js.');
-        const player = await createPlayer(container, memorySource(files), options);
+        const assets = Object.fromEntries(Object.entries(encoded).map(([path, text]) => [path, fromBase64(text)]));
+        const player = await createPlayer(container, memorySource(files, assets), options);
         player.canvas.focus();
         return player;
     } catch (error) {

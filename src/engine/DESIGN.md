@@ -22,7 +22,7 @@ This is the plan agreed before any code. Change this file when a decision change
 
 | Path | What it is | Published |
 |---|---|---|
-| `src/engine` | the runtime: loop, edit/play mode, built-in components, script and graph components, projects, the player | `./engine` |
+| `src/engine` | the runtime: loop, edit/play mode, built-in components, script components, assets, projects, the player | `./engine` |
 | `src/editor` | the editor as a library: `createEditor(element, options)` mounts all of it | `./editor` |
 | `apps/editor` | the editor app: page, Electron main file, electron-builder config | no |
 
@@ -77,12 +77,16 @@ The runtime treats all three the same: a name, a schema of fields, and hooks
    The project stores the source. The engine compiles it at load from a `data:` URL, using
    core's `graph/script.ts` (its `hooks` support exists for this), so exported games need no
    build step.
-3. **Graph components:** the same interface, written as a node graph (see below).
+3. **Graph components** (shelved, see below): the same interface, written as a node graph.
 
 Components are created in the editor and saved with the project. Scripts run with the page's
 privileges, which is fine for your own projects.
 
-### Visual programming: dataflow only
+### Visual programming: shelved
+
+**Shelved after milestone 4,** and it may or may not come back. If it does, this is where it
+stood:
+
 
 Graph components use core's dataflow evaluator (lazy, memoized, re-run per frame for animated
 nodes). There are no events and no execution wires: in an ECS, a component's data is its state.
@@ -108,10 +112,27 @@ A project is a folder:
 project.json          name, start scene, settings (below), component list, asset list
 scenes/*.scene.json   SceneDoc
 components/*.js       script components
-components/*.graph.json  graph components (GraphDoc)
 prefabs/*.json        EntityDoc lists
 assets/…              models, textures, audio
 ```
+
+### Assets
+
+Files the project uses that aren't text it writes itself: models (`.glb`, `.gltf`), textures
+(`.png`, `.jpg`, `.webp`) and audio (`.mp3`, `.ogg`, `.wav`). They live under `assets/`, and
+`project.json` lists them (`assets: ["assets/robot.glb", …]`).
+
+- **Reading them:** a `ProjectSource` can also read a file's bytes (`readBytes`). When a project
+  loads, the runtime reads every listed asset and gives each a `blob:` URL, so three's loaders
+  read them like any URL, and a `.gltf`'s own files (its `.bin` and textures, also listed) are
+  found relative to it.
+- **Using them:** components name an asset by its path. Those fields have an `asset` kind
+  (`model`, `texture` or `audio`), so the inspector offers a list of the project's assets of that
+  kind instead of a text box.
+- **`Model`:** a glTF model, with an optional animation clip that plays while it animates.
+- **`Audio`:** a sound, played in play mode (on start, or from a script), optionally from the
+  entity's position (`positional`) and looping.
+- **Textures:** `Mesh` gets a `texture` field.
 
 ### The player
 
@@ -129,7 +150,7 @@ game is the player plus the project.
   over half the screen. It lists the entity's components, with fields built from each schema
   using smoke-ui controls, plus add and remove. The camera centres the entity in the other half
   (`EditorCamera`'s insets and `fit`).
-- **Editing a graph component:** the node graph editor takes that half of the screen.
+- **Editing a graph component** (shelved): the node graph editor would take that half of the screen.
 - **Moving things:** a move/rotate/scale gizmo, probably three's `TransformControls` add-on.
 - **Undo and redo** from the start: every edit is a command, applied through `World` and its
   events.
@@ -199,7 +220,7 @@ The editor saves through one interface with two implementations:
 - **Web:** a static folder or zip: `index.html`, `player.js` (the engine and three.js, a classic
   script built with the editor app) and `game.js` (the project's files). Classic scripts and no
   fetches, so it also runs opened from disk. The web editor downloads a zip; the desktop app writes
-  a folder. Assets join it in milestone 6.
+  a folder. Assets go in `game.js` too, as base64, so it still needs no fetches.
 - **Desktop (later):** an installer needs electron-builder, which can't run inside the app. The
   editor would export the web build plus an Electron project, packaged by one command or a
   workflow.
@@ -235,8 +256,11 @@ Each is its own branch off `main`.
 3. **Writing components:** the script editor (CodeMirror, compiling as you type), and creating,
    editing and deleting script components.
 4. **Export:** the web export (zip on the web, folder on the desktop).
-5. **Graph components.**
-6. **Assets and prefabs:** glTF, textures, audio.
+5. ~~**Graph components.**~~ Shelved (see Visual programming).
+6. **Assets and prefabs:**
+   - **6a, assets:** binary files in projects, importing them in the editor, the `Model` and
+     `Audio` components, textures on `Mesh`, and assets in exported games.
+   - **6b, prefabs:** saving an entity and its children as a prefab, and placing it in scenes.
 
 The web demo and the desktop app come with milestone 2: the docs build publishes the editor, and
 the desktop workflow packages it.

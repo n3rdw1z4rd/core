@@ -9,6 +9,7 @@ import { injectStyle } from '../smoke-ui/components/style';
 import { ensureTheme } from '../smoke-ui/components/theme';
 import { toast } from '../smoke-ui/components/Toast';
 import { Tree, type TreeNode } from '../smoke-ui/components/Tree';
+import { ASSET_TYPES, assetKind } from '../engine/assets';
 import { exportGame } from '../engine/export';
 import { newProject } from '../engine/project';
 import type { ThreeEntity } from '../three/ecs';
@@ -116,6 +117,108 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
         }
     };
 
+    /* ── assets ────────────────────────────────────────────────── */
+
+    /** asks for files; `accept` limits them to some extensions */
+    const pickFiles = (accept: readonly string[] | undefined, multiple: boolean): Promise<File[]> => new Promise((resolve) => {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.multiple = multiple;
+        input.accept = (accept ?? [...ASSET_TYPES.model, '.bin', ...ASSET_TYPES.texture, ...ASSET_TYPES.audio]).join(',');
+        input.addEventListener('change', () => resolve([...(input.files ?? [])]), { once: true });
+        input.addEventListener('cancel', () => resolve([]), { once: true });
+        input.click();
+    });
+
+    /** imports files as assets, asking first before replacing ones of the same name; returns their paths */
+    const importFiles = async (files: File[]): Promise<string[]> => {
+        if (!session.project.get() || !files.length) return [];
+        const have = new Set(session.assets());
+        const clashes = files.filter((f) => have.has(session.assetPath(f.name)));
+        let keep = files;
+        if (clashes.length) {
+            const names = clashes.map((f) => f.name).join(', ');
+            const answer = await ask('Replace assets?', `The project already has ${names}. Replace ${clashes.length > 1 ? 'them' : 'it'}? Components that use ${clashes.length > 1 ? 'them' : 'it'} reload.`, [
+                { label: 'Cancel', value: 'cancel' },
+                ...(clashes.length < files.length ? [{ label: 'Skip those', value: 'skip' }] : []),
+                { label: 'Replace', value: 'replace', primary: true },
+            ]);
+            if (answer === 'cancel' || !answer) return [];
+            if (answer === 'skip') keep = files.filter((f) => !clashes.includes(f));
+        }
+        const paths: string[] = [];
+        for (const f of keep) paths.push(session.importAsset(f.name, new Uint8Array(await f.arrayBuffer())));
+        if (paths.length) say(paths.length === 1 ? `Imported ${keep[0].name}` : `Imported ${paths.length} assets`);
+        return paths;
+    };
+
+    const targetPosition = (): [number, number, number] => {
+        const t = viewport.view.target;
+        return [Math.round(t.x * 2) / 2, Math.max(0, Math.round(t.y * 2) / 2), Math.round(t.z * 2) / 2];
+    };
+
+    const addModel = (path: string) => {
+        session.history.seal();
+        const uuid = session.addModel(path, targetPosition());
+        session.history.seal();
+        session.selection.set(uuid);
+    };
+
+    const deleteAsset = async (path: string) => {
+        const name = path.slice(path.lastIndexOf('/') + 1);
+        const answer = await ask(`Delete ${name}?`, `Components that use it will show nothing. Its file is left where it is.`, [
+            { label: 'Cancel', value: 'cancel' },
+            { label: 'Delete', value: 'delete', danger: true },
+        ]);
+        if (answer !== 'delete') return;
+        session.deleteAsset(path);
+        say(`Deleted ${name} from the project`);
+    };
+
+    const assetsMenu = (): MenuEntry[] => {
+        const missing = new Set(session.missingAssets.get().map((m) => m.path));
+        const list = session.assets();
+        return [
+            ...(list.length
+                ? list.map((path): MenuEntry => ({
+                    label: path.slice(path.lastIndexOf('/') + 1),
+                    title: missing.has(path) ? "Couldn't be read when the project opened" : path,
+                    shortcut: missing.has(path) ? '⚠' : assetKind(path) ?? undefined,
+                    items: [
+                        ...(assetKind(path) === 'model' ? [{ label: 'Add to scene', onSelect: guard(() => addModel(path)), disabled: session.mode.get() === 'play' } as MenuEntry] : []),
+                        { label: 'Replace…', onSelect: guard(async () => {
+                            const [file] = await pickFiles([path.slice(path.lastIndexOf('.'))], false);
+                            if (!file) return;
+                            session.importAsset(path.slice(path.lastIndexOf('/') + 1), new Uint8Array(await file.arrayBuffer()));
+                            say(`Replaced ${path.slice(path.lastIndexOf('/') + 1)}`);
+                        }) },
+                        { label: 'Delete…', onSelect: guard(() => deleteAsset(path)) },
+                    ],
+                }))
+                : [{ note: 'No assets' }]),
+            'separator',
+            { label: 'Import assets…', title: 'Models (.glb, .gltf and its files), textures and audio. You can also drop files on the editor.', onSelect: guard(async () => importFiles(await pickFiles(undefined, true))) },
+        ];
+    };
+
+    inspector.onImportAsset = async (accept) => (await importFiles(await pickFiles(accept, false)))[0] ?? null;
+
+    // drop files anywhere on the editor to import them; a dropped model is also added to the scene
+    root.addEventListener('dragover', (ev) => {
+        if (!session.project.get() || !ev.dataTransfer?.types.includes('Files')) return;
+        ev.preventDefault();
+        ev.dataTransfer.dropEffect = 'copy';
+    });
+    root.addEventListener('drop', (ev) => {
+        const files = [...(ev.dataTransfer?.files ?? [])];
+        if (!files.length || !session.project.get()) return;
+        ev.preventDefault();
+        guard(async () => {
+            const paths = await importFiles(files);
+            if (session.mode.get() !== 'play') for (const p of paths) if (assetKind(p) === 'model') addModel(p);
+        })();
+    });
+
     /* ── projects ──────────────────────────────────────────────── */
 
     const open = async (store: ProjectStore) => {
@@ -123,6 +226,7 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
         await session.open(store);
         if (store.kind !== 'memory') await rememberProject(store).catch(() => {});
         for (const err of session.scriptErrors.get()) toast(`${err.name}: ${err.message}`, { kind: 'error', ms: 0 });
+        for (const m of session.missingAssets.get()) toast(`${m.path}: ${m.message}`, { kind: 'error', ms: 0 });
         say(`Opened ${session.project.get()?.doc.name}`);
     };
 
@@ -194,7 +298,7 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
         const target = folders ? await newFolder('Export the game to a new folder', `${slug} (game)`, 'Export') : null;
         if (folders && !target) return;
         say('Exporting…');
-        const files = exportGame(await session.projectFiles(), { player: await options.player() });
+        const files = exportGame(await session.projectFiles(), { player: await options.player() }, session.projectAssets());
         if (target) {
             for (const [path, text] of Object.entries(files)) await target.write(path, text);
             say(`Exported ${name} to ${target.name}: open its index.html, or put the folder on any web host`);
@@ -343,6 +447,7 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
             { label: 'Revert to saved', onSelect: guard(async () => (await confirmDiscard()) && session.revert()), disabled: !has || session.project.get()?.store.kind === 'memory' },
             'separator',
             { label: 'Components', items: componentsMenu, disabled: !has },
+            { label: 'Assets', items: assetsMenu, disabled: !has },
             { label: 'Export game…', title: folders ? 'A folder that runs on its own: open its index.html, or put it on a web host' : 'A zip that runs on its own: unzip it and open index.html, or put it on a web host', onSelect: guard(exportProject), disabled: !has || !options.player || (folders && !canOpenFolders()) },
             { label: 'Project settings…', onSelect: () => settings('general'), disabled: !has },
             { label: 'Settings…', shortcut: 'Ctrl+,', onSelect: () => settings('editor') },
@@ -350,9 +455,8 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
     };
 
     const addAt = (template: keyof typeof ENTITY_TEMPLATES) => {
-        const t = viewport.view.target;
         session.history.seal();
-        session.addFromTemplate(template, [Math.round(t.x * 2) / 2, Math.max(0, Math.round(t.y * 2) / 2), Math.round(t.z * 2) / 2]);
+        session.addFromTemplate(template, targetPosition());
         session.history.seal();
     };
     const addMenu = (): MenuEntry[] => {
@@ -365,6 +469,14 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
             entry('pointLight'), entry('directionalLight'),
             'separator',
             entry('camera'),
+            'separator',
+            { label: 'Model', items: () => [
+                ...session.assets().filter((p) => assetKind(p) === 'model').map((p): MenuEntry => ({ label: p.slice(p.lastIndexOf('/') + 1), onSelect: guard(() => addModel(p)) })),
+                ...(session.assets().some((p) => assetKind(p) === 'model') ? ['separator' as const] : []),
+                { label: 'Import model…', onSelect: guard(async () => {
+                    for (const p of await importFiles(await pickFiles([...ASSET_TYPES.model, '.bin', ...ASSET_TYPES.texture], true))) if (assetKind(p) === 'model') addModel(p);
+                }) },
+            ] },
         ];
     };
 
