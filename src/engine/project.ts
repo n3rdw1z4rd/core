@@ -247,7 +247,10 @@ export const fields = {
 };
 
 export function update(entity, self, ctx) {
-    entity.rotation[self.axis] += self.speed * ctx.dt;
+    const turn = self.speed * ctx.dt;
+    if (self.axis === 'x') entity.rotation.x += turn;
+    if (self.axis === 'y') entity.rotation.y += turn;
+    if (self.axis === 'z') entity.rotation.z += turn;
 }
 `;
 

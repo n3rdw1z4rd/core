@@ -30,3 +30,4 @@ export * from './prefabs';
 export * from './project';
 export * from './runtime';
 export * from './script';
+export * from './visual';
