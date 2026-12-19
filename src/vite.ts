@@ -193,8 +193,7 @@ export function buildManifest(options: BuildManifestOptions = {}): BuildManifest
 /** The part of Vite's `Plugin` {@link packageStylesheets} uses (structurally compatible: pass it to `plugins`). */
 export interface PackageStylesheetsPlugin {
     name: string;
-    apply: 'serve';
-    configResolved(config: { root: string }): void;
+    configResolved(config: { root: string; command: 'serve' | 'build' }): void;
     transformIndexHtml: { order: 'pre'; handler(html: string): string };
 }
 
@@ -204,45 +203,57 @@ export interface PackageStylesheetsPlugin {
  *
  * ```html
  * <link rel="stylesheet" href="@n3rdw1z4rd/core/css/main.css" />
+ * <link rel="stylesheet" href="@n3rdw1z4rd/core/css" />  <!-- a package export without .css -->
  * ```
  *
- * Vite's build already resolves such an href and bundles the stylesheet; its dev server doesn't,
- * so the page would get no styles. In dev, this rewrites each one to the file it resolves to (by
- * the package's `exports`, from the project root). An href that doesn't resolve is left as it is.
+ * The href is resolved by the package's `exports`, from the project root. Vite's build resolves
+ * an href that ends in `.css` itself, but its dev server doesn't, and neither resolves one without
+ * `.css`. So in dev this rewrites each such href to the file's `/@fs/` URL, and in a build it
+ * rewrites the ones without `.css` to the file's path, relative to the root, for Vite to bundle.
+ * An href that doesn't resolve to a `.css` file is left as it is.
  *
  * @category Build
  */
 export function packageStylesheets(): PackageStylesheetsPlugin {
     let root = process.cwd();
+    let build = false;
     return {
         name: 'n3rdw1z4rd:package-stylesheets',
-        apply: 'serve', // the build resolves them itself
-        configResolved(config) { root = config.root; },
+        configResolved(config) {
+            root = config.root;
+            build = config.command === 'build';
+        },
         transformIndexHtml: {
             order: 'pre',
             handler: (html) => rewriteStylesheetLinks(html, (spec) => {
+                if (build && /\.css$/i.test(spec)) return null; // the build resolves these itself
                 try { return createRequire(join(root, 'package.json')).resolve(spec); } catch { return null; }
-            }),
+            }, build ? (file) => {
+                const rel = relative(root, file).split(sep).join('/');
+                return rel.startsWith('.') ? rel : `./${rel}`;
+            } : undefined),
         },
     };
 }
 
 /**
  * `html` with the href of every `<link rel="stylesheet">` that names a package (a bare specifier,
- * such as `@n3rdw1z4rd/core/css/main.css`) pointed at the file `resolveFile` finds for it, as a
- * Vite dev server `/@fs/` URL. Used by {@link packageStylesheets}.
+ * such as `@n3rdw1z4rd/core/css/main.css` or `@n3rdw1z4rd/core/css`) pointed at the `.css` file
+ * `resolveFile` finds for it: by default as a Vite dev server `/@fs/` URL, or as `toHref` makes
+ * it. Used by {@link packageStylesheets}.
  *
  * @category Build
  */
-export function rewriteStylesheetLinks(html: string, resolveFile: (spec: string) => string | null): string {
+export function rewriteStylesheetLinks(html: string, resolveFile: (spec: string) => string | null, toHref?: (file: string) => string): string {
     // a package name ("name" or "@scope/name"), then a path inside it
-    const bare = /^(?:@[\w.-]+\/)?[\w][\w.-]*\/[^?#]+\.css(?:[?#].*)?$/;
+    const bare = /^(?:@[\w.-]+\/)?\w[\w.-]*\/[^?#:]+(?:[?#].*)?$/;
     return html.replace(/<link\b[^>]*>/gi, (tag) => {
         if (!/\brel\s*=\s*["']?stylesheet\b/i.test(tag)) return tag;
         return tag.replace(/(\bhref\s*=\s*)(["'])([^"']*)\2/i, (attr, before: string, quote: string, href: string) => {
             if (!bare.test(href)) return attr;
             const file = resolveFile(href.replace(/[?#].*$/, ''));
-            if (!file) return attr;
+            if (!file || !/\.css$/i.test(file)) return attr;
+            if (toHref) return `${before}${quote}${toHref(file)}${quote}`;
             const path = file.replace(/\\/g, '/');
             return `${before}${quote}/@fs${path.startsWith('/') ? '' : '/'}${path}${quote}`;
         });
