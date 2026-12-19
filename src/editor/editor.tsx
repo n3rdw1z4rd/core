@@ -380,7 +380,7 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
     const noUndo = Signal.computed(() => !session.history.canUndo.get());
 
     const toolbar = (
-        <header className="editor-toolbar" role="toolbar" aria-label="Editor">
+        <header className="editor-toolbar" role="toolbar" aria-label="Core Editor">
             <div className="editor-toolbar-group">
                 <Menu label={title} items={projectMenu} title="Project" />
                 <Menu label="Add" items={addMenu} title="Add an entity" />
@@ -478,11 +478,11 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
         session.treeVersion.subscribe(rebuildTree),
         session.project.subscribe(() => {
             rebuildTree();
-            document.title = session.project.get() ? `${session.project.get()!.doc.name} · Editor` : 'Editor';
+            document.title = session.project.get() ? `${session.project.get()!.doc.name} · Core Editor` : 'Core Editor';
         }),
         session.dirty.subscribe(() => {
             const p = session.project.get();
-            if (p) document.title = `${p.doc.name}${session.dirty.get() ? ' •' : ''} · Editor`;
+            if (p) document.title = `${p.doc.name}${session.dirty.get() ? ' •' : ''} · Core Editor`;
         }),
         session.selection.subscribe((id) => {
             if (!id) return;

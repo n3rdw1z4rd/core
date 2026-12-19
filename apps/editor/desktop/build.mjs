@@ -46,7 +46,7 @@ const pkg = JSON.parse(fs.readFileSync(path.join(core, "package.json"), "utf8"))
 const electron = require(path.join(core, "node_modules/electron/package.json")).version;
 fs.writeFileSync(path.join(stage, "package.json"), JSON.stringify({
     name: "n3rdw1z4rd-editor",
-    productName: "Editor",
+    productName: "Core Editor",
     version: pkg.version,
     description: "The game editor of @n3rdw1z4rd/core",
     author: pkg.author || "n3rdw1z4rd",
@@ -57,14 +57,14 @@ fs.writeFileSync(path.join(stage, "package.json"), JSON.stringify({
     desktopName: "n3rdw1z4rd-editor.desktop",
     build: {
         appId: "io.github.n3rdw1z4rd.editor",
-        productName: "Editor",
+        productName: "Core Editor",
         electronVersion: electron,
         directories: { output: "../out" },
         files: ["main.mjs", "preload.cjs", "app/**"],
         afterPack: "after-pack.cjs",
         // updates come from the web build (see main.ts), not electron-updater
         publish: null,
-        artifactName: "Editor-${version}-${os}-${arch}.${ext}",
+        artifactName: "Core-Editor-${version}-${os}-${arch}.${ext}",
         linux: { target: ["AppImage"], category: "Development", syncDesktopName: true },
         win: { target: ["nsis"] },
         nsis: { oneClick: false, allowToChangeInstallationDirectory: true },

@@ -1,9 +1,15 @@
 // The editor's desktop app: Electron's main process. `npm run editor:desktop` bundles this into
 // apps/editor/desktop/stage/ beside the web build; `-- --package` then makes installers.
+import path from "node:path";
+import { app } from "electron";
 import { createDesktopApp } from "@n3rdw1z4rd/core/electron";
 
+// The app was called "Editor" before it was "Core Editor": keep its data (downloaded builds, window
+// size, Recent list, settings) in the folder it has always used, not a new one named after the app.
+app.setPath("userData", path.join(app.getPath("appData"), "Editor"));
+
 createDesktopApp({
-    title: "Editor",
+    title: "Core Editor",
     root: new URL("./app/", import.meta.url),
     host: "editor", // the page runs at app://editor (its settings and Recent list belong to that)
     profile: "app",
