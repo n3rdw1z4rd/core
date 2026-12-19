@@ -65,17 +65,23 @@ export class EditorSession {
     readonly dirty = new Signal(false);
     /** scripts of the open project that didn't compile */
     readonly scriptErrors = new Signal<ScriptError[]>([]);
+    /** assets the open project lists that couldn't be read when it opened */
+    readonly missingAssets = new Signal<{ path: string; message: string }[]>([]);
     /** bumped when entities are added, removed, renamed, hidden or moved in the hierarchy */
     readonly treeVersion = new Signal(0);
     /** bumped when components are added, removed or edited (by the editor or the game) */
     readonly componentsVersion = new Signal(0);
     /** bumped when a component kind is defined, replaced or removed (a script edit) */
     readonly kindsVersion = new Signal(0);
+    /** bumped when an asset is imported, replaced or deleted */
+    readonly assetsVersion = new Signal(0);
 
     /** script sources as last edited, which may not compile; saved with the project */
     private readonly drafts = new Map<string, string>();
     /** scripts changed since the last save: written by Save */
     private readonly scriptsChanged = new Set<string>();
+    /** assets imported or replaced since the last save: written by Save */
+    private readonly assetsChanged = new Set<string>();
 
     private snapshot: SceneDoc | null = null;
     /** the history's head when last saved or opened; dirty while it's another */
@@ -121,6 +127,7 @@ export class EditorSession {
         this.selection.set(null);
         this.scriptErrors.set(loaded.errors);
         this.drafts.clear();
+        this.missingAssets.set(loaded.missing);
         this.project.set({ doc: loaded.doc, store, scene: loaded.scene });
         this.bumpTree();
         this.bumpComponents();
@@ -145,13 +152,17 @@ export class EditorSession {
         for (const c of p.doc.components) {
             if (this.scriptsChanged.has(c.name)) await p.store.write(c.file, await this.scriptSource(c.name));
         }
+        for (const path of p.doc.assets) {
+            const asset = this.assetsChanged.has(path) ? this.runtime.assets.get(path) : undefined;
+            if (asset) await p.store.writeBytes(path, asset.bytes);
+        }
         await p.store.write('project.json', JSON.stringify(p.doc, null, 4));
         await p.store.write(p.scene, JSON.stringify(this.world.serialize(), null, 4));
         this.markSaved();
     }
 
     /**
-     * Saves the open project into another store (a new folder): every scene and script is copied,
+     * Saves the open project into another store (a new folder): every scene, script and asset is copied,
      * the edited scene as it is now. The project then lives there.
      */
     async saveTo(store: ProjectStore, name = store.name): Promise<void> {
@@ -163,6 +174,10 @@ export class EditorSession {
             if (scene !== p.scene) await store.write(scene, await p.store.read(scene));
         }
         for (const c of doc.components) await store.write(c.file, await this.scriptSource(c.name));
+        for (const path of doc.assets) {
+            const asset = this.runtime.assets.get(path);
+            if (asset) await store.writeBytes(path, asset.bytes);
+        }
         await store.write(p.scene, JSON.stringify(this.world.serialize(), null, 4));
         await store.write('project.json', JSON.stringify(doc, null, 4));
         this.project.set({ doc, store, scene: p.scene });
@@ -184,6 +199,16 @@ export class EditorSession {
         for (const c of p.doc.components) files[c.file] = await this.scriptSource(c.name);
         files['project.json'] = JSON.stringify(p.doc);
         return files;
+    }
+
+    /** The open project's assets' bytes, by path, as they are now. What Export packs with the files. */
+    projectAssets(): Record<string, Uint8Array> {
+        const out: Record<string, Uint8Array> = {};
+        for (const path of this.project.get()?.doc.assets ?? []) {
+            const asset = this.runtime.assets.get(path);
+            if (asset) out[path] = asset.bytes;
+        }
+        return out;
     }
 
     /** Reloads the project from its store, dropping unsaved changes. */
@@ -209,11 +234,61 @@ export class EditorSession {
         this.savedHead = this.history.head;
         this.settingsChanged = false;
         this.scriptsChanged.clear();
+        this.assetsChanged.clear();
         this.updateDirty();
     }
 
     private updateDirty(): void {
-        this.dirty.set(this.settingsChanged || this.scriptsChanged.size > 0 || this.history.head !== this.savedHead);
+        this.dirty.set(this.settingsChanged || this.scriptsChanged.size > 0 || this.assetsChanged.size > 0 || this.history.head !== this.savedHead);
+    }
+
+    /* ── assets ────────────────────────────────────────────────── */
+
+    /** The project's assets, by path (`assets/robot.glb`), sorted. */
+    assets(): string[] {
+        return [...(this.project.get()?.doc.assets ?? [])].sort((a, b) => a.localeCompare(b));
+    }
+
+    /** Where a file called `fileName` goes when it's imported: `assets/<name>`. */
+    assetPath(fileName: string): string {
+        const name = fileName.split(/[\\/]/).pop()!.replace(/[\x00-\x1f:*?"<>|]+/g, '-').trim();
+        return `assets/${name || 'asset'}`;
+    }
+
+    /**
+     * Imports a file into the project as an asset (`assets/<name>`), or replaces the asset of that
+     * name: components that use it reload. Returns its path. Not undoable. Saved with Save.
+     */
+    importAsset(fileName: string, bytes: Uint8Array): string {
+        const p = this.project.get();
+        if (!p) throw new Error('no project is open');
+        const path = this.assetPath(fileName);
+        if (!p.doc.assets.includes(path)) {
+            this.project.set({ ...p, doc: { ...p.doc, assets: [...p.doc.assets, path] } });
+            this.settingsChanged = true; // project.json lists it
+        }
+        this.missingAssets.set(this.missingAssets.get().filter((m) => m.path !== path));
+        this.runtime.assets.set(path, bytes);
+        this.assetsChanged.add(path);
+        this.updateDirty();
+        this.assetsVersion.set(this.assetsVersion.get() + 1);
+        return path;
+    }
+
+    /**
+     * Takes an asset out of the project: components that use it show nothing. Its file is left
+     * where it was. Not undoable.
+     */
+    deleteAsset(path: string): void {
+        const p = this.project.get();
+        if (!p || !p.doc.assets.includes(path)) return;
+        this.project.set({ ...p, doc: { ...p.doc, assets: p.doc.assets.filter((a) => a !== path) } });
+        this.runtime.assets.delete(path);
+        this.assetsChanged.delete(path);
+        this.missingAssets.set(this.missingAssets.get().filter((m) => m.path !== path));
+        this.settingsChanged = true;
+        this.updateDirty();
+        this.assetsVersion.set(this.assetsVersion.get() + 1);
     }
 
     /* ── script components ─────────────────────────────────────── */
@@ -483,6 +558,17 @@ export class EditorSession {
             uuid, name: t.name, parent: null, position, rotation: [0, 0, 0], scale: [1, 1, 1],
             components: structuredClone(t.components),
         }], null, `Add ${t.name}`);
+        return uuid;
+    }
+
+    /** Adds an entity with a `Model` component showing a model asset, at `position`; named after the file. */
+    addModel(path: string, position: Vec3 = [0, 0, 0]): string {
+        const uuid = MathUtils.generateUUID();
+        const name = path.slice(path.lastIndexOf('/') + 1).replace(/\.[^.]+$/, '') || 'Model';
+        this.addEntities([{
+            uuid, name, parent: null, position, rotation: [0, 0, 0], scale: [1, 1, 1],
+            components: { Model: { model: path } },
+        }], null, `Add ${name}`);
         return uuid;
     }
 

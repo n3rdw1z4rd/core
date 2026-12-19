@@ -57,6 +57,7 @@ export async function createPlayer(container: HTMLElement, source: ProjectSource
     defineBuiltins(runtime);
     const project = await loadProject(runtime, source, { scene: options.scene });
     for (const e of project.errors) console.error(`[engine] ${e.message}`);
+    for (const m of project.missing) console.error(`[engine] ${m.path}: ${m.message}`);
 
     const renderer = new WebGLRenderer({ antialias: true });
     const settings = project.doc.settings;

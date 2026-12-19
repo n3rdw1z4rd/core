@@ -1,0 +1,110 @@
+// Assets in the editor, in a real page: dropping a model imports it and adds it to the scene,
+// asset fields are dropdowns of the project's assets, and the model's clips are listed.
+import { assert, type TestSuite } from '../assert';
+import { createEditor, memoryStore } from '../../editor';
+import { modelOf, newProject } from '../../engine';
+import { triangleGlb } from '../gltf-fixture';
+
+const frame = () => new Promise((r) => requestAnimationFrame(() => r(undefined)));
+const wait = async (until: () => boolean, ms = 3000) => {
+    const end = Date.now() + ms;
+    while (!until()) {
+        if (Date.now() > end) throw new Error('timed out');
+        await frame();
+    }
+};
+
+export const assetsBrowserTests: TestSuite = {
+    async 'assets: a dropped .glb is imported and added to the scene; asset fields list the assets'() {
+        const host = document.createElement('div');
+        host.style.cssText = 'position:fixed;inset:0;width:1000px;height:640px';
+        document.body.append(host);
+        const editor = createEditor(host);
+        editor.viewport.stop();
+        try {
+            await editor.open(memoryStore(newProject('Drop'), 'Drop'));
+            const s = editor.session;
+            const dt = new DataTransfer();
+            dt.items.add(new File([triangleGlb() as Uint8Array<ArrayBuffer>], 'tri.glb', { type: 'model/gltf-binary' }));
+            const root = host.querySelector('.editor')!;
+            const over = new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true });
+            root.dispatchEvent(over);
+            assert.ok(over.defaultPrevented, 'files can be dropped');
+            root.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+
+            await wait(() => s.world.findByName('tri').length > 0);
+            assert.deepEqual(s.assets(), ['assets/tri.glb']);
+            assert.ok(s.dirty.get());
+            const e = s.world.findByName('tri')[0];
+            assert.equal(s.selection.get(), e.uuid);
+            const model = e.userData.components.Model;
+            await wait(() => modelOf(model) !== null);
+            assert.ok(modelOf(model)!.getObjectByName('Tri'));
+
+            // the inspector: the model field is a dropdown with the asset and Import…, the clip field lists Bob
+            await frame();
+            const inspector = host.querySelector('.editor-inspector')!;
+            const text = inspector.textContent ?? '';
+            assert.ok(text.includes('tri.glb'), `the model field shows the asset: ${text.slice(0, 200)}`);
+            const selects = () => [...inspector.querySelectorAll('select')] as HTMLSelectElement[];
+            const modelSelect = selects().find((x) => [...x.options].some((o) => o.textContent === 'Import…'))!;
+            assert.ok(modelSelect, 'the model field is a dropdown');
+            assert.deepEqual([...modelSelect.options].map((o) => o.textContent), ['(none)', 'tri.glb', 'Import…']);
+            assert.equal(modelSelect.value, 'assets/tri.glb');
+
+            // the clip field lists the model's clips when opened; picking one is an edit
+            const clip = selects().find((x) => x.getAttribute('aria-label') === 'Animation')!;
+            assert.ok(clip, 'the animation field is a dropdown');
+            clip.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+            assert.deepEqual([...clip.options].map((o) => o.textContent), ['(none)', 'Bob']);
+            clip.value = 'Bob';
+            clip.dispatchEvent(new Event('change', { bubbles: true }));
+            assert.equal(model.animation, 'Bob');
+            const tri = modelOf(model)!.getObjectByName('Tri')!;
+            s.runtime.update(0.5);
+            assert.ok(tri.position.y > 0.4, 'the clip plays while it animates');
+
+            // Mesh's texture field is an asset dropdown too: only images, so nothing but (none)/Import…
+            const cube = s.world.findByName('Cube')[0];
+            s.selection.set(cube.uuid);
+            await frame();
+            assert.ok((inspector.textContent ?? '').includes('Texture'));
+        } finally {
+            editor.dispose();
+            host.remove();
+        }
+    },
+};
+
+/** A short silent mono WAV. */
+function silentWav(samples = 800, rate = 8000): Uint8Array {
+    const out = new Uint8Array(44 + samples * 2);
+    const v = new DataView(out.buffer);
+    const str = (at: number, s: string) => [...s].forEach((c, i) => v.setUint8(at + i, c.charCodeAt(0)));
+    str(0, 'RIFF'); v.setUint32(4, 36 + samples * 2, true); str(8, 'WAVE');
+    str(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    str(36, 'data'); v.setUint32(40, samples * 2, true);
+    return out;
+}
+
+assetsBrowserTests['assets: Audio is silent while editing; in play mode it loads its clip, heard through the game camera'] = async () => {
+    const { Runtime, defineBuiltins, audioOf, audioListener, activeCamera } = await import('../../engine');
+    const rt = new Runtime();
+    defineBuiltins(rt);
+    rt.assets.set('assets/beep.wav', silentWav());
+    rt.world.addComponent(rt.world.create('cam'), 'Camera');
+    const a = rt.world.addComponent(rt.world.create('speaker'), 'Audio', { clip: 'assets/beep.wav', positional: true, autoplay: false }) as object;
+    assert.equal(audioOf(a), null);
+    rt.setMode('play');
+    const sound = audioOf(a)!;
+    assert.ok(sound, 'a sound in play mode');
+    assert.equal(sound.name, 'Audio');
+    await wait(() => sound.buffer !== null);
+    assert.ok(sound.buffer!.duration > 0);
+    rt.update(1 / 60);
+    assert.equal(audioListener(rt)!.parent, activeCamera(rt));
+    rt.setMode('edit');
+    assert.equal(audioOf(a), null);
+    rt.dispose();
+};

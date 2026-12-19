@@ -7,7 +7,8 @@ import { Toggle } from '../smoke-ui/components/Toggle';
 import { fieldToJson, type ComponentType, type FieldDef } from '../three/schema';
 import type { ThreeEntity } from '../three/ecs';
 import type { Vec3 } from '../three/world';
-import { fieldControl, vec3Control, type FieldControl } from './fields';
+import { modelAnimations } from '../engine/media';
+import { choiceControl, fieldControl, vec3Control, type AssetChoices, type FieldControl } from './fields';
 import type { EditorSession, TransformKey } from './session';
 
 const DEG = 180 / Math.PI;
@@ -48,6 +49,8 @@ export class Inspector {
     onEditScript: ((name: string) => void) | null = null;
     /** called for Add component → New component… on the entity */
     onNewScript: ((uuid: string) => void) | null = null;
+    /** called for an asset field's Import…: asks for a file, imports it, returns its path */
+    onImportAsset: ((accept: readonly string[] | undefined) => Promise<string | null>) | null = null;
 
     /** Whether the inspector is out (it only shows while something is selected). */
     readonly open = new Signal(false);
@@ -141,6 +144,10 @@ export class Inspector {
 
     private components(e: ThreeEntity): Node[] {
         const s = this.session;
+        const assets: AssetChoices = {
+            list: (accept) => s.assets().filter((p) => !accept || accept.some((ext) => p.toLowerCase().endsWith(ext))),
+            import: async (accept) => (this.onImportAsset ? this.onImportAsset(accept) : null),
+        };
         const entities = () => [...s.world].filter((x) => x.uuid !== e.uuid).map((x) => ({ value: x.uuid, label: x.name || x.uuid.slice(0, 8) }));
         return Object.keys(e.userData.components).map((name) => {
             const type: ComponentType | undefined = s.runtime.typeOf(name);
@@ -173,7 +180,14 @@ export class Inspector {
             for (const [key, def] of Object.entries(type.schema.fields)) {
                 if (def.hidden) continue;
                 const live = () => s.entity(e.uuid)?.userData.components[name] as Record<string, unknown> | undefined;
-                const control = fieldControl(key, def, fieldToJson(def, live()?.[key]), (json) => s.setField(e.uuid, name, key, json), entities);
+                const set = (json: unknown) => s.setField(e.uuid, name, key, json);
+                const control = name === 'Model' && key === 'animation'
+                    // a model's clips are only known once it has loaded
+                    ? choiceControl(key, live()?.[key], set, () => {
+                        const c = live();
+                        return [{ value: '', label: '(none)' }, ...(c ? modelAnimations(c) : []).map((n) => ({ value: n, label: n }))];
+                    }, def)
+                    : fieldControl(key, def, fieldToJson(def, live()?.[key]), set, entities, assets);
                 const row = <div className="editor-field">{control.node}</div> as HTMLElement;
                 rows.push({ key, def, control, row });
                 fields.push(row);
