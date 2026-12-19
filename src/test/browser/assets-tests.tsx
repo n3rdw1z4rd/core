@@ -2,8 +2,8 @@
 // asset fields are dropdowns of the project's assets, and the model's clips are listed.
 import { assert, type TestSuite } from '../assert';
 import { createEditor, memoryStore } from '../../editor';
-import { modelOf, newProject } from '../../engine';
-import { triangleGlb } from '../gltf-fixture';
+import { modelOf, newProject, textureAsset } from '../../engine';
+import { triangleFbx, triangleGlb, tinyTga } from '../gltf-fixture';
 
 const frame = () => new Promise((r) => requestAnimationFrame(() => r(undefined)));
 const wait = async (until: () => boolean, ms = 3000) => {
@@ -14,7 +14,48 @@ const wait = async (until: () => boolean, ms = 3000) => {
     }
 };
 
+/** an editor with a project open (given at start, so it doesn't open its last one after) */
+async function mount(name: string) {
+    const host = document.createElement('div');
+    host.style.cssText = 'position:fixed;inset:0;width:1000px;height:640px';
+    document.body.append(host);
+    const store = memoryStore(newProject(name), name);
+    const editor = createEditor(host, { project: store });
+    editor.viewport.stop();
+    await wait(() => editor.session.project.get()?.store === store);
+    return { editor, host, done: () => { editor.dispose(); host.remove(); } };
+}
+
+function drop(target: Element, files: File[]): void {
+    const dt = new DataTransfer();
+    for (const f of files) dt.items.add(f);
+    target.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true }));
+    target.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+}
+
 export const assetsBrowserTests: TestSuite = {
+    async 'assets: a dropped .fbx is added to the scene, and a .tga decodes as a texture'() {
+        const { editor, host, done } = await mount('Fbx');
+        try {
+            const s = editor.session;
+            drop(host.querySelector('.editor')!, [
+                new File([triangleFbx()], 'tri.fbx'),
+                new File([tinyTga() as Uint8Array<ArrayBuffer>], 'tiny.tga'),
+            ]);
+            await wait(() => s.world.findByName('tri').length > 0);
+            assert.deepEqual([...s.assets()].sort(), ['assets/tiny.tga', 'assets/tri.fbx']);
+            const model = s.world.findByName('tri')[0].userData.components.Model;
+            await wait(() => modelOf(model) !== null);
+            assert.ok(modelOf(model)!.getObjectByName('Tri'), 'the FBX mesh is shown');
+            const texture = textureAsset(s.runtime, 'assets/tiny.tga')!;
+            await wait(() => (texture.image as { width?: number } | undefined)?.width === 2);
+            assert.equal((texture.image as { height: number }).height, 2);
+        } finally {
+            done();
+        }
+    },
+
+
     async 'assets: a dropped .glb is imported and added to the scene; asset fields list the assets'() {
         const host = document.createElement('div');
         host.style.cssText = 'position:fixed;inset:0;width:1000px;height:640px';

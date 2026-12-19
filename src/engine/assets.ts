@@ -8,8 +8,8 @@
 
 /** File types by kind, as extensions. @category Engine */
 export const ASSET_TYPES = {
-    model: ['.glb', '.gltf'],
-    texture: ['.png', '.jpg', '.jpeg', '.webp'],
+    model: ['.glb', '.gltf', '.fbx'],
+    texture: ['.png', '.jpg', '.jpeg', '.webp', '.tga'],
     audio: ['.mp3', '.ogg', '.wav', '.m4a'],
 } as const;
 
@@ -20,10 +20,12 @@ const MIME: Record<string, string> = {
     '.glb': 'model/gltf-binary',
     '.gltf': 'model/gltf+json',
     '.bin': 'application/octet-stream',
+    '.fbx': 'application/octet-stream',
     '.png': 'image/png',
     '.jpg': 'image/jpeg',
     '.jpeg': 'image/jpeg',
     '.webp': 'image/webp',
+    '.tga': 'image/x-tga',
     '.mp3': 'audio/mpeg',
     '.ogg': 'audio/ogg',
     '.wav': 'audio/wav',
