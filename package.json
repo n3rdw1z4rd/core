@@ -94,6 +94,7 @@
         },
         "./electron/preload.cjs": "./dist/electron/preload.cjs",
         "./electron/after-pack.cjs": "./dist/electron/after-pack.cjs",
+        "./css": "./dist/css/main.css",
         "./css/*": "./dist/css/*",
         "./dist/*": "./dist/*",
         "./package.json": "./package.json"

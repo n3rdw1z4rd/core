@@ -34,10 +34,15 @@ Sets Vite's JSX import source to `@n3rdw1z4rd/core`. For type-checking, tsconfig
 Lets index.html link a package's stylesheet by the same name an import would use:
 
 ```html
-<link rel="stylesheet" href="@n3rdw1z4rd/core/css/main.css" />
+<link rel="stylesheet" href="@n3rdw1z4rd/core/css" />
 ```
 
-Vite's build already resolves an href like that and bundles the stylesheet, but its dev server doesn't, so without the plugin the page has no styles in dev. The plugin rewrites each such href, in dev only, to the file the package's `exports` point to. Links to your own files and to URLs are left as they are.
+`@n3rdw1z4rd/core/css` is short for `@n3rdw1z4rd/core/css/main.css`. The plugin resolves each href by the package's `exports`, from the project root:
+
+- **In dev,** it rewrites every such href to its file: Vite's dev server doesn't resolve package names in `<link>` tags, so without the plugin the page has no styles.
+- **In a build,** Vite bundles an href that ends in `.css` itself. One that doesn't, such as `@n3rdw1z4rd/core/css`, it would leave as it is, so the plugin rewrites those to the file's path for Vite to bundle.
+
+Links to your own files and to URLs are left as they are. (A JavaScript `import "@n3rdw1z4rd/core/css"` needs no plugin.)
 
 ## buildManifest() and buildId()
 
