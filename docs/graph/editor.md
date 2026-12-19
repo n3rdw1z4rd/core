@@ -59,6 +59,7 @@ In the worker, `serveGraphEvaluation({ register, kinds })`. `kinds` are the [mod
 | `toolbarEnd()` | your own toolbar items, at the right end |
 | `plugins` | node body plugins (below) |
 | `categoryColors` | header tints for your node categories (`{ physics: "#e8554e" }`) |
+| `keys` | where its shortcuts (Delete, undo, <kbd>A</kbd> to add a node…) come from: `'page'` (the default), any key typed on the page outside a text field; or `'focus'`, only keys typed while the graph has the focus (a click gives it), for a graph that shares the page with other shortcuts |
 | `resetTitle`, `help` | the reset button's tooltip; the help bar's text |
 
 It returns `{ el, canvas, start(), settle() }`. `settle()` tidies and frames a freshly loaded graph.
