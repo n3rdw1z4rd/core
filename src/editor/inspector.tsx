@@ -7,7 +7,7 @@ import { Toggle } from '../smoke-ui/components/Toggle';
 import { fieldToJson, type ComponentType, type FieldDef } from '../three/schema';
 import type { ThreeEntity } from '../three/ecs';
 import type { Vec3 } from '../three/world';
-import { modelAnimations } from '../engine/media';
+import { modelAnimations, modelParts } from '../engine/media';
 import { choiceControl, fieldControl, vec3Control, type AssetChoices, type FieldControl } from './fields';
 import type { EditorSession, TransformKey } from './session';
 
@@ -189,11 +189,12 @@ export class Inspector {
                 if (def.hidden) continue;
                 const live = () => s.entity(e.uuid)?.userData.components[name] as Record<string, unknown> | undefined;
                 const set = (json: unknown) => s.setField(e.uuid, name, key, json);
-                const control = name === 'Model' && key === 'animation'
-                    // a model's clips are only known once it has loaded
+                const control = name === 'Model' && (key === 'animation' || key === 'part')
+                    // a model's clips and meshes are only known once it has loaded
                     ? choiceControl(key, live()?.[key], set, () => {
                         const c = live();
-                        return [{ value: '', label: '(none)' }, ...(c ? modelAnimations(c) : []).map((n) => ({ value: n, label: n }))];
+                        const names = c ? (key === 'part' ? modelParts(c) : modelAnimations(c)) : [];
+                        return [{ value: '', label: key === 'part' ? '(whole model)' : '(none)' }, ...names.map((n) => ({ value: n, label: n }))];
                     }, def)
                     : fieldControl(key, def, fieldToJson(def, live()?.[key]), set, entities, assets);
                 const row = <div className="editor-field">{control.node}</div> as HTMLElement;

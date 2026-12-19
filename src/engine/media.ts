@@ -1,6 +1,6 @@
 import {
-    AnimationMixer, Audio, AudioListener, LoadingManager, Object3D, PositionalAudio, SRGBColorSpace, Texture, TextureLoader,
-    type AnimationAction, type AnimationClip, type Mesh,
+    AnimationMixer, Audio, AudioListener, Color, DoubleSide, FrontSide, Group, LoadingManager, Mesh, MeshStandardMaterial, Object3D,
+    PositionalAudio, SRGBColorSpace, Texture, TextureLoader, type AnimationAction, type AnimationClip, type Material,
 } from 'three';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -79,6 +79,132 @@ export function textureAsset(runtime: Runtime, path: string): Texture | null {
     }) ?? null;
 }
 
+/* ── materials ─────────────────────────────────────────────────── */
+
+/**
+ * A material asset (`<name>.material.json`): how a model's surfaces look, as a three.js
+ * `MeshStandardMaterial`. Textures are paths of the project's texture assets. Every field is
+ * optional. A `Model` component's `material` replaces its model's own materials with one.
+ *
+ * With `slots`, the asset is several materials, one per material slot of a mesh, in order (each
+ * a path of another material asset), for meshes made of parts that look different.
+ *
+ * @category Engine
+ */
+export interface MaterialDoc {
+    format: 'n3rdw1z4rd.material';
+    version: 1;
+    name?: string;
+    /** the base colour (`#rrggbb`), multiplied with `map` */
+    color?: string;
+    map?: string;
+    normalMap?: string;
+    /** the colour it glows with (`#rrggbb`), multiplied with `emissiveMap` */
+    emissive?: string;
+    emissiveMap?: string;
+    emissiveIntensity?: number;
+    metalness?: number;
+    roughness?: number;
+    /** 0 (clear) to 1; below 1 needs `transparent` */
+    opacity?: number;
+    transparent?: boolean;
+    /** pixels whose alpha is below this aren't drawn (cut-outs, such as leaves) */
+    alphaTest?: number;
+    doubleSided?: boolean;
+    slots?: string[];
+}
+
+/** The format marker of material assets. @category Engine */
+export const MATERIAL_FORMAT = 'n3rdw1z4rd.material';
+
+/** A material asset's file contents. @category Engine */
+export function materialDoc(fields: Omit<MaterialDoc, 'format' | 'version'>): MaterialDoc {
+    return { format: MATERIAL_FORMAT, version: 1, ...fields };
+}
+
+/** a made material, the asset it was made from, and what it used (each still current if the getter gives the same) */
+interface MadeMaterial {
+    asset: Asset;
+    value: Material | Material[] | null;
+    uses: [() => unknown, unknown][];
+}
+const materialCaches = new WeakMap<Runtime, Map<string, MadeMaterial>>();
+
+function parseMaterialDoc(bytes: Uint8Array, path: string): MaterialDoc | null {
+    try {
+        const doc = JSON.parse(new TextDecoder().decode(bytes)) as MaterialDoc;
+        if (doc?.format !== MATERIAL_FORMAT) throw new Error('not a material asset');
+        return doc;
+    } catch (error) {
+        console.warn(`Material "${path}": ${error instanceof Error ? error.message : error}`);
+        return null;
+    }
+}
+
+function makeMaterial(runtime: Runtime, doc: MaterialDoc, uses: MadeMaterial['uses']): MeshStandardMaterial {
+    const texture = (p?: string) => {
+        if (!p) return null;
+        const get = () => textureAsset(runtime, p);
+        const t = get();
+        uses.push([get, t]);
+        return t;
+    };
+    const m = new MeshStandardMaterial({
+        color: new Color(doc.color ?? '#ffffff'),
+        map: texture(doc.map),
+        normalMap: texture(doc.normalMap),
+        emissive: new Color(doc.emissive ?? '#000000'),
+        emissiveMap: texture(doc.emissiveMap),
+        emissiveIntensity: doc.emissiveIntensity ?? 1,
+        metalness: doc.metalness ?? 0,
+        roughness: doc.roughness ?? 1,
+        opacity: doc.opacity ?? 1,
+        transparent: !!doc.transparent,
+        alphaTest: doc.alphaTest ?? 0,
+        side: doc.doubleSided ? DoubleSide : FrontSide,
+    });
+    // a normal map is data, not colour
+    if (m.normalMap) m.normalMap.colorSpace = '';
+    m.name = doc.name ?? '';
+    return m;
+}
+
+/**
+ * The material of a material asset (see {@link MaterialDoc}), made once per runtime: an array for
+ * one with `slots`. Null if there's no such asset or it can't be read. It's made again when the
+ * asset, or a texture, changes.
+ *
+ * @category Engine
+ */
+export function materialAsset(runtime: Runtime, path: string): Material | Material[] | null {
+    const key = normalizePath(path);
+    if (!key) return null;
+    let cache = materialCaches.get(runtime);
+    if (!cache) materialCaches.set(runtime, (cache = new Map()));
+    const asset = runtime.assets.get(key);
+    const hit = cache.get(key);
+    // still current: made from this asset, with the textures (and slot materials) there are now
+    if (hit && hit.asset === asset && hit.uses.every(([get, was]) => get() === was)) return hit.value;
+    if (hit?.value && !Array.isArray(hit.value)) hit.value.dispose();
+    cache.delete(key);
+    if (!asset) return null;
+    const uses: MadeMaterial['uses'] = [];
+    const doc = parseMaterialDoc(asset.bytes, key);
+    let value: Material | Material[] | null = null;
+    if (doc?.slots) {
+        value = doc.slots.map((slot) => {
+            const get = () => materialAsset(runtime, slot);
+            const one = get();
+            uses.push([get, one]);
+            return one && !Array.isArray(one) ? one : new MeshStandardMaterial();
+        });
+    } else if (doc) {
+        value = makeMaterial(runtime, doc, uses);
+    }
+    cache.set(key, { asset, value, uses });
+    return value;
+}
+
 /* ── Model ─────────────────────────────────────────────────────── */
 
 /**
@@ -89,6 +215,13 @@ export function textureAsset(runtime: Runtime, path: string): Texture | null {
 export interface ModelComponent {
     /** a `.glb`, `.gltf` or `.fbx` asset */
     model: string;
+    /**
+     * one mesh of the model to show, by name, where it sits in the model's own space (not where
+     * the model file places it); `''` shows the whole model
+     */
+    part: string;
+    /** a material asset to show the model with, instead of its own materials; `''` keeps them */
+    material: string;
     /** the animation clip to play, by name; `''` plays none */
     animation: string;
     /** the animation's speed (1: as made) */
@@ -99,6 +232,8 @@ export interface ModelComponent {
 
 interface ModelState {
     root: Object3D | null;
+    /** the names of the model's meshes */
+    parts: string[];
     clips: AnimationClip[];
     mixer: AnimationMixer | null;
     action: AnimationAction | null;
@@ -146,6 +281,35 @@ function loadGltf(runtime: Runtime, path: string): Promise<LoadedModel> {
     }) ?? Promise.reject(new Error(`no asset "${path}"`));
 }
 
+/** the names of a model's meshes, each once, in the order they're found */
+function meshNames(scene: Object3D): string[] {
+    const names = new Set<string>();
+    scene.traverse((o) => { if ((o as Mesh).isMesh && o.name) names.add(o.name); });
+    return [...names];
+}
+
+function findMesh(scene: Object3D, name: string): Mesh | null {
+    let found: Mesh | null = null;
+    scene.traverse((o) => { if (!found && (o as Mesh).isMesh && o.name === name) found = o as Mesh; });
+    return found;
+}
+
+/** a Model's material asset, in place of the model's own materials (on its own copy of the meshes) */
+function applyMaterial(runtime: Runtime, root: Object3D, m: ModelComponent): void {
+    const path = normalizePath(String(m.material ?? ''));
+    if (!path) return;
+    const material = materialAsset(runtime, path);
+    if (!material) return;
+    root.traverse((o) => {
+        const mesh = o as Mesh;
+        if (!mesh.isMesh) return;
+        const slots = Array.isArray(mesh.material) ? mesh.material.length : 1;
+        const list = Array.isArray(material) ? material : [material];
+        const pick = (i: number) => list[Math.min(i, list.length - 1)];
+        mesh.material = slots > 1 ? Array.from({ length: slots }, (_, i) => pick(i)) : pick(0);
+    });
+}
+
 function applyShadows(root: Object3D, m: ModelComponent): void {
     root.traverse((o) => {
         if ((o as Mesh).isMesh) {
@@ -180,6 +344,16 @@ export function modelAnimations(component: object): string[] {
     return models.get(component)?.clips.map((c) => c.name) ?? [];
 }
 
+/**
+ * The names of the meshes in a running `Model` component's model (what its `part` can be), once
+ * its model has loaded.
+ *
+ * @category Engine
+ */
+export function modelParts(component: object): string[] {
+    return models.get(component)?.parts ?? [];
+}
+
 /** Why a `Model` component shows nothing, if it failed to load. @category Engine */
 export function modelError(component: object): string | null {
     return models.get(component)?.error ?? null;
@@ -188,6 +362,8 @@ export function modelError(component: object): string | null {
 function modelKind(runtime: Runtime): ComponentKind<ModelComponent> {
     const type = defineComponent('Model', {
         model: assetField(ASSET_TYPES.model),
+        part: { type: 'string', default: '' },
+        material: assetField(ASSET_TYPES.material),
         animation: { type: 'string', default: '' },
         speed: { type: 'number', default: 1, step: 0.1 },
         castShadow: { type: 'boolean', default: true },
@@ -197,19 +373,37 @@ function modelKind(runtime: Runtime): ComponentKind<ModelComponent> {
     const running = new Map<object, ThreeEntity>();
 
     const build = (entity: ThreeEntity, m: ModelComponent) => {
-        const state: ModelState = { root: null, clips: [], mixer: null, action: null, error: null };
+        const state: ModelState = { root: null, parts: [], clips: [], mixer: null, action: null, error: null };
         models.set(m, state);
         running.set(m, entity);
         const path = normalizePath(m.model ?? '');
         if (!path) return;
         loadGltf(runtime, path).then((gltf) => {
             if (models.get(m) !== state) return; // stopped, or reloaded, while it loaded
-            const root = cloneSkinned(gltf.scene);
+            state.parts = meshNames(gltf.scene);
+            const part = String(m.part ?? '');
+            let root: Object3D;
+            if (part) {
+                // one mesh, in its own space (its geometry and materials are the cached file's, shared)
+                const source = findMesh(gltf.scene, part);
+                if (!source) {
+                    state.error = `the model has no mesh "${part}"`;
+                    console.warn(`Model "${path}": ${state.error}`);
+                    return;
+                }
+                root = new Group();
+                const mesh = new Mesh(source.geometry, source.material);
+                mesh.name = part;
+                root.add(mesh);
+            } else {
+                root = cloneSkinned(gltf.scene);
+                state.clips = gltf.animations;
+                if (gltf.animations.length) state.mixer = new AnimationMixer(root);
+            }
             root.name = 'Model';
+            applyMaterial(runtime, root, m);
             applyShadows(root, m);
             state.root = root;
-            state.clips = gltf.animations;
-            if (gltf.animations.length) state.mixer = new AnimationMixer(root);
             playClip(state, m);
             entity.add(root);
         }, (error) => {
@@ -249,7 +443,7 @@ function modelKind(runtime: Runtime): ComponentKind<ModelComponent> {
         changed(entity, m, _ctx, field) {
             const state = models.get(m);
             if (!state) return;
-            if (field === undefined || field === 'model') {
+            if (field === undefined || field === 'model' || field === 'part' || field === 'material') {
                 remove(m);
                 build(entity, m);
             } else if (field === 'animation') {

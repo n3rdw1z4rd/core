@@ -24,7 +24,10 @@ export * from './assets';
 export * from './builtins';
 export * from './export';
 export * from './kinds';
-export { audioListener, audioOf, modelAnimations, modelError, modelOf, textureAsset, type AudioComponent, type ModelComponent } from './media';
+export {
+    audioListener, audioOf, materialAsset, materialDoc, MATERIAL_FORMAT, modelAnimations, modelError, modelOf, modelParts, textureAsset,
+    type AudioComponent, type MaterialDoc, type ModelComponent,
+} from './media';
 export * from './player';
 export * from './prefabs';
 export * from './project';

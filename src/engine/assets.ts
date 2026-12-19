@@ -11,6 +11,8 @@ export const ASSET_TYPES = {
     model: ['.glb', '.gltf', '.fbx'],
     texture: ['.png', '.jpg', '.jpeg', '.webp', '.tga'],
     audio: ['.mp3', '.ogg', '.wav', '.m4a'],
+    /** a material for models (see `MaterialDoc`) */
+    material: ['.material.json'],
 } as const;
 
 /** @category Engine */
@@ -30,6 +32,7 @@ const MIME: Record<string, string> = {
     '.ogg': 'audio/ogg',
     '.wav': 'audio/wav',
     '.m4a': 'audio/mp4',
+    '.json': 'application/json',
 };
 
 /** A path's extension, lower case with its dot (`.glb`), or `''`. @category Engine */
@@ -40,8 +43,8 @@ export function extensionOf(path: string): string {
 
 /** The kind of asset a path is, by its extension, or null (a `.bin`, say). @category Engine */
 export function assetKind(path: string): AssetKind | null {
-    const ext = extensionOf(path);
-    for (const [kind, exts] of Object.entries(ASSET_TYPES)) if ((exts as readonly string[]).includes(ext)) return kind as AssetKind;
+    const lower = path.toLowerCase();
+    for (const [kind, exts] of Object.entries(ASSET_TYPES)) if ((exts as readonly string[]).some((e) => lower.endsWith(e))) return kind as AssetKind;
     return null;
 }
 
