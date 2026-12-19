@@ -167,8 +167,12 @@ What importing one does:
 - **Units and axes:** Unity is left-handed and Y-up; three.js is right-handed and Y-up, so
   positions and rotations are mirrored on Z. FBX files are often in centimetres, so Unity's import
   scale (from the model's `.meta`) is applied.
-- **A preview first:** the editor lists what's in the package (with filters for models, textures
-  and prefabs) and imports the ones you tick, so a big pack doesn't have to come in whole.
+- **A preview first:** the editor lists the package's prefabs and models, with a search, and
+  imports the ones you tick, with the materials and textures they use.
+- **Done in 6c:** FBX and TGA, material assets (`.material.json`), `Model`'s `part` and
+  `material`, the package reader, Standard and URP materials, and old-format prefabs (Unity
+  before 2018.3). **Not yet:** nested prefabs and variants (`PrefabInstance`), which need the
+  FBX's node tree and Unity's modifications applied to it; scenes; animations.
 
 Synty packs (the first target) mostly use one atlas texture for a whole pack, shared by FBX models
 and simple prefabs, which suits this well.
@@ -195,6 +199,8 @@ game is the player plus the project.
 - **Undo and redo** from the start: every edit is a command, applied through `World` and its
   events.
 - **Desktop only:** mouse and keyboard, a large screen. No phone layout.
+- **Later, a file tree:** the project's files (scenes, components, assets, prefabs) in the bottom
+  half of the left side, under the hierarchy, like Godot's FileSystem dock.
 
 ### Edit and play
 

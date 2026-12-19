@@ -1,10 +1,12 @@
 import { MathUtils, Object3D } from 'three';
+import { normalizePath } from '../engine/assets';
 import { defineBuiltins } from '../engine/builtins';
 import type { RunMode } from '../engine/kinds';
 import { applySettings, loadProject, newProject, parseProject, type ProjectDoc } from '../engine/project';
 import { makePrefab, prefabCopy, prefabPath, type PrefabDoc } from '../engine/prefabs';
 import { Runtime } from '../engine/runtime';
 import { compileScript, SCRIPT_TEMPLATE, ScriptError } from '../engine/script';
+import type { UnityImport } from '../engine/unity';
 import type { InputActionMap } from '../input/input-action-map';
 import { Signal } from '../signal';
 import type { ThreeEntity } from '../three/ecs';
@@ -277,7 +279,19 @@ export class EditorSession {
         if (!p) throw new Error('no project is open');
         const bad = this.checkPrefabName(name);
         if (bad) throw new Error(bad);
-        const prefab = makePrefab(this.world, this.need(uuid), name);
+        return this.addPrefab(makePrefab(this.world, this.need(uuid), name));
+    }
+
+    /**
+     * Adds a prefab to the project, or replaces the prefab of its name. Copies already placed
+     * don't change. Not undoable. Saved with Save.
+     */
+    addPrefab(prefab: PrefabDoc): PrefabDoc {
+        const p = this.project.get();
+        if (!p) throw new Error('no project is open');
+        const name = prefab.name;
+        const bad = this.checkPrefabName(name);
+        if (bad) throw new Error(bad);
         const path = prefabPath(name);
         if (!p.doc.prefabs.includes(path)) {
             this.project.set({ ...p, doc: { ...p.doc, prefabs: [...p.doc.prefabs, path] } });
@@ -347,9 +361,32 @@ export class EditorSession {
      * name: components that use it reload. Returns its path. Not undoable. Saved with Save.
      */
     importAsset(fileName: string, bytes: Uint8Array): string {
+        return this.putAsset(this.assetPath(fileName), bytes);
+    }
+
+    /**
+     * Adds what was imported from a Unity package (see `importUnity`): its files as assets, and
+     * its prefabs (one with a name that can't be a file name is renamed). Replaces assets and
+     * prefabs of the same paths and names. Not undoable. Saved with Save.
+     */
+    addUnityImport(result: UnityImport): { assets: string[]; prefabs: string[] } {
+        const assets = [...result.assets].map(([path, bytes]) => this.putAsset(path, bytes));
+        const prefabs = result.prefabs.map((prefab) => {
+            const name = prefab.name.replace(/[\\/:*?"<>|\x00-\x1f]+/g, '-').trim() || 'Prefab';
+            return this.addPrefab({ ...prefab, name }).name;
+        });
+        return { assets, prefabs };
+    }
+
+    /**
+     * Puts a file in the project's assets at `path` (under `assets/`, in folders if it says so),
+     * or replaces the asset there. Returns its path. Not undoable. Saved with Save.
+     */
+    putAsset(path: string, bytes: Uint8Array): string {
         const p = this.project.get();
         if (!p) throw new Error('no project is open');
-        const path = this.assetPath(fileName);
+        path = normalizePath(path);
+        if (!path.startsWith('assets/')) throw new Error(`an asset's path starts with assets/: ${path}`);
         if (!p.doc.assets.includes(path)) {
             this.project.set({ ...p, doc: { ...p.doc, assets: [...p.doc.assets, path] } });
             this.settingsChanged = true; // project.json lists it

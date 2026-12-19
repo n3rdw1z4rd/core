@@ -64,7 +64,7 @@ All components have the same shape: a type with a schema of fields, a run level,
 - **`Mesh`:** a box, sphere, cylinder, cone, capsule, torus or plane, with a colour, an optional texture (an image asset), roughness and metalness.
 - **`Light`:** directional, point, spot, ambient or hemisphere. Directional and spot lights shine along the entity's -Z axis.
 - **`Camera`:** the game's camera, perspective or orthographic, looking along -Z. The player looks through the one marked `primary`. A 2D game is an orthographic camera.
-- **`Model`:** a model from the project's assets: glTF (`.glb`, or `.gltf` with its files) or FBX (`.fbx`, binary or text). It can play one of the model's animation clips, at a speed; the clip plays whenever the component animates (in edit mode too, unless its Animate switch is off). `modelOf(component)` is the loaded scene, `modelAnimations(component)` its clip names.
+- **`Model`:** a model from the project's assets: glTF (`.glb`, or `.gltf` with its files) or FBX (`.fbx`, binary or text). It can play one of the model's animation clips, at a speed; the clip plays whenever the component animates (in edit mode too, unless its Animate switch is off). `modelOf(component)` is the loaded scene, `modelAnimations(component)` its clip names. Its `part` shows only one mesh of the model, by name, in the mesh's own space (`modelParts(component)` lists them), and its `material` shows it with a material asset instead of the model's own materials.
 - **`Audio`:** a sound asset (`.mp3`, `.ogg`, `.wav`, `.m4a`). It plays in play mode only: on start (`autoplay`), or from a script. With `positional` it's heard from the entity's position, quieter further away. Every sound is heard through the game's camera. A script reaches it as the entity's child named `Audio`: `entity.getObjectByName("Audio").play()`.
 
 The objects they make (the three.js mesh, light, camera) are children of the entity but not entities themselves, so they aren't saved: they're rebuilt from the component when a scene loads.
@@ -133,6 +133,23 @@ runtime.assets.paths("model");                   // the models; also "texture", 
 ```
 
 A `.gltf` finds its `.bin` and textures among the assets, relative to itself, so import them together.
+
+**Material assets** (`….material.json`) describe how a model looks, as a three.js `MeshStandardMaterial`: colour, texture, normal map, emission, metalness and roughness, opacity and cut-outs. `materialAsset(runtime, path)` is the material, made once and made again when the file or one of its textures changes.
+
+```json
+{ "format": "n3rdw1z4rd.material", "version": 1, "color": "#ffffff", "map": "assets/Textures/Atlas.png", "roughness": 0.8 }
+```
+
+With `"slots": ["a.material.json", "b.material.json"]` it's several materials, one per material slot of a mesh.
+
+### Unity packages
+
+`readUnityPackage(bytes)` reads a `.unitypackage`, and `importUnity(pkg, { prefabs, models })` turns the prefabs and models named into a project's assets and prefabs, with the materials and textures they use:
+
+- **Paths:** Unity's are kept: `Assets/Pack/Models/A.fbx` is `assets/Pack/Models/A.fbx`.
+- **Materials:** a `.mat` becomes a material asset. Unity's Standard and URP Lit shaders are read; other shaders keep their main texture and colour.
+- **Prefabs:** each GameObject becomes an entity, and its mesh a `Model` showing that mesh of its FBX (`part`) with its materials. Unity's axes (left-handed) and each model's import scale (from its `.meta` and the FBX's units) are converted. Colliders, lights and scripts are skipped, and listed in the result's `notes`.
+- **Not yet:** prefabs saved by Unity 2018.3 or later as copies of a model or another prefab (nested prefabs and variants), scenes, and animations.
 
 ### Prefabs
 

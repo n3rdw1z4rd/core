@@ -95,6 +95,14 @@ Models, textures and sounds are the project's assets, kept in its `assets/` fold
 
 Sounds only play in play mode, so the editor is quiet while you work.
 
+### Unity packages
+
+**Project → Assets → Import Unity package…**, or drop a `.unitypackage` on the editor, imports prefabs and models from one, such as an asset pack from the Unity Asset Store:
+
+- **Choosing:** a window lists the package's prefabs and models, with a search. Tick what you want: the textures and materials they use come with them, under the same folders as in Unity.
+- **Prefabs** become the project's prefabs, with Unity's objects as entities and their meshes as `Model` components. Things it can't bring across (colliders, lights, scripts, custom shaders) are listed after the import. One prefab imported is placed in the scene; more are in **Add → Prefab**.
+- **Not yet:** nested prefabs and variants from Unity 2018.3 and later, scenes and animations.
+
 ## Prefabs
 
 A prefab is an entity and everything under it, kept to place again or to spawn from scripts (`ctx.runtime.spawn("Tree")`, see [prefabs](/engine/#prefabs)).
