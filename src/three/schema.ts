@@ -45,6 +45,11 @@ export interface FieldDef {
     step?: number;
     /** the choices of an `enum` field */
     options?: readonly string[];
+    /**
+     * Editor hint for an `asset` field: the file types it takes, as extensions, e.g.
+     * `['.glb', '.gltf']`. An editor can offer only matching assets. Not saved (schemas aren't).
+     */
+    accept?: readonly string[];
     /** kept and saved, but not shown in an inspector */
     hidden?: boolean;
     /** saved, but not editable in an inspector */
