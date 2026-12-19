@@ -14,6 +14,7 @@ import { engineTests } from "./engine-test";
 import { assetSessionTests, assetsTests } from "./assets-test";
 import { prefabTests } from "./prefabs-test";
 import { visualTests } from "./visual-test";
+import { unityTests } from "./unity-test";
 import { editorSessionTests } from "./editor-session-test";
 import { exportTests } from "./export-test";
 import { graphAnimationTests, graphMultiTests, graphSkipTests, graphDisableTests, graphTests, builtinSourceTests, graphGroupTests, moduleKindTests, subgraphTests } from "./graph-test";
@@ -27,7 +28,7 @@ const astar = args.indexOf('astar');
 const seedArg = astar >= 0 ? args[astar + 1] : undefined;
 const seed = seedArg === undefined ? undefined : Number(seedArg);
 
-runTests([regressionTests, signalTests, numbersTests, windowsTests, fixesTests, inputTests, worldTests, editorTests, graphTests, graphAnimationTests, graphMultiTests, graphSkipTests, graphDisableTests, builtinSourceTests, graphGroupTests, moduleKindTests, subgraphTests, desktopTests, viteTests, engineTests, assetsTests, editorSessionTests, assetSessionTests, prefabTests, visualTests, exportTests]).then(() => {
+runTests([regressionTests, signalTests, numbersTests, windowsTests, fixesTests, inputTests, worldTests, editorTests, graphTests, graphAnimationTests, graphMultiTests, graphSkipTests, graphDisableTests, builtinSourceTests, graphGroupTests, moduleKindTests, subgraphTests, desktopTests, viteTests, engineTests, assetsTests, editorSessionTests, assetSessionTests, prefabTests, visualTests, unityTests, exportTests]).then(() => {
     if (astar < 0) return;
 
     if (seed !== undefined && !Number.isFinite(seed)) {

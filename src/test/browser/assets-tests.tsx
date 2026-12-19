@@ -4,6 +4,7 @@ import { assert, type TestSuite } from '../assert';
 import { createEditor, memoryStore } from '../../editor';
 import { modelOf, newProject, textureAsset } from '../../engine';
 import { triangleFbx, triangleGlb, tinyTga } from '../gltf-fixture';
+import { unityPackageBytes } from '../unity-fixture';
 
 const frame = () => new Promise((r) => requestAnimationFrame(() => r(undefined)));
 const wait = async (until: () => boolean, ms = 3000) => {
@@ -34,6 +35,54 @@ function drop(target: Element, files: File[]): void {
 }
 
 export const assetsBrowserTests: TestSuite = {
+    async 'unity: a dropped .unitypackage asks what to import; a ticked prefab comes in, with its model, material and texture'() {
+        const { editor, host, done } = await mount('Unity');
+        try {
+            const s = editor.session;
+            drop(host.querySelector('.editor')!, [new File([await unityPackageBytes() as Uint8Array<ArrayBuffer>], 'PolygonTest.unitypackage')]);
+            await wait(() => !!document.querySelector('dialog.smoke-sheet[open] .editor-unity-item'));
+            const dialog = document.querySelector('dialog.smoke-sheet[open]')!;
+            assert.ok(dialog.textContent!.includes('1 prefabs, 1 models, 1 materials and 1 textures'), dialog.textContent!);
+            const items = [...dialog.querySelectorAll('.editor-unity-item')];
+            assert.deepEqual(items.map((i) => i.textContent), ['SM_Prop_Crate_01']);
+            const importButton = [...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Import')!;
+            assert.ok(importButton.disabled, 'nothing ticked yet');
+            // the search hides what doesn't match
+            const search = dialog.querySelector<HTMLInputElement>('.editor-unity-search')!;
+            search.value = 'tree';
+            search.dispatchEvent(new Event('input'));
+            assert.equal(dialog.querySelectorAll('.editor-unity-item').length, 0);
+            search.value = 'crate';
+            search.dispatchEvent(new Event('input'));
+            dialog.querySelector<HTMLInputElement>('.editor-unity-item input')!.click();
+            assert.ok(!importButton.disabled);
+            importButton.click();
+
+            // the notes (the skipped collider) show once it's imported
+            await wait(() => s.prefabs().includes('SM_Prop_Crate_01'));
+            assert.deepEqual([...s.assets()].sort(), [
+                'assets/PolygonTest/Materials/Atlas_Mat.material.json',
+                'assets/PolygonTest/Models/SM_Prop_Crate_01.fbx',
+                'assets/PolygonTest/Textures/Atlas_01.tga',
+            ]);
+            await wait(() => !!document.querySelector('dialog.smoke-ask[open]'));
+            const notes = document.querySelector('dialog.smoke-ask[open]')!;
+            assert.ok(notes.textContent!.includes('BoxCollider components skipped (1)'), notes.textContent!);
+            notes.querySelector('button')!.click();
+            // the one prefab is placed, and its mesh shows
+            await wait(() => s.world.findByName('SM_Prop_Crate_01').length > 0);
+            const copy = s.world.findByName('SM_Prop_Crate_01')[0];
+            const meshEntity = copy.children.find((c) => c.name === 'SM_Prop_Crate_01 (mesh)')!;
+            const model = (meshEntity as typeof copy).userData.components.Model;
+            await wait(() => modelOf(model) !== null);
+            assert.ok(modelOf(model)!.getObjectByName('Tri'), 'the mesh shows');
+            assert.equal(s.dirty.get(), true);
+        } finally {
+            done();
+        }
+    },
+
+
     async 'assets: a dropped .fbx is added to the scene, and a .tga decodes as a texture'() {
         const { editor, host, done } = await mount('Fbx');
         try {

@@ -12,6 +12,8 @@ import { Tree, type TreeNode } from '../smoke-ui/components/Tree';
 import { ASSET_TYPES, assetKind } from '../engine/assets';
 import { exportGame } from '../engine/export';
 import { newProject } from '../engine/project';
+import { importUnity, readUnityPackage, unityContents } from '../engine/unity';
+import { chooseUnityImport } from './unity-import';
 import type { ThreeEntity } from '../three/ecs';
 import { Inspector } from './inspector';
 import { ScriptPanel } from './script-panel';
@@ -152,6 +154,40 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
         return paths;
     };
 
+    /** reads a .unitypackage, asks what to import from it, and imports that */
+    const importUnityPackage = async (file: File) => {
+        if (!session.project.get()) return;
+        say(`Reading ${file.name}…`);
+        const pkg = await readUnityPackage(new Uint8Array(await file.arrayBuffer()));
+        const contents = unityContents(pkg);
+        say('');
+        if (!contents.prefabs.length && !contents.models.length) {
+            await alertBox('Nothing to import', `${file.name} has no prefabs or models.`);
+            return;
+        }
+        const choice = await chooseUnityImport(file.name, contents);
+        if (!choice || session.project.get() === null) return;
+        const result = importUnity(pkg, choice);
+        const have = new Set(session.prefabs());
+        const clashes = result.prefabs.filter((p) => have.has(p.name)).length + [...result.assets.keys()].filter((p) => session.assets().includes(p)).length;
+        if (clashes) {
+            const answer = await ask('Replace?', `${clashes} of the prefabs and files imported are already in the project. Replace them? Copies of prefabs already placed won't change.`, [
+                { label: 'Cancel', value: 'cancel' },
+                { label: 'Replace', value: 'replace', primary: true },
+            ]);
+            if (answer !== 'replace') return;
+        }
+        const { assets, prefabs } = session.addUnityImport(result);
+        say(`Imported ${prefabs.length} prefab${prefabs.length === 1 ? '' : 's'} and ${assets.length} file${assets.length === 1 ? '' : 's'} from ${file.name}`);
+        if (result.notes.length) {
+            const shown = result.notes.slice(0, 12);
+            await alertBox('Imported, with notes', [...shown, ...(result.notes.length > shown.length ? [`…and ${result.notes.length - shown.length} more`] : [])].join('\n'));
+        }
+        // the first prefab is placed, to see it; the rest are in Add → Prefab
+        if (prefabs.length === 1 && session.mode.get() !== 'play') placePrefab(prefabs[0]);
+        else if (prefabs.length) toast(`Place them with Add → Prefab`, { ms: 4000 });
+    };
+
     const targetPosition = (): [number, number, number] => {
         const t = viewport.view.target;
         return [Math.round(t.x * 2) / 2, Math.max(0, Math.round(t.y * 2) / 2), Math.round(t.z * 2) / 2];
@@ -198,6 +234,7 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
                 : [{ note: 'No assets' }]),
             'separator',
             { label: 'Import assets…', title: 'Models (.glb, .gltf and its files, .fbx), textures and audio. You can also drop files on the editor.', onSelect: guard(async () => importFiles(await pickFiles(undefined, true))) },
+            { label: 'Import Unity package…', title: 'Prefabs and models from a .unitypackage, with their materials and textures. You can also drop it on the editor.', onSelect: guard(async () => { const [f] = await pickFiles(['.unitypackage'], false); if (f) await importUnityPackage(f); }) },
         ];
     };
 
@@ -275,7 +312,9 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
         if (!files.length || !session.project.get()) return;
         ev.preventDefault();
         guard(async () => {
-            const paths = await importFiles(files);
+            const packages = files.filter((f) => f.name.toLowerCase().endsWith('.unitypackage'));
+            for (const f of packages) await importUnityPackage(f);
+            const paths = await importFiles(files.filter((f) => !packages.includes(f)));
             if (session.mode.get() !== 'play') for (const p of paths) if (assetKind(p) === 'model') addModel(p);
         })();
     });

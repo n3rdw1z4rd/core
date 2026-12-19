@@ -1,7 +1,7 @@
 import { Mesh, MeshStandardMaterial, Texture } from 'three';
 import { assert, type TestSuite } from './assert';
 import {
-    AssetLibrary, Runtime, assetKind, defineBuiltins, loadProject, memorySource, meshOf, modelAnimations, modelError, modelOf,
+    AssetLibrary, Runtime, assetKind, materialAsset, materialDoc, modelParts, defineBuiltins, loadProject, memorySource, meshOf, modelAnimations, modelError, modelOf,
     newProject, normalizePath, textureAsset, audioOf, exportGame, GAME_ASSETS_GLOBAL,
 } from '../engine';
 import { EditorSession } from '../editor/session';
@@ -121,6 +121,60 @@ export const assetsTests: TestSuite = {
         assert.equal(tri.geometry.getAttribute('position').count, 3);
         assert.deepEqual(modelAnimations(m), []);
         assert.ok(textureAsset(rt, 'assets/textures/tiny.tga') instanceof Texture);
+        rt.dispose();
+    },
+
+    'assets: material assets make standard materials, follow their textures, and can list slots'() {
+        assert.equal(assetKind('assets/Mats/Atlas.material.json'), 'material');
+        assert.equal(assetKind('assets/data.json'), null);
+        const rt = new Runtime();
+        const json = (v: unknown) => text(JSON.stringify(v));
+        rt.assets.set('assets/atlas.png', new Uint8Array([1]));
+        rt.assets.set('assets/a.material.json', json(materialDoc({ color: '#ff0000', map: 'assets/atlas.png', transparent: true, opacity: 0.5, doubleSided: true })));
+        rt.assets.set('assets/b.material.json', json(materialDoc({ emissive: '#00ff00', emissiveIntensity: 2 })));
+        rt.assets.set('assets/ab.material.json', json(materialDoc({ slots: ['assets/a.material.json', 'assets/b.material.json'] })));
+        const a = materialAsset(rt, 'assets/a.material.json') as MeshStandardMaterial;
+        assert.ok(a instanceof MeshStandardMaterial);
+        assert.equal(a.color.getHexString(), 'ff0000');
+        assert.equal(a.map, textureAsset(rt, 'assets/atlas.png'));
+        assert.equal(a.transparent, true);
+        assert.equal(a.opacity, 0.5);
+        assert.equal(materialAsset(rt, 'assets/a.material.json'), a);
+        const ab = materialAsset(rt, 'assets/ab.material.json') as MeshStandardMaterial[];
+        assert.ok(Array.isArray(ab) && ab[0] === a);
+        assert.equal(ab[1].emissive.getHexString(), '00ff00');
+        // a replaced texture: the material is made again with it (and so is the slot list)
+        rt.assets.set('assets/atlas.png', new Uint8Array([2]));
+        const a2 = materialAsset(rt, 'assets/a.material.json') as MeshStandardMaterial;
+        assert.ok(a2 !== a && a2.map === textureAsset(rt, 'assets/atlas.png') && a2.map !== a.map);
+        assert.ok((materialAsset(rt, 'assets/ab.material.json') as MeshStandardMaterial[])[0] === a2);
+        // not a material
+        rt.assets.set('assets/bad.material.json', text('{"format":"other"}'));
+        assert.equal(materialAsset(rt, 'assets/bad.material.json'), null);
+        assert.equal(materialAsset(rt, 'assets/none.material.json'), null);
+        rt.dispose();
+    },
+
+    async 'assets: a Model can show one mesh of its model, with a material asset'() {
+        const rt = new Runtime();
+        defineBuiltins(rt);
+        rt.assets.set('assets/tri.fbx', text(triangleFbx()));
+        rt.assets.set('assets/red.material.json', text(JSON.stringify(materialDoc({ color: '#ff0000' }))));
+        const e = rt.world.create('e');
+        const m = rt.world.addComponent(e, 'Model', { model: 'assets/tri.fbx', part: 'Tri', material: 'assets/red.material.json' }) as object;
+        await wait(() => modelOf(m) !== null || modelError(m) !== null);
+        assert.equal(modelError(m), null);
+        assert.deepEqual(modelParts(m), ['Tri']);
+        const mesh = modelOf(m)!.children[0] as Mesh;
+        assert.equal(mesh.name, 'Tri');
+        // in its own space: not at y = 2, where the file places it
+        assert.equal(mesh.position.y, 0);
+        assert.equal((mesh.material as MeshStandardMaterial).color.getHexString(), 'ff0000');
+
+        // a part the model doesn't have
+        const bad = rt.world.addComponent(rt.world.create('f'), 'Model', { model: 'assets/tri.fbx', part: 'Nope' }) as object;
+        await wait(() => modelError(bad) !== null);
+        assert.ok(/no mesh "Nope"/.test(modelError(bad)!));
         rt.dispose();
     },
 
