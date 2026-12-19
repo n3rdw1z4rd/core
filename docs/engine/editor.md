@@ -70,6 +70,19 @@ A script component is a small JavaScript module (see [script components](/engine
 
 Esc closes the script editor.
 
+## Assets
+
+Models, textures and sounds are the project's assets, kept in its `assets/` folder.
+
+- **Importing:** drop files anywhere on the editor, or use **Project → Assets → Import assets…**. A dropped model is also added to the scene, in front of the camera. **Add → Model** adds one of the project's models, or imports one.
+- **Using:** fields that take an asset are dropdowns of the project's assets of the right kind, with **Import…** at the end: `Model`'s model, `Mesh`'s texture, `Audio`'s clip. A `Model`'s **Animation** lists the model's clips.
+- **Formats:** models are `.glb`, or `.gltf` with its `.bin` and textures (import them together); textures are `.png`, `.jpg` and `.webp`; sounds are `.mp3`, `.ogg`, `.wav` and `.m4a`.
+- **Replacing:** importing a file with the name of an asset the project has replaces it, after asking; so does **Replace…** in its menu. Everything that uses it reloads.
+- **Deleting:** **Delete…** in an asset's menu takes it out of the project. Components that use it show nothing. Its file stays where it was.
+- **Saving:** imported assets are saved with the project, and exported games include them.
+
+Sounds only play in play mode, so the editor is quiet while you work.
+
 ## Exporting a game
 
 **Project → Export game…** makes a game that runs on its own, without the editor: a small static site.
@@ -77,7 +90,7 @@ Esc closes the script editor.
 ```
 index.html   the page: the game, full size
 player.js    the engine and three.js, prebuilt
-game.js      the project: project.json, scenes, scripts
+game.js      the project: project.json, scenes, scripts, assets
 ```
 
 - **On the web,** it downloads as a zip. **In the desktop app,** it asks where, and makes a folder there.

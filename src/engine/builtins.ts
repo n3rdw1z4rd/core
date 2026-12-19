@@ -5,7 +5,9 @@ import {
 } from 'three';
 import type { ThreeEntity } from '../three/ecs';
 import { defineComponent } from '../three/schema';
+import { ASSET_TYPES } from './assets';
 import type { ComponentKind } from './kinds';
+import { assetField, mediaKinds, textureAsset } from './media';
 import type { Runtime } from './runtime';
 
 /*
@@ -31,6 +33,8 @@ export interface MeshComponent {
     /** width, height, depth; a sphere's diameter is `size.x`, a plane lies flat (x by z) */
     size: { x: number; y: number; z: number };
     color: string;
+    /** an image asset, multiplied by `color`; `''`: none */
+    texture: string;
     roughness: number;
     metalness: number;
     castShadow: boolean;
@@ -52,8 +56,13 @@ function meshGeometry(m: MeshComponent): BufferGeometry {
 
 const meshes = new WeakMap<object, ThreeMesh<BufferGeometry, MeshStandardMaterial>>();
 
-function syncMaterial(mesh: ThreeMesh<BufferGeometry, MeshStandardMaterial>, m: MeshComponent): void {
+function syncMaterial(runtime: Runtime, mesh: ThreeMesh<BufferGeometry, MeshStandardMaterial>, m: MeshComponent): void {
     mesh.material.color.set(m.color);
+    const texture = m.texture ? textureAsset(runtime, m.texture) : null;
+    if (mesh.material.map !== texture) {
+        mesh.material.map = texture;
+        mesh.material.needsUpdate = true;
+    }
     mesh.material.roughness = m.roughness;
     mesh.material.metalness = m.metalness;
     mesh.castShadow = m.castShadow;
@@ -65,11 +74,20 @@ function meshKind(runtime: Runtime): ComponentKind<MeshComponent> {
         shape: { type: 'enum', options: MESH_SHAPES, default: 'box' },
         size: { type: 'vec3', default: { x: 1, y: 1, z: 1 } },
         color: { type: 'color', default: '#cccccc' },
+        texture: assetField(ASSET_TYPES.texture),
         roughness: { type: 'number', default: 0.6, min: 0, max: 1, step: 0.05 },
         metalness: { type: 'number', default: 0, min: 0, max: 1, step: 0.05 },
         castShadow: { type: 'boolean', default: true },
         receiveShadow: { type: 'boolean', default: true },
     }, null) as any;
+    // a texture asset replaced or removed: every mesh picks the new one up
+    const running = new Set<object>();
+    runtime.assets.onChange(() => {
+        for (const m of running) {
+            const mesh = meshes.get(m);
+            if (mesh) syncMaterial(runtime, mesh, m as MeshComponent);
+        }
+    });
     return {
         type,
         origin: 'builtin',
@@ -77,8 +95,9 @@ function meshKind(runtime: Runtime): ComponentKind<MeshComponent> {
         start(entity, m) {
             const mesh = new ThreeMesh(meshGeometry(m), new MeshStandardMaterial());
             mesh.name = 'Mesh';
-            syncMaterial(mesh, m);
+            syncMaterial(runtime, mesh, m);
             meshes.set(m, mesh);
+            running.add(m);
             entity.add(mesh);
         },
         changed(_entity, m, _ctx, field) {
@@ -88,7 +107,7 @@ function meshKind(runtime: Runtime): ComponentKind<MeshComponent> {
                 mesh.geometry.dispose();
                 mesh.geometry = meshGeometry(m);
             }
-            syncMaterial(mesh, m);
+            syncMaterial(runtime, mesh, m);
         },
         stop(_entity, m) {
             const mesh = meshes.get(m);
@@ -97,6 +116,7 @@ function meshKind(runtime: Runtime): ComponentKind<MeshComponent> {
             mesh.geometry.dispose();
             mesh.material.dispose();
             meshes.delete(m);
+            running.delete(m);
         },
     };
 }
@@ -319,10 +339,11 @@ export function activeCamera(runtime: Runtime, aspect = 1): PerspectiveCamera | 
 /* ── all of them ───────────────────────────────────────────────── */
 
 /**
- * Defines the built-in components in a runtime: `Mesh`, `Light` and `Camera`.
+ * Defines the built-in components in a runtime: `Mesh`, `Light`, `Camera`, `Model` and `Audio`.
  *
  * @category Engine
  */
 export function defineBuiltins(runtime: Runtime): ComponentKind[] {
-    return [meshKind(runtime), lightKind(runtime), cameraKind(runtime)].map((k) => runtime.define(k as ComponentKind));
+    const kinds = [meshKind(runtime), lightKind(runtime), cameraKind(runtime), ...mediaKinds(runtime, (r) => activeCamera(r))];
+    return kinds.map((k) => runtime.define(k as ComponentKind));
 }

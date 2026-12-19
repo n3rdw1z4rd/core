@@ -9,6 +9,7 @@ import { controlsTests } from './controls-tests';
 import { uiTests } from './ui-tests';
 import { engineTests } from './engine-tests';
 import { editorTests } from './editor-tests';
+import { assetsBrowserTests } from './assets-tests';
 
 declare global {
     interface Window {
@@ -17,4 +18,4 @@ declare global {
     }
 }
 
-window.__runTests = (options) => runTests([webglTests, webglRendererTests, jsxTests, componentsTests, controlsTests, uiTests, engineTests, editorTests], options);
+window.__runTests = (options) => runTests([webglTests, webglRendererTests, jsxTests, componentsTests, controlsTests, uiTests, engineTests, editorTests, assetsBrowserTests], options);

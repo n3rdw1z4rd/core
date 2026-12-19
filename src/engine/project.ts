@@ -2,6 +2,7 @@ import { Color, Fog, MathUtils, Scene } from 'three';
 import type { ActionMapJSON } from '../input/action-map';
 import { key } from '../input/bindings';
 import { SCENE_FORMAT, SCENE_VERSION, type SceneDoc } from '../three/world';
+import type { AssetLibrary } from './assets';
 import type { Runtime } from './runtime';
 import { ScriptError } from './script';
 
@@ -60,6 +61,8 @@ export interface ProjectDoc {
     startScene: string;
     scenes: string[];
     components: ProjectComponent[];
+    /** the models, textures and audio it uses, by path, e.g. `assets/robot.glb` (see {@link AssetLibrary}) */
+    assets: string[];
     settings: ProjectSettings;
 }
 
@@ -71,6 +74,8 @@ export interface ProjectDoc {
 export interface ProjectSource {
     /** a file's text; rejects if there is none */
     read(path: string): Promise<string>;
+    /** a file's bytes, for assets; rejects if there is none. A source without it can't load assets. */
+    readBytes?(path: string): Promise<Uint8Array>;
 }
 
 /**
@@ -87,21 +92,31 @@ export function fetchSource(base: string | URL): ProjectSource {
             if (!res.ok) throw new Error(`${path}: ${res.status} ${res.statusText}`);
             return res.text();
         },
+        async readBytes(path) {
+            const res = await fetch(new URL(path, root));
+            if (!res.ok) throw new Error(`${path}: ${res.status} ${res.statusText}`);
+            return new Uint8Array(await res.arrayBuffer());
+        },
     };
 }
 
 /**
- * A project held in memory, as file texts by path: tests, examples, a project that hasn't been
- * saved anywhere yet.
+ * A project held in memory, as file texts by path, and assets' bytes by path: tests, examples,
+ * an exported game, a project that hasn't been saved anywhere yet.
  *
  * @category Engine
  */
-export function memorySource(files: Record<string, string>): ProjectSource {
+export function memorySource(files: Record<string, string>, bytes: Record<string, Uint8Array> = {}): ProjectSource {
     return {
         async read(path) {
             const text = files[path];
             if (text === undefined) throw new Error(`${path}: no such file`);
             return text;
+        },
+        async readBytes(path) {
+            const data = bytes[path];
+            if (data === undefined) throw new Error(`${path}: no such file`);
+            return data;
         },
     };
 }
@@ -124,6 +139,7 @@ export function parseProject(text: string): ProjectDoc {
         ...doc,
         scenes: doc.scenes ?? [],
         components: doc.components ?? [],
+        assets: doc.assets ?? [],
         settings: { ...defaultSettings(), ...doc.settings },
     };
 }
@@ -155,18 +171,32 @@ export interface LoadedProject {
     scene: string;
     /** scripts that didn't compile; their components stay in the scene, but don't run */
     errors: ScriptError[];
+    /** listed assets that couldn't be read, with why; components that use them show nothing */
+    missing: { path: string; message: string }[];
 }
 
 /**
- * Loads a project into a runtime: reads `project.json`, compiles and defines every component it
- * lists, applies its settings, and loads its start scene (or `options.scene`). A script that
- * doesn't compile doesn't stop the rest: it's listed in `errors`.
+ * Loads a project into a runtime: reads `project.json`, reads its assets into
+ * {@link Runtime.assets}, compiles and defines every component it lists, applies its settings,
+ * and loads its start scene (or `options.scene`). A script that doesn't compile doesn't stop the
+ * rest: it's listed in `errors`; neither does an asset that can't be read (`missing`).
  *
  * @category Engine
  */
 export async function loadProject(runtime: Runtime, source: ProjectSource, options: { scene?: string } = {}): Promise<LoadedProject> {
     const doc = parseProject(await source.read('project.json'));
     const errors: ScriptError[] = [];
+    const missing: LoadedProject['missing'] = [];
+    runtime.assets.clear();
+
+    await Promise.all(doc.assets.map(async (path) => {
+        try {
+            if (!source.readBytes) throw new Error('this project source cannot read assets');
+            runtime.assets.set(path, await source.readBytes(path));
+        } catch (error) {
+            missing.push({ path, message: error instanceof Error ? error.message : String(error) });
+        }
+    }));
 
     await Promise.all(doc.components.map(async (c) => {
         try {
@@ -179,7 +209,7 @@ export async function loadProject(runtime: Runtime, source: ProjectSource, optio
     applySettings(runtime, doc.settings);
     const scene = options.scene ?? doc.startScene;
     await loadScene(runtime, source, scene);
-    return { doc, source, scene, errors };
+    return { doc, source, scene, errors, missing };
 }
 
 /**
@@ -224,6 +254,7 @@ export function newProject(name: string): Record<string, string> {
         startScene: 'scenes/main.scene.json',
         scenes: ['scenes/main.scene.json'],
         components: [{ name: 'Spin', file: 'components/Spin.js' }],
+        assets: [],
         settings: {
             ...defaultSettings(),
             input: {
