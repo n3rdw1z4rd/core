@@ -125,7 +125,7 @@ const IMPORT = '\u0000import';
 const fileName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
 function assetControl(name: string, def: FieldDef, json: unknown, commit: (json: unknown) => void, assets: AssetChoices, lock: (n: Node) => Node): FieldControl {
-    const accept = (def as FieldDef & { accept?: readonly string[] }).accept;
+    const accept = def.accept;
     const choices = (current: string): Choice[] => {
         const list = assets.list(accept);
         const out: Choice[] = [{ value: '', label: '(none)' }, ...list.map((p) => ({ value: p, label: fileName(p) }))];

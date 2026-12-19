@@ -201,6 +201,67 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
         ];
     };
 
+    /* ── prefabs ───────────────────────────────────────────────── */
+
+    const savePrefab = async (uuid: string) => {
+        const e = session.entity(uuid);
+        if (!e) return;
+        let value = e.name || 'Prefab';
+        for (;;) {
+            const r = await promptBox('Save as prefab', {
+                message: 'The entity and everything under it, to place copies with Add → Prefab, or spawn them from scripts (ctx.runtime.spawn).',
+                fields: [{ name: 'name', label: 'Name', value, required: true }],
+                ok: 'Save',
+            });
+            if (!r) return;
+            value = String(r.name).trim();
+            const bad = session.checkPrefabName(value);
+            if (bad) {
+                await alertBox("Can't use that name", bad);
+                continue;
+            }
+            if (session.prefabs().includes(value)) {
+                const answer = await ask(`Replace ${value}?`, `The project already has a prefab called ${value}. Copies already placed won't change.`, [
+                    { label: 'Cancel', value: 'cancel' },
+                    { label: 'Replace', value: 'replace', primary: true },
+                ]);
+                if (answer !== 'replace') continue;
+            }
+            break;
+        }
+        session.savePrefab(uuid, value);
+        say(`Saved ${value} as a prefab: it's saved with the project`);
+    };
+
+    const placePrefab = (name: string) => {
+        session.history.seal();
+        session.placePrefab(name, targetPosition());
+        session.history.seal();
+    };
+
+    const prefabsMenu = (): MenuEntry[] => {
+        const names = session.prefabs();
+        return names.length
+            ? names.map((name): MenuEntry => ({
+                label: name,
+                items: [
+                    { label: 'Place in scene', onSelect: guard(() => placePrefab(name)), disabled: session.mode.get() === 'play' },
+                    { label: 'Delete…', onSelect: guard(async () => {
+                        const answer = await ask(`Delete ${name}?`, 'Copies already placed stay. Its file is left where it is.', [
+                            { label: 'Cancel', value: 'cancel' },
+                            { label: 'Delete', value: 'delete', danger: true },
+                        ]);
+                        if (answer !== 'delete') return;
+                        session.deletePrefab(name);
+                        say(`Deleted the prefab ${name}`);
+                    }) },
+                ],
+            }))
+            : [{ note: 'No prefabs: use Save as prefab… in an entity\'s menu' }];
+    };
+
+    inspector.onSavePrefab = (uuid) => guard(() => savePrefab(uuid))();
+
     inspector.onImportAsset = async (accept) => (await importFiles(await pickFiles(accept, false)))[0] ?? null;
 
     // drop files anywhere on the editor to import them; a dropped model is also added to the scene
@@ -448,6 +509,7 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
             'separator',
             { label: 'Components', items: componentsMenu, disabled: !has },
             { label: 'Assets', items: assetsMenu, disabled: !has },
+            { label: 'Prefabs', items: prefabsMenu, disabled: !has },
             { label: 'Export game…', title: folders ? 'A folder that runs on its own: open its index.html, or put it on a web host' : 'A zip that runs on its own: unzip it and open index.html, or put it on a web host', onSelect: guard(exportProject), disabled: !has || !options.player || (folders && !canOpenFolders()) },
             { label: 'Project settings…', onSelect: () => settings('general'), disabled: !has },
             { label: 'Settings…', shortcut: 'Ctrl+,', onSelect: () => settings('editor') },
@@ -470,6 +532,9 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
             'separator',
             entry('camera'),
             'separator',
+            { label: 'Prefab', items: () => session.prefabs().length
+                ? session.prefabs().map((n): MenuEntry => ({ label: n, onSelect: guard(() => placePrefab(n)) }))
+                : [{ note: 'No prefabs yet' }] },
             { label: 'Model', items: () => [
                 ...session.assets().filter((p) => assetKind(p) === 'model').map((p): MenuEntry => ({ label: p.slice(p.lastIndexOf('/') + 1), onSelect: guard(() => addModel(p)) })),
                 ...(session.assets().some((p) => assetKind(p) === 'model') ? ['separator' as const] : []),
@@ -625,6 +690,8 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
             guard(fn)();
         };
         if (mod(e) && k === 's') return run(save);
+        // the script editor's graph view has its own shortcuts (Delete, undo…)
+        if ((e.target as Element | null)?.closest?.('.editor-script')) return;
         if (mod(e) && e.key === ',') return run(() => settings('editor'));
         if (mod(e) && k === 'z') return run(() => (e.shiftKey ? session.redo() : session.undo()));
         if (mod(e) && k === 'y') return run(() => session.redo());

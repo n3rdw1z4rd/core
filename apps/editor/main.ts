@@ -1,4 +1,6 @@
 import { createEditor } from "@n3rdw1z4rd/core/editor";
+// the script editor's graph view
+import "@n3rdw1z4rd/core/css/node-graph.css";
 import { InputActionMap, desktop } from "@n3rdw1z4rd/core";
 
 declare const __EDITOR_BUILD__: string;

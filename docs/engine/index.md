@@ -92,6 +92,20 @@ Fields use the same field types as any component schema, except that `animate` i
 
 A script can't import other modules: three.js math comes in as `ctx.three`. Scripts run with the page's privileges, so only run projects you trust.
 
+### Scripts as graphs
+
+The editor can show a script as a node graph (see [Code or graph](/engine/editor#code-or-graph)). The conversions are in the engine:
+
+```ts
+import { codeToGraph, graphToScript, graphOfScript, visualNodes } from "@n3rdw1z4rd/core/engine";
+
+const graph = codeToGraph(source, ["jump"]);  // throws a GraphConversionError (with its line) for code it can't show
+const script = graphToScript(graph);          // the code, with the graph kept in a comment at its end
+const { graph: again, edited } = graphOfScript(script); // the kept graph, unless the code was edited since
+```
+
+`visualNodes(actions)` are the graph's node types, for a node graph editor. They don't run: a graph becomes code, and the code runs.
+
 ## Projects
 
 A project is a folder:
@@ -101,6 +115,7 @@ project.json             name, start scene, scenes, components, assets, settings
 scenes/main.scene.json   a scene (World.serialize())
 components/Spin.js       a script component
 assets/robot.glb         an asset: a model, texture or sound
+prefabs/Tree.prefab.json a prefab
 ```
 
 `loadProject(runtime, source)` reads `project.json`, reads its assets, compiles its scripts, applies its settings (background, fog, input actions) and loads the start scene. A script that doesn't compile is listed in `errors`; its components stay in the scene, as saved, but don't run. An asset that can't be read is listed in `missing`; components that use it show nothing.
@@ -118,6 +133,19 @@ runtime.assets.paths("model");                   // the models; also "texture", 
 ```
 
 A `.gltf` finds its `.bin` and textures among the assets, relative to itself, so import them together.
+
+### Prefabs
+
+A prefab is an entity and everything under it, saved so copies can be placed in scenes or made while the game runs. `project.json` lists them; while the project runs they're in `runtime.prefabs`, by name.
+
+```js
+// in a script component: a tree where the player stands
+export function update(entity, self, ctx) {
+    if (ctx.input?.isActionJustPressed("plant")) ctx.runtime.spawn("Tree", { position: entity.position });
+}
+```
+
+`runtime.spawn(name, { position, rotation, scale, parent, name })` makes a copy with new ids (`entity` fields inside it point at the copy's own entities) and returns its root. `makePrefab(world, entity, name)` makes one; its root sits at the origin, so copies go where they're put. Copies aren't linked to the prefab: changing the prefab doesn't change copies already made. In the editor, copies spawned while playing go when you press Stop, like the rest of the game.
 
 ## The player
 

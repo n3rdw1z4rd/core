@@ -18,6 +18,7 @@ export * from './fields';
 export * from './history';
 export * from './inspector';
 export * from './script-panel';
+export { GraphView } from './graph-view';
 export * from './session';
 export * from './settings';
 export * from './store';

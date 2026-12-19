@@ -2,6 +2,7 @@ import { MathUtils, Object3D } from 'three';
 import { defineBuiltins } from '../engine/builtins';
 import type { RunMode } from '../engine/kinds';
 import { applySettings, loadProject, newProject, parseProject, type ProjectDoc } from '../engine/project';
+import { makePrefab, prefabCopy, prefabPath, type PrefabDoc } from '../engine/prefabs';
 import { Runtime } from '../engine/runtime';
 import { compileScript, SCRIPT_TEMPLATE, ScriptError } from '../engine/script';
 import type { InputActionMap } from '../input/input-action-map';
@@ -75,6 +76,8 @@ export class EditorSession {
     readonly kindsVersion = new Signal(0);
     /** bumped when an asset is imported, replaced or deleted */
     readonly assetsVersion = new Signal(0);
+    /** bumped when a prefab is saved or deleted */
+    readonly prefabsVersion = new Signal(0);
 
     /** script sources as last edited, which may not compile; saved with the project */
     private readonly drafts = new Map<string, string>();
@@ -82,6 +85,8 @@ export class EditorSession {
     private readonly scriptsChanged = new Set<string>();
     /** assets imported or replaced since the last save: written by Save */
     private readonly assetsChanged = new Set<string>();
+    /** prefabs saved since the last save, by name: written by Save */
+    private readonly prefabsChanged = new Set<string>();
 
     private snapshot: SceneDoc | null = null;
     /** the history's head when last saved or opened; dirty while it's another */
@@ -156,6 +161,10 @@ export class EditorSession {
             const asset = this.assetsChanged.has(path) ? this.runtime.assets.get(path) : undefined;
             if (asset) await p.store.writeBytes(path, asset.bytes);
         }
+        for (const name of this.prefabsChanged) {
+            const prefab = this.runtime.prefabs.get(name);
+            if (prefab) await p.store.write(prefabPath(name), JSON.stringify(prefab, null, 4));
+        }
         await p.store.write('project.json', JSON.stringify(p.doc, null, 4));
         await p.store.write(p.scene, JSON.stringify(this.world.serialize(), null, 4));
         this.markSaved();
@@ -178,6 +187,7 @@ export class EditorSession {
             const asset = this.runtime.assets.get(path);
             if (asset) await store.writeBytes(path, asset.bytes);
         }
+        for (const prefab of this.runtime.prefabs.values()) await store.write(prefabPath(prefab.name), JSON.stringify(prefab, null, 4));
         await store.write(p.scene, JSON.stringify(this.world.serialize(), null, 4));
         await store.write('project.json', JSON.stringify(doc, null, 4));
         this.project.set({ doc, store, scene: p.scene });
@@ -197,6 +207,7 @@ export class EditorSession {
         for (const path of p.doc.scenes) files[path] = path === p.scene ? JSON.stringify(scene) : await p.store.read(path);
         if (!(p.scene in files)) files[p.scene] = JSON.stringify(scene);
         for (const c of p.doc.components) files[c.file] = await this.scriptSource(c.name);
+        for (const prefab of this.runtime.prefabs.values()) files[prefabPath(prefab.name)] = JSON.stringify(prefab);
         files['project.json'] = JSON.stringify(p.doc);
         return files;
     }
@@ -235,11 +246,87 @@ export class EditorSession {
         this.settingsChanged = false;
         this.scriptsChanged.clear();
         this.assetsChanged.clear();
+        this.prefabsChanged.clear();
         this.updateDirty();
     }
 
     private updateDirty(): void {
-        this.dirty.set(this.settingsChanged || this.scriptsChanged.size > 0 || this.assetsChanged.size > 0 || this.history.head !== this.savedHead);
+        this.dirty.set(this.settingsChanged || this.scriptsChanged.size > 0 || this.assetsChanged.size > 0 || this.prefabsChanged.size > 0 || this.history.head !== this.savedHead);
+    }
+
+    /* ── prefabs ───────────────────────────────────────────────── */
+
+    /** The project's prefabs, by name, sorted. */
+    prefabs(): string[] {
+        return [...this.runtime.prefabs.keys()].sort((a, b) => a.localeCompare(b));
+    }
+
+    /** Why `name` can't be a prefab's name (it's a file name), or null if it can. */
+    checkPrefabName(name: string): string | null {
+        if (!name.trim()) return 'A prefab needs a name.';
+        if (/[\\/:*?"<>|\x00-\x1f]/.test(name)) return 'A prefab\'s name is a file name: no \\ / : * ? " < > |.';
+        return null;
+    }
+
+    /**
+     * Saves an entity and everything under it as a prefab called `name`, or replaces the prefab of
+     * that name. Copies already placed don't change. Not undoable. Saved with Save.
+     */
+    savePrefab(uuid: string, name: string): PrefabDoc {
+        const p = this.project.get();
+        if (!p) throw new Error('no project is open');
+        const bad = this.checkPrefabName(name);
+        if (bad) throw new Error(bad);
+        const prefab = makePrefab(this.world, this.need(uuid), name);
+        const path = prefabPath(name);
+        if (!p.doc.prefabs.includes(path)) {
+            this.project.set({ ...p, doc: { ...p.doc, prefabs: [...p.doc.prefabs, path] } });
+            this.settingsChanged = true; // project.json lists it
+        }
+        this.runtime.prefabs.set(name, prefab);
+        this.prefabsChanged.add(name);
+        this.updateDirty();
+        this.prefabsVersion.set(this.prefabsVersion.get() + 1);
+        return prefab;
+    }
+
+    /** Takes a prefab out of the project; copies placed stay. Its file is left where it was. Not undoable. */
+    deletePrefab(name: string): void {
+        const p = this.project.get();
+        if (!p || !this.runtime.prefabs.has(name)) return;
+        const path = prefabPath(name);
+        this.project.set({ ...p, doc: { ...p.doc, prefabs: p.doc.prefabs.filter((x) => x !== path) } });
+        this.runtime.prefabs.delete(name);
+        this.prefabsChanged.delete(name);
+        this.settingsChanged = true;
+        this.updateDirty();
+        this.prefabsVersion.set(this.prefabsVersion.get() + 1);
+    }
+
+    /** Places a copy of a prefab at `position` (one undoable edit), selects it, and returns its uuid. */
+    placePrefab(name: string, position: Vec3 = [0, 0, 0]): string {
+        const prefab = this.runtime.prefabs.get(name);
+        if (!prefab) throw new Error(`no prefab called ${name}`);
+        const copies = this.withNewIds(prefabCopy(prefab, { position }));
+        this.addEntities(copies, null, `Add ${name}`);
+        return copies[0].uuid;
+    }
+
+    /** Entity docs with fresh uuids, their parents and the `entity` fields inside the set remapped. */
+    private withNewIds(docs: EntityDoc[]): EntityDoc[] {
+        const ids = new Map(docs.map((d) => [d.uuid, MathUtils.generateUUID()]));
+        return docs.map((d) => {
+            const copy: EntityDoc = structuredClone(d);
+            copy.uuid = ids.get(d.uuid)!;
+            copy.parent = d.parent !== null && ids.has(d.parent) ? ids.get(d.parent)! : null;
+            for (const [name, data] of Object.entries(copy.components)) {
+                const fields = this.world.registry.get(name)?.schema.fields ?? {};
+                for (const [key, def] of Object.entries(fields)) {
+                    if (def.type === 'entity' && typeof data[key] === 'string' && ids.has(data[key] as string)) data[key] = ids.get(data[key] as string);
+                }
+            }
+            return copy;
+        });
     }
 
     /* ── assets ────────────────────────────────────────────────── */
@@ -598,20 +685,7 @@ export class EditorSession {
     /** Copies an entity (and what's under it) next to it, with new uuids, and selects the copy. */
     duplicate(uuid: string): string {
         const e = this.need(uuid);
-        const docs = this.world.serializeEntities([e]);
-        const ids = new Map(docs.map((d) => [d.uuid, MathUtils.generateUUID()]));
-        const copies = docs.map((d) => {
-            const copy: EntityDoc = structuredClone(d);
-            copy.uuid = ids.get(d.uuid)!;
-            copy.parent = d.parent !== null && ids.has(d.parent) ? ids.get(d.parent)! : null;
-            for (const [name, data] of Object.entries(copy.components)) {
-                const fields = this.world.registry.get(name)?.schema.fields ?? {};
-                for (const [key, def] of Object.entries(fields)) {
-                    if (def.type === 'entity' && typeof data[key] === 'string' && ids.has(data[key] as string)) data[key] = ids.get(data[key] as string);
-                }
-            }
-            return copy;
-        });
+        const copies = this.withNewIds(this.world.serializeEntities([e]));
         if (copies[0]) copies[0].name = `${e.name || 'Entity'} copy`;
         this.addEntities(copies, this.world.parentOf(e)?.uuid ?? null, `Duplicate ${e.name || 'entity'}`);
         return copies[0].uuid;

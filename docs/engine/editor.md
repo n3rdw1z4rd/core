@@ -70,6 +70,18 @@ A script component is a small JavaScript module (see [script components](/engine
 
 Esc closes the script editor.
 
+### Code or graph
+
+**Code | Graph** in the script editor's header shows the same script either as code or as a node graph, for writing components without writing code. It's one script either way: each change in the graph is turned into its code, compiled and running as you go, and switching to Code shows the code it made, which is a good way to learn what the nodes do.
+
+- **Nodes:** values, the component's fields (each one a setting in the inspector), time, input (pick one of the project's input actions: pressed, held, let go, how far), the entity's position, rotation or scale, maths and logic. **Change transform** and **Change field** nodes are what the component does each frame, top to bottom.
+- **Adding nodes:** double-click or right-click empty space, or press <kbd>A</kbd> while the graph has the focus. Drag from a pin to wire it. A node switched off (its power button, or <kbd>M</kbd>) is left out of the code.
+- **Keys:** the graph's own (Delete, undo, <kbd>F</kbd> to frame it) work while you're in it; elsewhere the editor's shortcuts work as usual.
+- **Kept graph:** a script made in the graph keeps its graph in a comment at its end (the code view doesn't show it), so switching back finds the nodes where you left them.
+- **Code by hand:** code written or edited by hand opens as a graph if the graph can show it: fields, the entity's position, rotation and scale, time, input, maths and `if`. If it uses more (a loop, a helper function, another hook such as `start`), the editor says what it can't show and keeps the code; if the script had a kept graph, you can go back to it instead, losing the code's changes since then.
+
+The starter components (Spin, and **New component…**) are written so they open as graphs. Built-in components (Mesh, Light, Camera, Model, Audio) are part of the engine, not scripts, so they open in neither view.
+
 ## Assets
 
 Models, textures and sounds are the project's assets, kept in its `assets/` folder.
@@ -83,6 +95,17 @@ Models, textures and sounds are the project's assets, kept in its `assets/` fold
 
 Sounds only play in play mode, so the editor is quiet while you work.
 
+## Prefabs
+
+A prefab is an entity and everything under it, kept to place again or to spawn from scripts (`ctx.runtime.spawn("Tree")`, see [prefabs](/engine/#prefabs)).
+
+- **Saving:** **Save as prefab…** in the inspector's **Entity** menu. Its name is a file name (`prefabs/<name>.prefab.json`); saving over a prefab of the same name replaces it, after asking.
+- **Placing:** **Add → Prefab** puts a copy in front of the camera, as one undoable step. **Project → Prefabs** lists them, each with **Place in scene** and **Delete…**.
+- **Copies aren't linked:** changing or replacing a prefab doesn't change copies already placed.
+- Prefabs are saved with the project, and exported games include them.
+
+The **Entity** menu also has **Duplicate** (Ctrl+D) and **Delete**.
+
 ## Exporting a game
 
 **Project → Export game…** makes a game that runs on its own, without the editor: a small static site.
@@ -90,7 +113,7 @@ Sounds only play in play mode, so the editor is quiet while you work.
 ```
 index.html   the page: the game, full size
 player.js    the engine and three.js, prebuilt
-game.js      the project: project.json, scenes, scripts, assets
+game.js      the project: project.json, scenes, scripts, prefabs, assets
 ```
 
 - **On the web,** it downloads as a zip. **In the desktop app,** it asks where, and makes a folder there.
@@ -126,4 +149,4 @@ import { createEditor } from "@n3rdw1z4rd/core/editor";
 const editor = createEditor(document.getElementById("app")!);
 ```
 
-The page should give the element a size (e.g. the whole window). `editor.session` is the open project, its undo history, the selection and the mode; `editor.viewport` is the view and its camera.
+The page should give the element a size (e.g. the whole window). The script editor's graph view is core's node graph editor, whose styles the page loads: `import "@n3rdw1z4rd/core/css/node-graph.css"` (or a `<link>` to it). `editor.session` is the open project, its undo history, the selection and the mode; `editor.viewport` is the view and its camera.

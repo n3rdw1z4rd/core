@@ -4,6 +4,7 @@ import { key } from '../input/bindings';
 import { SCENE_FORMAT, SCENE_VERSION, type SceneDoc } from '../three/world';
 import type { AssetLibrary } from './assets';
 import type { Runtime } from './runtime';
+import { parsePrefab } from './prefabs';
 import { ScriptError } from './script';
 
 /** @category Engine */
@@ -63,6 +64,8 @@ export interface ProjectDoc {
     components: ProjectComponent[];
     /** the models, textures and audio it uses, by path, e.g. `assets/robot.glb` (see {@link AssetLibrary}) */
     assets: string[];
+    /** its prefabs, by path, e.g. `prefabs/Tree.prefab.json` */
+    prefabs: string[];
     settings: ProjectSettings;
 }
 
@@ -140,6 +143,7 @@ export function parseProject(text: string): ProjectDoc {
         scenes: doc.scenes ?? [],
         components: doc.components ?? [],
         assets: doc.assets ?? [],
+        prefabs: doc.prefabs ?? [],
         settings: { ...defaultSettings(), ...doc.settings },
     };
 }
@@ -171,7 +175,7 @@ export interface LoadedProject {
     scene: string;
     /** scripts that didn't compile; their components stay in the scene, but don't run */
     errors: ScriptError[];
-    /** listed assets that couldn't be read, with why; components that use them show nothing */
+    /** listed assets and prefabs that couldn't be read, with why; components that use them show nothing */
     missing: { path: string; message: string }[];
 }
 
@@ -188,11 +192,21 @@ export async function loadProject(runtime: Runtime, source: ProjectSource, optio
     const errors: ScriptError[] = [];
     const missing: LoadedProject['missing'] = [];
     runtime.assets.clear();
+    runtime.prefabs.clear();
 
     await Promise.all(doc.assets.map(async (path) => {
         try {
             if (!source.readBytes) throw new Error('this project source cannot read assets');
             runtime.assets.set(path, await source.readBytes(path));
+        } catch (error) {
+            missing.push({ path, message: error instanceof Error ? error.message : String(error) });
+        }
+    }));
+
+    await Promise.all(doc.prefabs.map(async (path) => {
+        try {
+            const prefab = parsePrefab(await source.read(path));
+            runtime.prefabs.set(prefab.name, prefab);
         } catch (error) {
             missing.push({ path, message: error instanceof Error ? error.message : String(error) });
         }
@@ -233,7 +247,10 @@ export const fields = {
 };
 
 export function update(entity, self, ctx) {
-    entity.rotation[self.axis] += self.speed * ctx.dt;
+    const turn = self.speed * ctx.dt;
+    if (self.axis === 'x') entity.rotation.x += turn;
+    if (self.axis === 'y') entity.rotation.y += turn;
+    if (self.axis === 'z') entity.rotation.z += turn;
 }
 `;
 
@@ -255,6 +272,7 @@ export function newProject(name: string): Record<string, string> {
         scenes: ['scenes/main.scene.json'],
         components: [{ name: 'Spin', file: 'components/Spin.js' }],
         assets: [],
+        prefabs: [],
         settings: {
             ...defaultSettings(),
             input: {
