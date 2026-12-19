@@ -8,9 +8,13 @@ async function mount(): Promise<{ editor: Editor; host: HTMLElement; done: () =>
     const host = document.createElement('div');
     host.style.cssText = 'position:fixed;inset:0;width:1000px;height:640px';
     document.body.append(host);
-    const editor = createEditor(host);
+    // (given as the project to open at start, so the editor doesn't open its last one, or the
+    // sample, after the test has begun)
+    const store = memoryStore(newProject('Test'), 'Test');
+    const editor = createEditor(host, { project: store });
     editor.viewport.stop(); // tests step frames themselves
-    await editor.open(memoryStore(newProject('Test'), 'Test'));
+    for (let i = 0; i < 500 && editor.session.project.get()?.store !== store; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.ok(editor.session.project.get()?.store === store, 'the test project opened');
     return { editor, host, done: () => { editor.dispose(); host.remove(); } };
 }
 const frame = () => new Promise((r) => requestAnimationFrame(() => r(undefined)));
@@ -142,6 +146,51 @@ export const editorTests: TestSuite = {
             }
         } finally {
             done();
+        }
+    },
+
+    async 'script editor: Code | Graph shows a script as a node graph, and graph edits become its code'() {
+        // (the test page may have no localStorage: the view is then not remembered)
+        const forget = () => { try { localStorage.removeItem('core-editor-script-view'); } catch { /* none */ } };
+        forget();
+        const { editor, host, done } = await mount();
+        const until = async (what: string, ok: () => unknown) => {
+            for (let i = 0; i < 200 && !ok(); i++) await new Promise((r) => setTimeout(r, 20));
+            assert.ok(ok(), what);
+        };
+        try {
+            const scripts = editor.scripts;
+            await scripts.open('Spin');
+            assert.equal(scripts.view.get(), 'code');
+            await scripts.setView('graph');
+            await until('the graph shows', () => host.querySelectorAll('.editor-graph .gnode').length > 0);
+            assert.equal(host.querySelector<HTMLElement>('.editor-script-code')!.hidden, true);
+            const titles = [...host.querySelectorAll('.editor-graph .gnode')].map((n) => n.querySelector('header, .gnode-head')?.textContent ?? n.textContent ?? '');
+            assert.ok(titles.some((t) => t.includes('Number field')) && titles.filter((t) => t.includes('Change transform')).length === 3, titles.join(' | '));
+
+            // the graph's keys only while it has the focus: A in the viewport doesn't open its node menu
+            host.querySelector('.editor-canvas')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+            assert.equal(document.querySelectorAll('.node-menu:not([hidden])').length, 0);
+
+            // a change in the graph: Spin's speed defaults to 3, compiled and running
+            const field = [...host.querySelectorAll('.editor-graph .gnode')].find((n) => n.textContent?.includes('Number field'))!;
+            const input = field.querySelectorAll<HTMLInputElement>('input')[1];
+            input.value = '3';
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+            scripts.flush();
+            const s = editor.session;
+            await until('the graph edit is compiled and running', () => /speed: \{ type: 'number', default: 3/.test(s.runtime.kind('Spin')?.source ?? ''));
+            const source = await s.scriptSource('Spin');
+            assert.ok(source.includes('/* @graph '), 'the graph is kept in the script');
+
+            // the code view shows the code without the kept graph
+            await scripts.setView('code');
+            const shown = host.querySelector('.cm-content')!.textContent ?? '';
+            assert.ok(shown.includes('default: 3') && !shown.includes('@graph'), shown);
+        } finally {
+            done();
+            forget();
         }
     },
 

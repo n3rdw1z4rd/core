@@ -171,6 +171,24 @@ export function joinScript(code: string, graph: GraphDoc): string {
     return `${clean}\n${MARK}${hash(clean)} ${JSON.stringify(graph).replace(/\*\//g, '*\\/')}${END}\n`;
 }
 
+/**
+ * Code edited by hand, with the graph kept at the end of `from` (the script it was edited from)
+ * put back after it: the graph isn't lost, and {@link splitScript} sees that the code no longer
+ * matches it (unless the code is back as the graph made it).
+ *
+ * @category Engine
+ */
+export function keepGraph(code: string, from: string): string {
+    const at = from.lastIndexOf(MARK);
+    if (at < 0 || !from.trimEnd().endsWith(END)) return code;
+    return `${code.replace(/\s+$/, '\n')}\n${from.slice(at).trimEnd()}\n`;
+}
+
+/** The input actions a graph's Input nodes use. @category Engine */
+export function graphActions(graph: GraphDoc): string[] {
+    return [...new Set(graph.nodes.filter((n) => n.type === 'game/input').map((n) => String(n.values.action ?? '')).filter(Boolean))];
+}
+
 /* ── graph → code ──────────────────────────────────────────────── */
 
 /** precedence: higher binds tighter (as in JavaScript) */
@@ -202,7 +220,7 @@ export function graphToCode(graph: GraphDoc): string {
     const fields: string[] = [];
     const seen = new Set<string>();
     for (const n of [...nodes].sort(byPlace)) {
-        if (!n.type.startsWith('field/')) continue;
+        if (!n.type.startsWith('field/') || n.disabled) continue;
         const name = String(n.values.name ?? '').trim();
         if (!IDENT.test(name)) throw new Error(`"${name}" can't be a field's name: use letters, digits and _, not starting with a digit`);
         if (name === 'animate') throw new Error('"animate" is the runtime\'s own field: pick another name');
@@ -229,8 +247,9 @@ export function graphToCode(graph: GraphDoc): string {
     let counter = 0;
 
     const value = (node: GraphNode, port: string): Expr => {
+        // (a disabled node is left out: what it fed is as if unwired)
         const link = linkInto(graph, node.id, port);
-        if (link) return output(link.from.node, link.from.port);
+        if (link && !getNode(graph, link.from.node)?.disabled) return output(link.from.node, link.from.port);
         const v = node.values[port] ?? registry.get(node.type)?.inputs.find((i) => i.name === port)?.default;
         if (typeof v === 'boolean') return { code: String(v), prec: PREC.atom };
         if (typeof v === 'string') return { code: quote(v), prec: PREC.atom };
@@ -319,7 +338,7 @@ export function graphToCode(graph: GraphDoc): string {
 
     const assign = (mode: unknown) => (mode === 'set to' ? '=' : mode === 'subtract' ? '-=' : mode === 'multiply by' ? '*=' : '+=');
     const statements: string[] = [];
-    for (const n of [...nodes].filter((x) => x.type.startsWith('do/')).sort(byPlace)) {
+    for (const n of [...nodes].filter((x) => x.type.startsWith('do/') && !x.disabled).sort(byPlace)) {
         let target: string;
         if (n.type === 'do/transform') {
             target = `entity.${PARTS.includes(n.values.part as any) ? n.values.part : 'rotation'}.${AXES.includes(n.values.axis as any) ? n.values.axis : 'y'}`;

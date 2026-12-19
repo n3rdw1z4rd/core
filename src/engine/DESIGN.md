@@ -77,32 +77,35 @@ The runtime treats all three the same: a name, a schema of fields, and hooks
    The project stores the source. The engine compiles it at load from a `data:` URL, using
    core's `graph/script.ts` (its `hooks` support exists for this), so exported games need no
    build step.
-3. **Graph components** (shelved, see below): the same interface, written as a node graph.
+3. **The graph view of a script** (milestone 5): not a third kind, but another way to see and
+   edit a script component (see below).
 
 Components are created in the editor and saved with the project. Scripts run with the page's
 privileges, which is fine for your own projects.
 
-### Visual programming: shelved
+### Visual programming: the graph view
 
-**Shelved after milestone 4,** and it may or may not come back. If it does, this is where it
-stood:
+Brought back for milestone 5 in a smaller form than first planned: no separate graph
+component, but a **Code | Graph** toggle in the script editor. A graph is another way to write a
+script, for those who don't write code, and switching views shows the code it makes.
 
+- **Graph → code** always works (`graphToCode`): fields from the field nodes, and an `update`
+  that does the action nodes (Change transform, Change field) top to bottom, each under its
+  `when` input. The graph doesn't run itself: core's evaluator isn't used, the code is.
+- **The graph is kept** in a comment at the end of the script, with a hash of the code it made
+  (`joinScript`, `splitScript`): if the code is still that code, switching back shows the graph
+  exactly as it was.
+- **Code → graph** works for a subset (`codeToGraph`): `description`, literal `fields`, and an
+  `update` of `const`s, `if`/`else` and assignments to the transform or the fields, from
+  expressions over fields, `ctx.dt`/`ctx.time`, input actions, maths, comparisons and logic.
+  Anything else is refused with its line, and the editor keeps the code (or goes back to the
+  kept graph, if asked).
+- **Dataflow only:** no events or execution wires. In an ECS, a component's data is its state;
+  "pressed this frame" is a value from the Input node.
+- **Built-in components** are TypeScript in the engine, not scripts, so they have no graph.
 
-Graph components use core's dataflow evaluator (lazy, memoized, re-run per frame for animated
-nodes). There are no events and no execution wires: in an ECS, a component's data is its state.
-Each frame a graph component reads, and then writes:
-
-- **Reads:** time and `dt`, its own fields, other components on the entity, input actions.
-- **Writes:** its own fields, the transform, other components.
-
-Things that would be events elsewhere are data:
-
-- **Input:** "pressed this frame" values from the input map.
-- **Collisions:** a component that lists contacts.
-- **Spawning and removing:** output nodes that act when their input is true.
-
-Open choice for milestone 5: whether a graph compiles to a script module (one way to run
-components, and the generated code can be shown) or is evaluated directly.
+Later, maybe: nodes for other components on the entity, spawning prefabs and removing entities,
+a library of ready-made components, and an interactive tutorial that walks through making one.
 
 ### Projects
 
@@ -186,7 +189,8 @@ game is the player plus the project.
   over half the screen. It lists the entity's components, with fields built from each schema
   using smoke-ui controls, plus add and remove. The camera centres the entity in the other half
   (`EditorCamera`'s insets and `fit`).
-- **Editing a graph component** (shelved): the node graph editor would take that half of the screen.
+- **Editing a script as a graph:** the script editor's Graph view puts core's node graph editor
+  in that half of the screen.
 - **Moving things:** a move/rotate/scale gizmo, probably three's `TransformControls` add-on.
 - **Undo and redo** from the start: every edit is a command, applied through `World` and its
   events.
@@ -292,7 +296,7 @@ Each is its own branch off `main`.
 3. **Writing components:** the script editor (CodeMirror, compiling as you type), and creating,
    editing and deleting script components.
 4. **Export:** the web export (zip on the web, folder on the desktop).
-5. ~~**Graph components.**~~ Shelved (see Visual programming).
+5. **The graph view:** Code | Graph in the script editor (see Visual programming).
 6. **Assets and prefabs:**
    - **6a, assets:** binary files in projects, importing them in the editor, the `Model` and
      `Audio` components, textures on `Mesh`, and assets in exported games.

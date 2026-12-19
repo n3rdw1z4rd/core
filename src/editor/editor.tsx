@@ -690,6 +690,8 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
             guard(fn)();
         };
         if (mod(e) && k === 's') return run(save);
+        // the script editor's graph view has its own shortcuts (Delete, undo…)
+        if ((e.target as Element | null)?.closest?.('.editor-script')) return;
         if (mod(e) && e.key === ',') return run(() => settings('editor'));
         if (mod(e) && k === 'z') return run(() => (e.shiftKey ? session.redo() : session.undo()));
         if (mod(e) && k === 'y') return run(() => session.redo());

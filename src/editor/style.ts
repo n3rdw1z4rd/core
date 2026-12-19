@@ -55,6 +55,19 @@ export const EDITOR_CSS = /* css */ `
 .editor-script-code > .cm-editor { height: 100%; }
 .editor-script-status { padding: 6px 10px; border-top: 1px solid var(--smoke-border); font-size: var(--smoke-font-size-sm); color: var(--smoke-success); white-space: pre-wrap; max-height: 30%; overflow: auto; }
 .editor-script-status.editor-script-error { color: var(--smoke-danger); }
+.editor-script-views { display: flex; border: 1px solid var(--smoke-border); border-radius: var(--smoke-radius-sm); overflow: hidden; }
+.editor-script-views > button {
+    padding: 2px 10px; border: 0; background: transparent; color: var(--smoke-fg-muted); font: inherit; cursor: pointer;
+}
+.editor-script-views > button + button { border-left: 1px solid var(--smoke-border); }
+.editor-script-views > button:hover { color: var(--smoke-fg); }
+.editor-script-views > button[aria-pressed="true"] { background: var(--smoke-accent); color: var(--smoke-bg); }
+.editor-script-code[hidden] { display: none; }
+.editor-graph { flex: 1; min-height: 0; display: flex; position: relative; }
+.editor-graph[hidden] { display: none; }
+.editor-graph > .graph { flex: 1; }
+/* the graph isn't evaluated here (it's turned into code), so there's no result to show under its nodes */
+.editor-graph .gnode-foot { display: none; }
 .editor-inspector-body { padding: var(--smoke-spacing-md); }
 .editor-inspector-head { display: flex; align-items: center; gap: var(--smoke-spacing-sm); margin-bottom: var(--smoke-spacing-md); }
 .editor-name, .editor-text {

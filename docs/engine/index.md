@@ -92,6 +92,20 @@ Fields use the same field types as any component schema, except that `animate` i
 
 A script can't import other modules: three.js math comes in as `ctx.three`. Scripts run with the page's privileges, so only run projects you trust.
 
+### Scripts as graphs
+
+The editor can show a script as a node graph (see [Code or graph](/engine/editor#code-or-graph)). The conversions are in the engine:
+
+```ts
+import { codeToGraph, graphToScript, graphOfScript, visualNodes } from "@n3rdw1z4rd/core/engine";
+
+const graph = codeToGraph(source, ["jump"]);  // throws a GraphConversionError (with its line) for code it can't show
+const script = graphToScript(graph);          // the code, with the graph kept in a comment at its end
+const { graph: again, edited } = graphOfScript(script); // the kept graph, unless the code was edited since
+```
+
+`visualNodes(actions)` are the graph's node types, for a node graph editor. They don't run: a graph becomes code, and the code runs.
+
 ## Projects
 
 A project is a folder:
