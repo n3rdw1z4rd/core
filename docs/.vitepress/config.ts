@@ -92,7 +92,7 @@ export default defineConfig({
         nav: [
             { text: "Guide", link: "/guide/getting-started", activeMatch: "^/(guide|three|engine|graph|smoke-ui|tooling)/" },
             { text: "API", link: "/api/@n3rdw1z4rd/core/", activeMatch: "^/api/" },
-            { text: "Editor", link: "https://n3rdw1z4rd.github.io/core/editor/" },
+            { text: "Core Editor", link: "https://n3rdw1z4rd.github.io/core/editor/" },
             { text: "npm", link: "https://www.npmjs.com/package/@n3rdw1z4rd/core" },
         ],
         sidebar: {

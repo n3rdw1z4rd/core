@@ -1,8 +1,8 @@
-# The editor
+# Core Editor
 
-The game editor is built on the engine: the game runs full size, with a few panels on top. Pick an entity and the inspector slides out over half the screen, while the camera frames the entity in the other half.
+Core Editor, the game editor, is built on the engine: the game runs full size, with a few panels on top. Pick an entity and the inspector slides out over half the screen, while the camera frames the entity in the other half.
 
-**[Open the editor](https://n3rdw1z4rd.github.io/core/editor/)** in your browser: nothing to install. It opens the last project you worked on, or the first time a sample project, kept in memory; **Save as…** keeps it in the browser's storage.
+**[Open Core Editor](https://n3rdw1z4rd.github.io/core/editor/)** in your browser: nothing to install. It opens the last project you worked on, or the first time a sample project, kept in memory; **Save as…** keeps it in the browser's storage.
 
 ::: info Still being built
 This is milestone 2 of the [design](https://github.com/n3rdw1z4rd/core/blob/main/src/engine/DESIGN.md).
