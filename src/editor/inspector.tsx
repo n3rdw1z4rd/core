@@ -49,6 +49,8 @@ export class Inspector {
     onEditScript: ((name: string) => void) | null = null;
     /** called for Add component → New component… on the entity */
     onNewScript: ((uuid: string) => void) | null = null;
+    /** called for the entity menu's Save as prefab… */
+    onSavePrefab: ((uuid: string) => void) | null = null;
     /** called for an asset field's Import…: asks for a file, imports it, returns its path */
     onImportAsset: ((accept: readonly string[] | undefined) => Promise<string | null>) | null = null;
 
@@ -117,6 +119,12 @@ export class Inspector {
             <div className="editor-inspector-head">
                 {name}
                 <Toggle label="Visible" signal={visible} />
+                <Menu label="Entity" align="end" title="Duplicate, save as a prefab, or delete" items={() => [
+                    { label: 'Duplicate', shortcut: 'Ctrl+D', onSelect: () => s.selection.set(s.duplicate(e.uuid)) },
+                    { label: 'Save as prefab…', title: 'Save this entity and what is under it, to place copies or spawn them from scripts', onSelect: () => this.onSavePrefab?.(e.uuid) },
+                    'separator',
+                    { label: 'Delete', shortcut: 'Del', onSelect: () => s.removeEntity(e.uuid) },
+                ]} />
                 <button type="button" className="editor-icon-button" title="Close (Esc); the entity stays selected" onClick={() => this.open.set(false)}>
                     <Icon name="close" />
                 </button>

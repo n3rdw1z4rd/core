@@ -134,6 +134,42 @@ Files the project uses that aren't text it writes itself: models (`.glb`, `.gltf
   entity's position (`positional`) and looping.
 - **Textures:** `Mesh` gets a `texture` field.
 
+### Prefabs
+
+A prefab is an entity and everything under it, saved to `prefabs/<Name>.prefab.json` (its
+`EntityDoc`s, the root first, at the origin). `project.json` lists them (`prefabs: [...]`).
+
+- **In the editor:** **Save as prefab…** on an entity; **Add → Prefab** places a copy in front of
+  the camera.
+- **From a script:** `ctx.runtime.spawn('Tree', { position })` makes a copy while the game runs.
+- **Copies aren't linked** to start with: editing the prefab doesn't change copies already
+  placed. Linked prefabs, with overrides, may come later.
+
+### Unity packages
+
+A `.unitypackage` is a gzipped tar. Each asset is a folder named by its GUID, holding `pathname`
+(its path in the Unity project), `asset` (the file) and `asset.meta`. Reading one needs only the
+browser's `DecompressionStream` and a small tar reader, so there's no new dependency.
+
+What importing one does:
+
+- **Models** (`.fbx`, `.obj`, `.glb`, `.gltf`) and **textures** (`.png`, `.jpg`, `.tga`) become
+  assets, under `assets/<package>/…` with their Unity paths. FBX needs `Model` to read `.fbx`
+  (three's `FBXLoader`); TGA needs `TGALoader` for textures.
+- **Materials** (`.mat`, Unity's YAML) give each model its textures: a material's main texture
+  (`_MainTex`, `_BaseMap` or `_BaseColorMap`) by GUID, and its colour.
+- **Prefabs** (`.prefab`, YAML) become prefabs: their GameObjects and Transforms become entities,
+  and each MeshFilter and MeshRenderer becomes a `Model` showing that mesh with its material's
+  texture. Unity's other components (colliders, scripts, lights…) are skipped and listed.
+- **Units and axes:** Unity is left-handed and Y-up; three.js is right-handed and Y-up, so
+  positions and rotations are mirrored on Z. FBX files are often in centimetres, so Unity's import
+  scale (from the model's `.meta`) is applied.
+- **A preview first:** the editor lists what's in the package (with filters for models, textures
+  and prefabs) and imports the ones you tick, so a big pack doesn't have to come in whole.
+
+Synty packs (the first target) mostly use one atlas texture for a whole pack, shared by FBX models
+and simple prefabs, which suits this well.
+
 ### The player
 
 A prebuilt bundle from `./engine` that loads a project and runs it in `play` mode. An exported
@@ -260,7 +296,9 @@ Each is its own branch off `main`.
 6. **Assets and prefabs:**
    - **6a, assets:** binary files in projects, importing them in the editor, the `Model` and
      `Audio` components, textures on `Mesh`, and assets in exported games.
-   - **6b, prefabs:** saving an entity and its children as a prefab, and placing it in scenes.
+   - **6b, prefabs:** saving an entity and its children as a prefab, placing it in scenes, and
+     spawning it from scripts.
+   - **6c, Unity packages:** importing a `.unitypackage` (see below).
 
 The web demo and the desktop app come with milestone 2: the docs build publishes the editor, and
 the desktop workflow packages it.

@@ -26,6 +26,7 @@ export * from './export';
 export * from './kinds';
 export { audioListener, audioOf, modelAnimations, modelError, modelOf, textureAsset, type AudioComponent, type ModelComponent } from './media';
 export * from './player';
+export * from './prefabs';
 export * from './project';
 export * from './runtime';
 export * from './script';

@@ -17,8 +17,7 @@ import type { Runtime } from './runtime';
  */
 
 /** an `asset` field that takes these file types */
-export const assetField = (accept: readonly string[], label?: string): FieldDef =>
-    ({ type: 'asset', default: '', accept, ...(label ? { label } : {}) }) as FieldDef;
+export const assetField = (accept: readonly string[], label?: string): FieldDef => ({ type: 'asset', default: '', accept, ...(label ? { label } : {}) });
 
 const dirOf = (path: string) => path.slice(0, path.lastIndexOf('/') + 1);
 const bufferOf = (bytes: Uint8Array): ArrayBuffer => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;

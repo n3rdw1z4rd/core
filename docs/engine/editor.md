@@ -83,6 +83,17 @@ Models, textures and sounds are the project's assets, kept in its `assets/` fold
 
 Sounds only play in play mode, so the editor is quiet while you work.
 
+## Prefabs
+
+A prefab is an entity and everything under it, kept to place again or to spawn from scripts (`ctx.runtime.spawn("Tree")`, see [prefabs](/engine/#prefabs)).
+
+- **Saving:** **Save as prefab…** in the inspector's **Entity** menu. Its name is a file name (`prefabs/<name>.prefab.json`); saving over a prefab of the same name replaces it, after asking.
+- **Placing:** **Add → Prefab** puts a copy in front of the camera, as one undoable step. **Project → Prefabs** lists them, each with **Place in scene** and **Delete…**.
+- **Copies aren't linked:** changing or replacing a prefab doesn't change copies already placed.
+- Prefabs are saved with the project, and exported games include them.
+
+The **Entity** menu also has **Duplicate** (Ctrl+D) and **Delete**.
+
 ## Exporting a game
 
 **Project → Export game…** makes a game that runs on its own, without the editor: a small static site.
@@ -90,7 +101,7 @@ Sounds only play in play mode, so the editor is quiet while you work.
 ```
 index.html   the page: the game, full size
 player.js    the engine and three.js, prebuilt
-game.js      the project: project.json, scenes, scripts, assets
+game.js      the project: project.json, scenes, scripts, prefabs, assets
 ```
 
 - **On the web,** it downloads as a zip. **In the desktop app,** it asks where, and makes a folder there.

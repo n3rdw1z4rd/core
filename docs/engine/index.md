@@ -101,6 +101,7 @@ project.json             name, start scene, scenes, components, assets, settings
 scenes/main.scene.json   a scene (World.serialize())
 components/Spin.js       a script component
 assets/robot.glb         an asset: a model, texture or sound
+prefabs/Tree.prefab.json a prefab
 ```
 
 `loadProject(runtime, source)` reads `project.json`, reads its assets, compiles its scripts, applies its settings (background, fog, input actions) and loads the start scene. A script that doesn't compile is listed in `errors`; its components stay in the scene, as saved, but don't run. An asset that can't be read is listed in `missing`; components that use it show nothing.
@@ -118,6 +119,19 @@ runtime.assets.paths("model");                   // the models; also "texture", 
 ```
 
 A `.gltf` finds its `.bin` and textures among the assets, relative to itself, so import them together.
+
+### Prefabs
+
+A prefab is an entity and everything under it, saved so copies can be placed in scenes or made while the game runs. `project.json` lists them; while the project runs they're in `runtime.prefabs`, by name.
+
+```js
+// in a script component: a tree where the player stands
+export function update(entity, self, ctx) {
+    if (ctx.input?.isActionJustPressed("plant")) ctx.runtime.spawn("Tree", { position: entity.position });
+}
+```
+
+`runtime.spawn(name, { position, rotation, scale, parent, name })` makes a copy with new ids (`entity` fields inside it point at the copy's own entities) and returns its root. `makePrefab(world, entity, name)` makes one; its root sits at the origin, so copies go where they're put. Copies aren't linked to the prefab: changing the prefab doesn't change copies already made. In the editor, copies spawned while playing go when you press Stop, like the rest of the game.
 
 ## The player
 

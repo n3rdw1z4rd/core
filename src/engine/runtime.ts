@@ -1,4 +1,5 @@
 import { AssetLibrary } from './assets';
+import { prefabCopy, type PrefabDoc, type SpawnOptions } from './prefabs';
 import { Color, Euler, MathUtils, Quaternion, Vector2, Vector3 } from 'three';
 import type { InputActionMap } from '../input/input-action-map';
 import type { ThreeEntity } from '../three/ecs';
@@ -108,6 +109,8 @@ export class Runtime {
     input: InputActionMap | null;
     /** the project's models, textures and audio, by path (see {@link loadProject}) */
     readonly assets = new AssetLibrary();
+    /** the project's prefabs, by name (see {@link spawn}) */
+    readonly prefabs = new Map<string, PrefabDoc>();
 
     /** seconds per fixed update */
     fixedStep: number;
@@ -331,6 +334,17 @@ export class Runtime {
     }
 
     /** Stops every running component and stops listening to the world. The world is left as it is. */
+    /**
+     * Makes a copy of a prefab while the game runs: its entities, with new ids, placed as
+     * `options` say (default: where the prefab's root is, at the origin). Returns the copy's root.
+     * Throws if the project has no prefab of that name.
+     */
+    spawn(prefab: string, options: SpawnOptions = {}): ThreeEntity {
+        const doc = this.prefabs.get(prefab);
+        if (!doc) throw new Error(`no prefab called ${prefab}`);
+        return this.world.instantiate(prefabCopy(doc, options), { parent: options.parent, newIds: true })[0];
+    }
+
     dispose(): void {
         for (const name of this.kinds.keys()) this.stopKind(name);
         for (const off of this.unsubscribe) off();
