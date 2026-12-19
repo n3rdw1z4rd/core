@@ -52,6 +52,14 @@ export interface CanvasOptions {
     plugins?: readonly NodeBodyPlugin[];
     /** header tints for your node categories, on top of the defaults */
     categoryColors?: Record<string, string>;
+    /**
+     * Where the canvas takes its keyboard shortcuts (Delete, undo, A to add a node, F to fit…)
+     * from: 'page' (the default), keys typed anywhere on the page outside a text field, which
+     * suits a page that is only the graph; or 'focus', only keys typed while the canvas has the
+     * focus (it takes it when clicked), for a graph that shares the page with other things that
+     * have their own shortcuts.
+     */
+    keys?: 'page' | 'focus';
 }
 
 interface NodeView {
@@ -107,8 +115,11 @@ export class GraphCanvas {
     /** nodes change size as fonts load and widgets settle: their pins move, so the wires follow */
     private readonly nodeSizes = new ResizeObserver(() => this.drawWires());
 
+    private readonly keys: 'page' | 'focus';
+
     constructor(options: CanvasOptions = {}) {
         this.plugins = options.plugins ?? [];
+        this.keys = options.keys ?? 'page';
         this.categoryColors = { ...DEFAULT_CATEGORY_COLORS, ...options.categoryColors };
         this.wires = svg('svg', { class: 'graph-wires' });
         this.layer = h('div', { className: 'graph-layer' }, this.wires as unknown as Node);
@@ -990,6 +1001,8 @@ export class GraphCanvas {
         const el = this.el;
 
         el.addEventListener('pointerdown', (e) => {
+            // with keys: 'focus', a click on the graph (not in a field) gives it the keys
+            if (this.keys === 'focus' && !(e.target as HTMLElement).closest('input, textarea, select, [contenteditable]')) el.focus({ preventScroll: true });
             this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
             if (this.drag) return;
             const onBackground = e.target === el || e.target === this.layer || e.target === this.wires;
@@ -1195,8 +1208,10 @@ export class GraphCanvas {
         });
 
         window.addEventListener('keydown', (e) => {
-            const t = e.target as HTMLElement | null;
+            // (keys sent to the document or the window have no element as their target)
+            const t = e.target instanceof Element ? e.target as HTMLElement : null;
             if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable || t.closest('.cm-editor, .script-panel, .node-menu'))) return;
+            if (this.keys === 'focus' && !(t && el.contains(t))) return;
             const mod = e.ctrlKey || e.metaKey;
             if (mod && e.key.toLowerCase() === 'z') {
                 e.preventDefault();
