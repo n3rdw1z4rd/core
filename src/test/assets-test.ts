@@ -6,7 +6,7 @@ import {
 } from '../engine';
 import { EditorSession } from '../editor/session';
 import { memoryStore } from '../editor/store';
-import { triangleGltf } from './gltf-fixture';
+import { triangleFbx, triangleGltf, tinyTga } from './gltf-fixture';
 
 const text = (s: string) => new TextEncoder().encode(s);
 const wait = async (until: () => boolean, ms = 2000) => {
@@ -60,7 +60,7 @@ export const assetsTests: TestSuite = {
     'assets: Mesh takes a texture asset, and picks up a replaced one'() {
         const rt = new Runtime();
         defineBuiltins(rt);
-        assert.deepEqual((rt.registry.get('Mesh')!.schema.fields.texture as any).accept, ['.png', '.jpg', '.jpeg', '.webp']);
+        assert.deepEqual((rt.registry.get('Mesh')!.schema.fields.texture as any).accept, ['.png', '.jpg', '.jpeg', '.webp', '.tga']);
         const e = rt.world.create('e');
         const m = rt.world.addComponent(e, 'Mesh', { texture: 'assets/wood.png' }) as object;
         const material = () => (meshOf(m) as Mesh<any, MeshStandardMaterial>).material;
@@ -101,6 +101,26 @@ export const assetsTests: TestSuite = {
 
         rt.world.removeComponent(e, 'Model');
         assert.equal(root.parent, null);
+        rt.dispose();
+    },
+
+    async 'assets: Model loads an .fbx; .fbx models and .tga textures are assets'() {
+        assert.equal(assetKind('assets/Models/SM_Prop_01.FBX'), 'model');
+        assert.equal(assetKind('assets/Textures/Atlas.tga'), 'texture');
+        const rt = new Runtime();
+        defineBuiltins(rt);
+        rt.assets.set('assets/models/tri.fbx', text(triangleFbx()));
+        rt.assets.set('assets/textures/tiny.tga', tinyTga());
+        const e = rt.world.create('e');
+        const m = rt.world.addComponent(e, 'Model', { model: 'assets/models/tri.fbx' }) as object;
+        await wait(() => modelOf(m) !== null || modelError(m) !== null);
+        assert.equal(modelError(m), null);
+        const tri = modelOf(m)!.getObjectByName('Tri') as Mesh;
+        assert.ok(tri?.isMesh, 'the FBX mesh is in the model');
+        assert.equal(tri.position.y, 2);
+        assert.equal(tri.geometry.getAttribute('position').count, 3);
+        assert.deepEqual(modelAnimations(m), []);
+        assert.ok(textureAsset(rt, 'assets/textures/tiny.tga') instanceof Texture);
         rt.dispose();
     },
 

@@ -2,11 +2,13 @@ import {
     AnimationMixer, Audio, AudioListener, LoadingManager, Object3D, PositionalAudio, SRGBColorSpace, Texture, TextureLoader,
     type AnimationAction, type AnimationClip, type Mesh,
 } from 'three';
-import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { TGALoader } from 'three/examples/jsm/loaders/TGALoader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { ThreeEntity } from '../three/ecs';
 import { defineComponent, type FieldDef } from '../three/schema';
-import { ASSET_TYPES, normalizePath, type Asset } from './assets';
+import { ASSET_TYPES, extensionOf, normalizePath, type Asset } from './assets';
 import type { ComponentKind } from './kinds';
 import type { Runtime } from './runtime';
 
@@ -68,7 +70,9 @@ export function textureAsset(runtime: Runtime, path: string): Texture | null {
     const key = normalizePath(path);
     if (!key) return null;
     return cacheFor(textureCaches, runtime, (t) => t.dispose()).get(key, (asset) => {
-        const texture = typeof document === 'undefined' ? new Texture() : new TextureLoader().load(asset.url);
+        const texture = typeof document === 'undefined' ? new Texture()
+            : extensionOf(key) === '.tga' ? new TGALoader().load(asset.url)
+            : new TextureLoader().load(asset.url);
         texture.colorSpace = SRGBColorSpace;
         texture.name = key;
         return texture;
@@ -83,7 +87,7 @@ export function textureAsset(runtime: Runtime, path: string): Texture | null {
  * @category Engine
  */
 export interface ModelComponent {
-    /** a `.glb` or `.gltf` asset */
+    /** a `.glb`, `.gltf` or `.fbx` asset */
     model: string;
     /** the animation clip to play, by name; `''` plays none */
     animation: string;
@@ -102,15 +106,22 @@ interface ModelState {
 }
 
 const models = new WeakMap<object, ModelState>();
-const gltfCaches = new WeakMap<Runtime, AssetCache<Promise<GLTF>>>();
+/** what a model file gives: its scene and its animation clips */
+interface LoadedModel {
+    scene: Object3D;
+    animations: AnimationClip[];
+}
+
+const gltfCaches = new WeakMap<Runtime, AssetCache<Promise<LoadedModel>>>();
 
 const isModel = (path: string) => ASSET_TYPES.model.some((e) => path.endsWith(e));
 
-function loadGltf(runtime: Runtime, path: string): Promise<GLTF> {
+function loadGltf(runtime: Runtime, path: string): Promise<LoadedModel> {
     let cache = gltfCaches.get(runtime);
     if (!cache) {
         gltfCaches.set(runtime, (cache = new AssetCache(runtime)));
-        // a .gltf's .bin and textures are assets too: when another file changes, parse again
+        // a .gltf's .bin and textures (or an .fbx's textures) are assets too: when another file
+        // changes, parse again
         const made = cache;
         runtime.assets.onChange((p) => { if (!isModel(p)) made.clear(); });
     }
@@ -122,7 +133,16 @@ function loadGltf(runtime: Runtime, path: string): Promise<GLTF> {
             const target = normalizePath(decodeURIComponent(url.slice('asset:/'.length)));
             return runtime.assets.url(target) ?? url;
         });
-        return new GLTFLoader(manager).parseAsync(bufferOf(asset.bytes), `asset:/${dirOf(asset.path)}`);
+        manager.addHandler(/\.tga$/i, new TGALoader(manager));
+        const base = `asset:/${dirOf(asset.path)}`;
+        if (extensionOf(asset.path) === '.fbx') {
+            // (FBXLoader parses at once; its clips are on the group it returns)
+            return Promise.resolve().then(() => {
+                const scene = new FBXLoader(manager).parse(bufferOf(asset.bytes), base);
+                return { scene, animations: scene.animations };
+            });
+        }
+        return new GLTFLoader(manager).parseAsync(bufferOf(asset.bytes), base);
     }) ?? Promise.reject(new Error(`no asset "${path}"`));
 }
 
@@ -221,7 +241,7 @@ function modelKind(runtime: Runtime): ComponentKind<ModelComponent> {
     return {
         type,
         origin: 'builtin',
-        description: 'A glTF model (.glb or .gltf), optionally playing one of its animations.',
+        description: 'A model (.glb, .gltf or .fbx), optionally playing one of its animations.',
         start: build,
         update(_entity, m, ctx) {
             models.get(m)?.mixer?.update(ctx.dt * (Number(m.speed) || 0));

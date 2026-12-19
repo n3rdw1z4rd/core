@@ -197,7 +197,7 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
                 }))
                 : [{ note: 'No assets' }]),
             'separator',
-            { label: 'Import assets…', title: 'Models (.glb, .gltf and its files), textures and audio. You can also drop files on the editor.', onSelect: guard(async () => importFiles(await pickFiles(undefined, true))) },
+            { label: 'Import assets…', title: 'Models (.glb, .gltf and its files, .fbx), textures and audio. You can also drop files on the editor.', onSelect: guard(async () => importFiles(await pickFiles(undefined, true))) },
         ];
     };
 

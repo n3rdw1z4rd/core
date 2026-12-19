@@ -66,3 +66,45 @@ export function triangleGlb(): Uint8Array {
     out.set(bin, at + 8);
     return out;
 }
+
+/**
+ * A one-triangle model as an ASCII FBX 7.4 file: a mesh "Tri" at y = 2, with no material (the
+ * loader gives it a default one).
+ */
+export function triangleFbx(): string {
+    return `; FBX 7.4.0 project file
+FBXHeaderExtension:  {
+	FBXHeaderVersion: 1003
+	FBXVersion: 7400
+}
+Objects:  {
+	Geometry: 100, "Geometry::Tri", "Mesh" {
+		Vertices: *9 {
+			a: 0,0,0,1,0,0,0,1,0
+		}
+		PolygonVertexIndex: *3 {
+			a: 0,1,-3
+		}
+		GeometryVersion: 124
+	}
+	Model: 200, "Model::Tri", "Mesh" {
+		Version: 232
+		Properties70:  {
+			P: "Lcl Translation", "Lcl Translation", "", "A",0,2,0
+		}
+	}
+}
+Connections:  {
+	C: "OO",200,0
+	C: "OO",100,200
+}
+`;
+}
+
+/** A 2×2 uncompressed 24-bit TGA image: red, green, blue and white pixels. */
+export function tinyTga(): Uint8Array {
+    const header = [0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 24, 0];
+    // BGR, bottom row first
+    const pixels = [0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255];
+    return new Uint8Array([...header, ...pixels]);
+}

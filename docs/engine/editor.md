@@ -88,7 +88,7 @@ Models, textures and sounds are the project's assets, kept in its `assets/` fold
 
 - **Importing:** drop files anywhere on the editor, or use **Project → Assets → Import assets…**. A dropped model is also added to the scene, in front of the camera. **Add → Model** adds one of the project's models, or imports one.
 - **Using:** fields that take an asset are dropdowns of the project's assets of the right kind, with **Import…** at the end: `Model`'s model, `Mesh`'s texture, `Audio`'s clip. A `Model`'s **Animation** lists the model's clips.
-- **Formats:** models are `.glb`, or `.gltf` with its `.bin` and textures (import them together); textures are `.png`, `.jpg` and `.webp`; sounds are `.mp3`, `.ogg`, `.wav` and `.m4a`.
+- **Formats:** models are `.glb`, `.gltf` with its `.bin` and textures (import them together), or `.fbx` (import the textures it uses with it); textures are `.png`, `.jpg`, `.webp` and `.tga`; sounds are `.mp3`, `.ogg`, `.wav` and `.m4a`.
 - **Replacing:** importing a file with the name of an asset the project has replaces it, after asking; so does **Replace…** in its menu. Everything that uses it reloads.
 - **Deleting:** **Delete…** in an asset's menu takes it out of the project. Components that use it show nothing. Its file stays where it was.
 - **Saving:** imported assets are saved with the project, and exported games include them.
