@@ -1208,7 +1208,8 @@ export class GraphCanvas {
         });
 
         window.addEventListener('keydown', (e) => {
-            const t = e.target as HTMLElement | null;
+            // (keys sent to the document or the window have no element as their target)
+            const t = e.target instanceof Element ? e.target as HTMLElement : null;
             if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable || t.closest('.cm-editor, .script-panel, .node-menu'))) return;
             if (this.keys === 'focus' && !(t && el.contains(t))) return;
             const mod = e.ctrlKey || e.metaKey;
