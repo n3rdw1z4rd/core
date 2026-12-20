@@ -1,3 +1,4 @@
+import type { RigidBody as RapierBody } from '@dimforge/rapier3d-compat';
 import { assert, type TestSuite } from './assert';
 import type { ThreeEntity } from '../three/ecs';
 import { defineComponent } from '../three/schema';
@@ -5,11 +6,12 @@ import { Runtime, defineBuiltins, loadRapier, physicsOf, parseProject, applySett
 
 const STEP = 1 / 60;
 
-/** A runtime with the built-ins and Rapier loaded. */
-async function physicsRuntime(): Promise<Runtime> {
-    await loadRapier();
+/** A runtime with the built-ins and Rapier (3D, or 2D) loaded. */
+async function physicsRuntime(dimension: '3d' | '2d' = '3d'): Promise<Runtime> {
+    await loadRapier(dimension);
     const rt = new Runtime({ fixedStep: STEP });
     defineBuiltins(rt);
+    physicsOf(rt)!.configure({ dimension });
     await physicsOf(rt)!.load();
     return rt;
 }
@@ -112,7 +114,7 @@ export const physicsTests: TestSuite = {
         run(rt, 0.1);
         b.position.set(3, 4, 5);
         rt.update(STEP);
-        const t = physicsOf(rt)!.bodyOf(b)!.translation();
+        const t = (physicsOf(rt)!.bodyOf(b) as RapierBody).translation();
         assert.ok(near(t.x, 3, 1e-4) && near(t.y, 4, 1e-4) && near(t.z, 5, 1e-4), `body at ${JSON.stringify(t)}`);
         assert.deepEqual(b.position.toArray(), [3, 4, 5]);
         rt.dispose();
@@ -353,5 +355,146 @@ export const physicsTests: TestSuite = {
         const hit = physicsOf(rt)!.raycast({ x: 1.5, y: 5, z: 0 }, { x: 0, y: -1, z: 0 })!;
         assert.equal(hit.entity, log);
         rt.dispose();
+    },
+
+    async 'physics 2D: a box falls on the X–Y plane, keeps its Z, and turns about Z only'() {
+        const rt = await physicsRuntime('2d');
+        floor(rt);
+        const b = box(rt, 'box', 4);
+        b.position.z = 3; // in 2D, Z is where it's drawn: the floor is still under it
+        b.rotation.z = 0.4;
+        const physics = physicsOf(rt)!;
+        rt.setMode('play');
+        run(rt, 3);
+        assert.equal(physics.dimension, '2d');
+        assert.ok(near(b.position.y, 0.5, 0.03), `resting on the floor: y = ${b.position.y}`);
+        assert.equal(b.position.z, 3);
+        // it tipped onto a side: a quarter turn about Z, and no other turn
+        const turn = ((b.rotation.z % (Math.PI / 2)) + Math.PI / 2) % (Math.PI / 2);
+        assert.ok(near(turn, 0, 0.02) || near(turn, Math.PI / 2, 0.02), `flat on a side: ${b.rotation.z}`);
+        assert.ok(near(b.rotation.x, 0, 1e-6) && near(b.rotation.y, 0, 1e-6), `${b.rotation.toArray()}`);
+        // a 2D body: its translation has no z
+        assert.equal('z' in (physics.bodyOf(b) as any).translation(), false);
+        rt.dispose();
+    },
+
+    async 'physics 2D: forces, velocities and turning speed; locked rotation; gravity from settings'() {
+        const rt = await physicsRuntime('2d');
+        physicsOf(rt)!.configure({ dimension: '2d', gravity: { x: 0, y: 0, z: -50 } }); // no gravity in the plane
+        const b = box(rt, 'b', 0, { mass: 2, linearDamping: 0, angularDamping: 0 });
+        const still = box(rt, 'still', 0, { lockRotationZ: true, angularDamping: 0 });
+        still.position.x = 10;
+        rt.setMode('play');
+        rt.update(STEP);
+        const physics = physicsOf(rt)!;
+        physics.applyImpulse(b, { x: 4, y: 0, z: 99 }); // 4 kg·m/s on 2 kg; z is ignored
+        assert.deepEqual(physics.velocity(b).toArray(), [2, 0, 0]);
+        physics.setAngularVelocity(b, { x: 5, y: 5, z: 1.5 });
+        assert.deepEqual(physics.angularVelocity(b).toArray(), [0, 0, 1.5]);
+        physics.applyTorqueImpulse(still, { x: 0, y: 0, z: 3 });
+        run(rt, 0.5);
+        assert.ok(near(b.position.x, 1, 0.05), `2 m/s for half a second: ${b.position.x}`);
+        assert.ok(near(b.position.y, 0, 1e-6), `no gravity: ${b.position.y}`);
+        assert.ok(b.rotation.z > 0.5, `turning: ${b.rotation.z}`);
+        assert.ok(near(still.rotation.z, 0, 1e-9), `locked: ${still.rotation.z}`);
+        rt.dispose();
+    },
+
+    async 'physics 2D: raycasts, touching, sensors and collision hooks'() {
+        const rt = await physicsRuntime('2d');
+        const log: string[] = [];
+        rt.define({
+            type: defineComponent('Zone', {}, null),
+            origin: 'builtin',
+            collisionStart: (_e, _s, _ctx, ev) => log.push(`in ${ev.other.name} ${ev.sensor}`),
+        });
+        const ground = floor(rt);
+        const zone = rt.world.create('zone');
+        zone.position.y = 2;
+        rt.world.addComponent(zone, 'Collider', { size: { x: 2, y: 1, z: 2 }, sensor: true });
+        rt.world.addComponent(zone, 'Zone');
+        const ball = box(rt, 'ball', 4, {}, { shape: 'sphere' });
+        rt.setMode('play');
+        run(rt, 2);
+        const physics = physicsOf(rt)!;
+        assert.deepEqual(log, ['in ball true']);
+        assert.deepEqual(physics.touching(ball), [ground]);
+        // a ray down (its z doesn't matter) hits the ball's top, then the floor beside it
+        let hit = physics.raycast({ x: 0, y: 10, z: 7 }, { x: 0, y: -1, z: 0 })!;
+        assert.equal(hit.entity, ball);
+        assert.ok(near(hit.point.y, 1, 0.02) && hit.point.z === 7 && near(hit.normal.y, 1, 1e-3), `${hit.point.toArray()} ${hit.normal.toArray()}`);
+        hit = physics.raycast({ x: 3, y: 10, z: 0 }, { x: 0, y: -1, z: 0 })!;
+        assert.equal(hit.entity, ground);
+        assert.equal(physics.raycast({ x: 0, y: 10, z: 0 }, { x: 0, y: 0, z: -1 }), null); // straight into the screen: no 2D direction
+        rt.dispose();
+    },
+
+    async 'physics 2D: shapes are outlines on the plane (capsule along X, cylinder, cone, hull, mesh)'() {
+        const rt = await physicsRuntime('2d');
+        floor(rt);
+        const log = box(rt, 'log', 3, { lockRotationZ: true }, { shape: 'capsule', axis: 'x', size: { x: 1, y: 4, z: 1 } });
+        const can = box(rt, 'can', 3, { lockRotationZ: true }, { shape: 'cylinder', size: { x: 1, y: 2, z: 1 } });
+        can.position.x = 5;
+        const cone = box(rt, 'cone', 3, { lockRotationZ: true }, { shape: 'cone', size: { x: 2, y: 2, z: 2 } });
+        cone.position.x = -5;
+        const crate = rt.world.create('crate');
+        crate.position.set(8, 3, 0);
+        rt.world.addComponent(crate, 'Mesh', { shape: 'box', size: { x: 2, y: 2, z: 2 } });
+        rt.world.addComponent(crate, 'RigidBody', { lockRotationZ: true });
+        rt.world.addComponent(crate, 'Collider', { shape: 'hull' });
+        // a plane Mesh faces up (edge-on to X–Y): no 2D mesh; turned to face the camera, it has one
+        const edgeOn = rt.world.create('edge-on');
+        rt.world.addComponent(edgeOn, 'Mesh', { shape: 'plane', size: { x: 2, y: 1, z: 2 } });
+        const wall = rt.world.create('wall');
+        wall.position.set(-9, 2, 0);
+        wall.rotation.x = Math.PI / 2;
+        rt.world.addComponent(wall, 'Mesh', { shape: 'plane', size: { x: 2, y: 1, z: 2 } });
+        rt.world.addComponent(wall, 'Collider', { shape: 'mesh' });
+        const warned: string[] = [];
+        const warn = console.warn;
+        console.warn = (m: string) => warned.push(m);
+        try {
+            rt.world.addComponent(edgeOn, 'Collider', { shape: 'mesh' });
+            rt.setMode('play');
+            run(rt, 3);
+        } finally {
+            console.warn = warn;
+        }
+        assert.ok(warned.some((m) => m.includes('edge-on')), warned.join());
+        assert.ok(near(log.position.y, 0.5, 0.03), `the log lies on its side: ${log.position.y}`);
+        assert.ok(near(can.position.y, 1, 0.03), `the cylinder stands, 2 tall: ${can.position.y}`);
+        assert.ok(near(cone.position.y, 1, 0.03), `the cone stands on its base: ${cone.position.y}`);
+        assert.ok(near(crate.position.y, 1, 0.03), `the crate's hull is its square: ${crate.position.y}`);
+        const physics = physicsOf(rt)!;
+        assert.equal(physics.raycast({ x: 1.5, y: 5, z: 0 }, { x: 0, y: -1, z: 0 })!.entity, log);
+        assert.equal(physics.raycast({ x: -9, y: 5, z: 0 }, { x: 0, y: -1, z: 0 })!.entity, wall); // the wall, standing up
+        rt.dispose();
+    },
+
+    async 'physics: switching 3D and 2D while playing remakes the world, and bodies carry on'() {
+        await loadRapier('2d');
+        const rt = await physicsRuntime('3d');
+        floor(rt);
+        const b = box(rt, 'b', 4);
+        const physics = physicsOf(rt)!;
+        rt.setMode('play');
+        run(rt, 0.2);
+        const y = b.position.y;
+        assert.ok(y < 4, `falling in 3D: ${y}`);
+        physics.configure({ dimension: '2d' });
+        rt.update(STEP);
+        assert.equal('z' in (physics.world as any).gravity, false); // a 2D world
+        assert.ok(b.position.y <= y, 'carries on from where it was');
+        run(rt, 3);
+        assert.ok(near(b.position.y, 0.5, 0.03), `and lands: ${b.position.y}`);
+        physics.configure({ dimension: '3d' });
+        rt.update(STEP);
+        assert.equal('z' in (physics.world as any).gravity, true);
+        rt.dispose();
+    },
+
+    async 'physics: projects saved before 2D are 3D'() {
+        const doc = parseProject(JSON.stringify({ format: PROJECT_FORMAT, version: 1, name: 'Old', start: 'scenes/main.scene.json', scenes: ['scenes/main.scene.json'], settings: { physics: { gravity: { x: 0, y: -1, z: 0 } } } }));
+        assert.deepEqual(doc.settings.physics, { dimension: '3d', gravity: { x: 0, y: -1, z: 0 } });
     },
 };

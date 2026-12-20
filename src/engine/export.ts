@@ -1,5 +1,5 @@
 import { createPlayer, type Player, type PlayerOptions } from './player';
-import { PHYSICS_COMPONENTS } from './physics';
+import { PHYSICS_COMPONENTS, type PhysicsDimension } from './physics';
 import { memorySource } from './project';
 
 /**
@@ -9,7 +9,7 @@ import { memorySource } from './project';
  * index.html   the page: a full-size game
  * player.js    the engine and three.js, prebuilt (a classic script, so it also runs from disk)
  * game.js      the project's files
- * physics.js   Rapier, prebuilt: only if the game has bodies or colliders
+ * physics.js   Rapier (3D or 2D, as the project's physics is), prebuilt: only if the game has bodies or colliders
  * ```
  *
  * It runs on any static host, and opened straight from disk (`file://`), because neither file is
@@ -46,8 +46,9 @@ export interface ExportOptions {
     /** the page's background while loading, a CSS colour; default the project's background */
     background?: string;
     /**
-     * The prebuilt physics script (the editor app's `physics.js`), for a game that uses physics
-     * (see {@link usesPhysics}); left out of games that don't.
+     * The prebuilt physics script (the editor app's `physics.js`, or `physics2d.js` for a project
+     * whose physics is 2D: see {@link physicsDimension}), for a game that uses physics (see
+     * {@link usesPhysics}); left out of games that don't. It's the game's `physics.js` either way.
      */
     physics?: string;
 }
@@ -61,6 +62,20 @@ export interface ExportOptions {
 export function usesPhysics(files: Record<string, string>): boolean {
     const keys = PHYSICS_COMPONENTS.map((name) => `"${name}":`);
     return Object.entries(files).some(([path, text]) => /\.(scene|prefab)\.json$/.test(path) && keys.some((k) => text.includes(k)));
+}
+
+/**
+ * Whether a project's physics is 3D or 2D (its `settings.physics.dimension`), so its exported
+ * game gets the right Rapier.
+ *
+ * @category Engine
+ */
+export function physicsDimension(files: Record<string, string>): PhysicsDimension {
+    try {
+        return JSON.parse(files['project.json'] ?? '{}')?.settings?.physics?.dimension === '2d' ? '2d' : '3d';
+    } catch {
+        return '3d';
+    }
 }
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);

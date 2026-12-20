@@ -11,9 +11,10 @@ const src = (path: string) => fileURLToPath(new URL(`../../src/${path}`, import.
 // player.js, the prebuilt player exported games run (apps/editor/player/main.ts): one classic
 // script with the engine and three.js, so an exported game also runs opened from disk. physics.js
 // (player/physics.ts) is Rapier, for games with physics only: left out of player.js, it loads
-// first and leaves Rapier where the player looks. Both are served at /<name> while developing,
+// first and leaves Rapier where the player looks. physics2d.js is Rapier 2D, for 2D games (Export
+// names it physics.js in the game). Both are served at /<name> while developing,
 // and written next to the editor by a build.
-const SCRIPTS = { "player.js": "player/main.ts", "physics.js": "player/physics.ts" } as const;
+const SCRIPTS = { "player.js": "player/main.ts", "physics.js": "player/physics.ts", "physics2d.js": "player/physics2d.ts" } as const;
 
 function player(): Plugin {
     const bundle = async (file: keyof typeof SCRIPTS) => {

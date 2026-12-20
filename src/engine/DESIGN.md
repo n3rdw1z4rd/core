@@ -183,7 +183,7 @@ and simple prefabs, which suits this well.
 [Rapier](https://rapier.rs), through its `-compat` builds, which carry their wasm inside the
 JavaScript: the editor, exported games and other Vite projects need no wasm plugin.
 
-- **An optional peer:** `@dimforge/rapier3d-compat` (and later `rapier2d-compat`), loaded with a
+- **An optional peer:** `@dimforge/rapier3d-compat` (and `rapier2d-compat` for 2D), loaded with a
   dynamic `import()` the first time a scene has a body or collider. A game without physics never
   loads it. In the editor it's a chunk of its own, fetched as soon as a scene has physics (so the
   first Play doesn't wait for it).
@@ -202,8 +202,12 @@ JavaScript: the editor, exported games and other Vite projects need no wasm plug
   entity was moved (a script, the gizmo) is moved there; after it, dynamic bodies move their
   entities.
 - **Exported games:** `player.js` leaves Rapier out; a game with physics also gets `physics.js`
-  (Rapier as a classic script), loaded first.
-- **Settings:** gravity, in project settings (a Physics tab).
+  (Rapier as a classic script, 3D or 2D as the project's physics is), loaded first.
+- **Settings:** 3D or 2D, and gravity, in project settings (a Physics tab).
+- **2D:** the same components and `ctx.physics`, on Rapier 2D: bodies move on X–Y and turn about
+  Z; an entity keeps its Z and any tilt. Shapes are their outlines on the plane (a cylinder side
+  on is a rectangle, a cone a triangle; hull and mesh are flattened). One `Physics` drives either
+  Rapier: they differ only in vectors (`{x, y}`) and rotations (an angle).
 
 **M7, in three PRs:**
 
@@ -212,7 +216,8 @@ JavaScript: the editor, exported games and other Vite projects need no wasm plug
    contacts), the `collisionStart`/`collisionEnd` hooks, the graph view's nodes for them, collider
    outlines in the editor, mesh and convex hull colliders from the entity's `Mesh` or `Model`, and
    Unity's colliders and rigid bodies in the import. Collision layers are still to come.
-3. **2D:** Rapier 2D on the X–Y plane behind the same components, chosen in project settings.
+3. **2D** (done): Rapier 2D on the X–Y plane behind the same components, chosen in project
+   settings, with flat collider outlines in the editor and its own `physics.js` in exported games.
 
 Joints come after.
 

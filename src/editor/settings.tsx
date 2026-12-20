@@ -235,17 +235,29 @@ export function openSettings(session: EditorSession, viewport: Viewport, tab: Se
     /* physics */
     const physicsPage = (() => {
         if (!project) return noProject();
-        let gravity = { ...(project.doc.settings.physics ?? defaultPhysics()).gravity };
+        const current = () => ({ ...defaultPhysics(), ...session.project.get()?.doc.settings.physics });
+        let gravity = { ...current().gravity };
         const setGravity = (axis: 'x' | 'y' | 'z', v: number) => {
             gravity = { ...gravity, [axis]: v };
-            setSettings({ physics: { ...(session.project.get()?.doc.settings.physics ?? defaultPhysics()), gravity } });
+            setSettings({ physics: { ...current(), gravity } });
         };
+        const dimension = new Signal<string>(current().dimension);
+        const zRow = <NumberField label="Gravity Z" signal={num(gravity.z, (v) => setGravity('z', v))} step={0.1} width="7em" /> as HTMLElement;
+        zRow.hidden = dimension.get() === '2d';
+        dimension.subscribe((v) => {
+            zRow.hidden = v === '2d';
+            if (v !== current().dimension) setSettings({ physics: { ...current(), dimension: v === '2d' ? '2d' : '3d' } });
+        });
         return (
             <div className="editor-settings-page">
+                <Row label="Physics">
+                    <Select options={[{ value: '3d', label: '3D' }, { value: '2d', label: '2D (on the X–Y plane)' }]} signal={dimension} label="Physics" />
+                </Row>
+                <p className="editor-note">In 2D, bodies move on the X–Y plane and turn about Z only, and shapes are their outlines on that plane. Use it with an orthographic camera looking down −Z.</p>
                 <p className="editor-note">Gravity, in metres per second². Earth's is 9.81 down (Y −9.81). A body's gravity scale multiplies it.</p>
                 <NumberField label="Gravity X" signal={num(gravity.x, (v) => setGravity('x', v))} step={0.1} width="7em" />
                 <NumberField label="Gravity Y" signal={num(gravity.y, (v) => setGravity('y', v))} step={0.1} width="7em" />
-                <NumberField label="Gravity Z" signal={num(gravity.z, (v) => setGravity('z', v))} step={0.1} width="7em" />
+                {zRow}
             </div>
         );
     })();

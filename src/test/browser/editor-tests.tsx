@@ -167,6 +167,14 @@ export const editorTests: TestSuite = {
             s.removeComponent(floor.uuid, 'Collider');
             editor.viewport.step(0);
             assert.equal(outlines.size, 1);
+            // with 2D physics, the cube's outline is its square on the X–Y plane
+            physics.configure({ ...physics.settings, dimension: '2d' });
+            editor.viewport.step(0);
+            const line = [...outlines.lines.values()][0].line;
+            const zs = [...line.geometry.getAttribute('position').array].filter((_: number, i: number) => i % 3 === 2);
+            assert.ok(zs.every((z: number) => z === 0), 'flat');
+            assert.equal(line.geometry.getAttribute('position').count, 8); // four sides
+            physics.configure({ ...physics.settings, dimension: '3d' });
         } finally {
             done();
         }
@@ -264,6 +272,16 @@ export const editorTests: TestSuite = {
             gy.dispatchEvent(new Event('change', { bubbles: true }));
             assert.equal(s.project.get()!.doc.settings.physics.gravity.y, -3);
             assert.equal(physicsOf(s.runtime)!.settings.gravity.y, -3);
+            // 3D or 2D: 2D hides gravity's Z, and the runtime's physics is 2D at once
+            const zRow = [...sheet.querySelectorAll('span')].find((x) => x.textContent === 'Gravity Z')!.parentElement!;
+            assert.equal(zRow.closest('[hidden]'), null);
+            const dim = sheet.querySelector<HTMLSelectElement>('select[aria-label=Physics]')!;
+            dim.value = '2d';
+            dim.dispatchEvent(new Event('change', { bubbles: true }));
+            assert.equal(s.project.get()!.doc.settings.physics.dimension, '2d');
+            assert.equal(s.project.get()!.doc.settings.physics.gravity.y, -3); // kept
+            assert.equal(physicsOf(s.runtime)!.dimension, '2d');
+            assert.ok(zRow.closest('[hidden]'), 'no Z in 2D');
 
             (sheet.querySelector('[role=tab]:nth-child(5)') as HTMLElement).click();
             const add = [...sheet.querySelectorAll('button')].find((b) => b.textContent === '+ Add action')!;
