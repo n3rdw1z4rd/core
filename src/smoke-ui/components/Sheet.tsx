@@ -269,7 +269,7 @@ const SHEET_CSS = `
 .smoke-prompt-field input:focus, .smoke-prompt-field select:focus { outline: 2px solid var(--smoke-accent); outline-offset: -1px; }
 .smoke-prompt-check { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; }
 .smoke-prompt .smoke-ask-buttons { margin-top: 14px; }
-.smoke-busy { width: auto; min-width: min(16rem, calc(100vw - 24px)); max-width: min(30rem, calc(100vw - 24px)); }
+.smoke-busy { width: fit-content; min-width: min(16rem, calc(100vw - 24px)); max-width: min(30rem, calc(100vw - 24px)); }
 .smoke-busy-body { display: flex; align-items: center; gap: 12px; padding: 16px 18px; }
 .smoke-busy-text { margin: 0; line-height: 1.4; overflow-wrap: anywhere; }
 .smoke-busy-spinner { flex: none; width: 18px; height: 18px; border-radius: 50%; border: 2px solid ${COLOR_BORDER};
