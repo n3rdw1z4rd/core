@@ -5,13 +5,14 @@ import { Choices } from '../smoke-ui/components/Choices';
 import { pickFiles as pickFileDialog } from '../smoke-ui/components/files';
 import { Icon } from '../smoke-ui/components/Icon';
 import { Menu, type MenuEntry } from '../smoke-ui/components/Menu';
-import { alertBox, ask, promptBox } from '../smoke-ui/components/Sheet';
+import { alertBox, ask, busyBox, promptBox } from '../smoke-ui/components/Sheet';
 import { injectStyle } from '../smoke-ui/components/style';
 import { ensureTheme } from '../smoke-ui/components/theme';
 import { toast } from '../smoke-ui/components/Toast';
 import { Tree, type TreeNode } from '../smoke-ui/components/Tree';
 import { ASSET_TYPES, assetKind } from '../engine/assets';
 import { exportGame, physicsDimension, usesPhysics } from '../engine/export';
+import { modelError, modelOf } from '../engine/media';
 import type { PhysicsDimension } from '../engine/physics';
 import { newProject } from '../engine/project';
 import { importUnity, readUnityPackage, unityContents } from '../engine/unity';
@@ -115,6 +116,14 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
         clearTimeout(messageTimer);
         messageTimer = window.setTimeout(() => message.set(''), 4000);
     };
+    /** what the Loading box says */
+    const progress = new Signal('');
+    /** runs `work` behind a modal Loading box that says `text` */
+    const loading = <T,>(text: string, work: () => Promise<T> | T): Promise<T> => {
+        progress.set(text);
+        say(text);
+        return busyBox(progress, work);
+    };
     const fail = (e: unknown) => {
         console.error(e);
         toast(e instanceof Error ? e.message : String(e), { kind: 'error' });
@@ -151,7 +160,9 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
             if (answer === 'skip') keep = files.filter((f) => !clashes.includes(f));
         }
         const paths: string[] = [];
-        for (const f of keep) paths.push(session.importAsset(f.name, new Uint8Array(await f.arrayBuffer())));
+        if (keep.length) await loading(`Loading ${keep.length === 1 ? keep[0].name : `${keep.length} files`}…`, async () => {
+            for (const f of keep) paths.push(session.importAsset(f.name, new Uint8Array(await f.arrayBuffer())));
+        });
         if (paths.length) say(paths.length === 1 ? `Imported ${keep[0].name}` : `Imported ${paths.length} assets`);
         return paths;
     };
@@ -159,8 +170,7 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
     /** reads a .unitypackage, asks what to import from it, and imports that */
     const importUnityPackage = async (file: File) => {
         if (!session.project.get()) return;
-        say(`Reading ${file.name}…`);
-        const pkg = await readUnityPackage(new Uint8Array(await file.arrayBuffer()));
+        const pkg = await loading(`Loading ${file.name}…`, async () => readUnityPackage(new Uint8Array(await file.arrayBuffer())));
         const contents = unityContents(pkg);
         say('');
         if (!contents.prefabs.length && !contents.models.length) {
@@ -169,7 +179,7 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
         }
         const choice = await chooseUnityImport(file.name, contents);
         if (!choice || session.project.get() === null) return;
-        const result = importUnity(pkg, choice);
+        const result = await loading(`Importing from ${file.name}…`, () => importUnity(pkg, choice));
         const have = new Set(session.prefabs());
         const clashes = result.prefabs.filter((p) => have.has(p.name)).length + [...result.assets.keys()].filter((p) => session.assets().includes(p)).length;
         if (clashes) {
@@ -179,14 +189,14 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
             ]);
             if (answer !== 'replace') return;
         }
-        const { assets, prefabs } = session.addUnityImport(result);
+        const { assets, prefabs } = await loading(`Importing from ${file.name}…`, () => session.addUnityImport(result));
         say(`Imported ${prefabs.length} prefab${prefabs.length === 1 ? '' : 's'} and ${assets.length} file${assets.length === 1 ? '' : 's'} from ${file.name}`);
         if (result.notes.length) {
             const shown = result.notes.slice(0, 12);
             await alertBox('Imported, with notes', [...shown, ...(result.notes.length > shown.length ? [`…and ${result.notes.length - shown.length} more`] : [])].join('\n'));
         }
         // the first prefab is placed, to see it; the rest are in Add → Prefab
-        if (prefabs.length === 1 && session.mode.get() !== 'play') placePrefab(prefabs[0]);
+        if (prefabs.length === 1 && session.mode.get() !== 'play') await loading(`Opening ${prefabs[0]}…`, () => modelsLoaded(placePrefab(prefabs[0])));
         else if (prefabs.length) toast(`Place them with Add → Prefab`, { ms: 4000 });
     };
 
@@ -200,12 +210,37 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
         const uuid = session.addModel(path, at);
         session.history.seal();
         session.selection.set(uuid);
+        return uuid;
+    };
+    /** resolves once the models in this entity (and its children) have loaded or failed, or after a minute */
+    const modelsLoaded = async (uuid: string | null | undefined) => {
+        // (looked up each frame: the entity and its components can be made anew, or stop)
+        const pending = () => {
+            const entity = session.entity(uuid);
+            let waiting = false;
+            entity?.traverse((o) => {
+                const m = (o.userData.components as Record<string, object> | undefined)?.Model;
+                // (one that stopped, as when the project closes, won't load)
+                if (m && session.runtime.isRunning(o as ThreeEntity, 'Model') && !modelOf(m) && !modelError(m)) waiting = true;
+            });
+            return waiting;
+        };
+        const end = Date.now() + 60_000;
+        while (pending() && Date.now() < end) await new Promise((r) => requestAnimationFrame(r));
+    };
+    /** adds imported models to the scene, behind the Loading box until they show */
+    const addImported = async (paths: string[]) => {
+        const models = paths.filter((p) => assetKind(p) === 'model');
+        if (!models.length || session.mode.get() === 'play') return;
+        await loading(`Opening ${models.length === 1 ? models[0].slice(models[0].lastIndexOf('/') + 1) : `${models.length} models`}…`, async () => {
+            for (const p of models) await modelsLoaded(addModel(p));
+        });
     };
 
     const replaceAsset = async (path: string) => {
         const [file] = await pickFiles([path.slice(path.lastIndexOf('.'))], false);
         if (!file) return;
-        session.importAsset(path.slice(path.lastIndexOf('/') + 1), new Uint8Array(await file.arrayBuffer()));
+        await loading(`Loading ${file.name}…`, async () => session.importAsset(path.slice(path.lastIndexOf('/') + 1), new Uint8Array(await file.arrayBuffer())));
         say(`Replaced ${path.slice(path.lastIndexOf('/') + 1)}`);
     };
 
@@ -276,8 +311,9 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
 
     const placePrefab = (name: string, at: [number, number, number] = targetPosition()) => {
         session.history.seal();
-        session.placePrefab(name, at);
+        const uuid = session.placePrefab(name, at);
         session.history.seal();
+        return uuid;
     };
 
     const prefabsMenu = (): MenuEntry[] => {
@@ -342,8 +378,7 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
         guard(async () => {
             const packages = files.filter((f) => f.name.toLowerCase().endsWith('.unitypackage'));
             for (const f of packages) await importUnityPackage(f);
-            const paths = await importFiles(files.filter((f) => !packages.includes(f)));
-            if (session.mode.get() !== 'play') for (const p of paths) if (assetKind(p) === 'model') addModel(p);
+            await addImported(await importFiles(files.filter((f) => !packages.includes(f))));
         })();
     });
 
@@ -608,7 +643,7 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
                 ...session.assets().filter((p) => assetKind(p) === 'model').map((p): MenuEntry => ({ label: p.slice(p.lastIndexOf('/') + 1), onSelect: guard(() => addModel(p)) })),
                 ...(session.assets().some((p) => assetKind(p) === 'model') ? ['separator' as const] : []),
                 { label: 'Import model…', onSelect: guard(async () => {
-                    for (const p of await importFiles(await pickFiles([...ASSET_TYPES.model, '.bin', ...ASSET_TYPES.texture], true))) if (assetKind(p) === 'model') addModel(p);
+                    await addImported(await importFiles(await pickFiles([...ASSET_TYPES.model, '.bin', ...ASSET_TYPES.texture], true)));
                 }) },
             ] },
         ];
