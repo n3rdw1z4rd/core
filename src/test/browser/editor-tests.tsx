@@ -47,6 +47,17 @@ export const editorTests: TestSuite = {
             s.undo();
             assert.equal(cube.position.x, 0);
 
+            // a component's vector field (Mesh size): the axis edited changes, the others stay
+            const size = [...inspector.querySelectorAll('.editor-vec3')].find((g) => g.querySelector('.editor-field-title')?.textContent === 'Size')!;
+            const sx = size.querySelector<HTMLInputElement>('input[type=number]')!;
+            sx.value = '2';
+            sx.dispatchEvent(new Event('change', { bubbles: true }));
+            assert.deepEqual(cube.userData.components.Mesh.size, { x: 2, y: 1, z: 1 });
+            await frame();
+            assert.equal(sx.value, '2');
+            s.undo();
+            assert.deepEqual(cube.userData.components.Mesh.size, { x: 1, y: 1, z: 1 });
+
             // a live value shows in its field after a frame
             cube.position.y = 3;
             await frame();
