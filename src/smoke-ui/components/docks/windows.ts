@@ -64,8 +64,77 @@ export function edgeOf(r: Rect, side: Side): number {
 /**
  * Where every window is shown: snapped ones where their snaps put them, free ones where they
  * were left, all kept inside the host; none taller than its content (rolled up: its title).
+ * Windows stacked one below another that would run past the host's bottom share the room: the
+ * tallest give way first, down to MIN_HEIGHT (and scroll), so each one's title stays in view.
  */
 export function resolve(docks: DockState[], host: Rect, natural: NaturalHeight = () => undefined): Map<string, Rect> {
+    const first = place(docks, host, natural, new Map());
+    const caps = stackCaps(docks, host, first, natural);
+    return caps.size ? place(docks, host, natural, caps) : first;
+}
+
+/** how tall `d` is when there's room: its content, at most its own height (rolled up: its title) */
+const wanted = (d: DockState, natural: NaturalHeight): number =>
+    d.collapsed ? TITLE_HEIGHT : Math.max(TITLE_HEIGHT, Math.min(d.height, natural(d.id) ?? Infinity));
+
+/** is `d` stacked right under another window (its top on that one's bottom)? which one */
+const under = (d: DockState): string | undefined =>
+    d.snapY && d.snapY.to !== HOST && d.snapY.mine === 'top' && d.snapY.theirs === 'bottom' ? d.snapY.to : undefined;
+
+/**
+ * The heights the windows in stacks that run past the host's bottom are held to: for each stack
+ * (a window and those under it, top to bottom), one level that the taller windows are cut to
+ * (never below MIN_HEIGHT, nor a window under its own), so that the stack fits.
+ */
+function stackCaps(docks: DockState[], host: Rect, rects: Map<string, Rect>, natural: NaturalHeight): Map<string, number> {
+    const byId = new Map(docks.map((d) => [d.id, d]));
+    const below = new Map<string, DockState[]>();
+    for (const d of docks) {
+        const above = under(d);
+        if (above && rects.has(above)) below.set(above, [...(below.get(above) ?? []), d]);
+    }
+    // every stack, from a window not under another down each way it branches
+    const stacks: string[][] = [];
+    const walk = (id: string, path: string[]) => {
+        const next = below.get(id) ?? [];
+        if (!next.length) { stacks.push(path); return; }
+        for (const d of next) if (!path.includes(d.id)) walk(d.id, [...path, d.id]);
+    };
+    for (const d of docks) {
+        const above = under(d);
+        if ((!above || !rects.has(above)) && below.has(d.id)) walk(d.id, [d.id]);
+    }
+
+    const caps = new Map<string, number>();
+    const bottom = host.y + host.height;
+    for (const stack of stacks) {
+        const heights = stack.map((id) => Math.min(wanted(byId.get(id)!, natural), host.height));
+        const room = bottom - rects.get(stack[0])!.y;
+        const total = heights.reduce((a, b) => a + b, 0);
+        if (total <= room) continue;
+        // the level L where Σ min(h, max(L, floor)) = room, floor = min(h, MIN_HEIGHT); with no
+        // room for even the floors, each is held at its floor
+        const floors = heights.map((h) => Math.min(h, MIN_HEIGHT));
+        if (floors.reduce((a, b) => a + b, 0) >= room) {
+            stack.forEach((id, i) => caps.set(id, Math.min(caps.get(id) ?? Infinity, floors[i])));
+            continue;
+        }
+        // (L ≥ MIN_HEIGHT here, so that's Σ min(h, L) = room: fill from the shortest up)
+        const sorted = [...heights].sort((a, b) => a - b);
+        let left = room, level = MIN_HEIGHT;
+        for (let i = 0; i < sorted.length; i++) {
+            const even = left / (sorted.length - i);
+            if (sorted[i] >= even) { level = Math.max(MIN_HEIGHT, Math.floor(even)); break; }
+            left -= sorted[i];
+        }
+        stack.forEach((id, i) => {
+            if (heights[i] > level) caps.set(id, Math.min(caps.get(id) ?? Infinity, level));
+        });
+    }
+    return caps;
+}
+
+function place(docks: DockState[], host: Rect, natural: NaturalHeight, caps: Map<string, number>): Map<string, Rect> {
     const byId = new Map(docks.map((d) => [d.id, d]));
     const out = new Map<string, Rect>();
     const visiting = new Set<string>();
@@ -76,8 +145,7 @@ export function resolve(docks: DockState[], host: Rect, natural: NaturalHeight =
         visiting.add(d.id);
 
         const width = Math.min(Math.max(MIN_WIDTH, d.width), host.width);
-        let height = d.collapsed ? TITLE_HEIGHT : Math.max(TITLE_HEIGHT, Math.min(d.height, natural(d.id) ?? Infinity));
-        height = Math.min(height, host.height);
+        let height = Math.min(wanted(d, natural), host.height, caps.get(d.id) ?? Infinity);
 
         const place = (snap: Snap | undefined, free: number, size: number): number => {
             if (!snap) return free;
