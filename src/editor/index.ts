@@ -23,4 +23,4 @@ export * from './session';
 export * from './settings';
 export * from './store';
 export * from './viewport';
-export * from './zip';
+export * from '../zip'; // moved to core's main entry point; still exported here as before

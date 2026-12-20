@@ -7,7 +7,7 @@ import { exportGame, GAME_GLOBAL, physicsDimension, usesPhysics } from '../engin
 import { newProject } from '../engine/project';
 import { EditorSession } from '../editor/session';
 import { memoryStore } from '../editor/store';
-import { zip } from '../editor/zip';
+import { zip } from '../zip';
 
 export const exportTests: TestSuite = {
     'export: a game is index.html, player.js and game.js, which holds the project'() {
