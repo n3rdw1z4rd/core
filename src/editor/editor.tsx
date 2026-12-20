@@ -20,7 +20,7 @@ import { FILE_DRAG_TYPE, FilesPanel } from './files-panel';
 import { Inspector } from './inspector';
 import { leftPanels } from './left-panels';
 import { ScriptPanel } from './script-panel';
-import { zip } from './zip';
+import { zip } from '../zip';
 import { ENTITY_TEMPLATES, EditorSession } from './session';
 import {
     browserProjects, browserStore, canOpenFolders, clearRecentProjects, directoryStore, ensureAccess, forgetProject, hasBrowserStorage,
