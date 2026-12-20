@@ -181,6 +181,70 @@ export function promptBox(title: string, { message, fields = [], ok = "OK", canc
     return answer;
 }
 
+/** the open busyBox dialog, and the messages of the calls showing it (the newest is shown) */
+let busy: { dialog: HTMLDialogElement, text: HTMLElement, calls: { message: string | Signal<string> }[], unsubscribe?: () => void } | null = null;
+
+const showBusy = (): void => {
+    if (!busy) return;
+    busy.unsubscribe?.();
+    const message = busy.calls[busy.calls.length - 1].message;
+    const text = busy.text;
+    if (typeof message === "string") {
+        text.textContent = message;
+        busy.unsubscribe = undefined;
+    } else {
+        text.textContent = message.get();
+        busy.unsubscribe = message.subscribe((m) => { text.textContent = m; });
+    }
+};
+
+/**
+ * Shows a modal "working" dialog with `message` (a string, or a Signal to update it as the work
+ * goes on) while `work` runs, and resolves or rejects as it does. The page behind can't be used
+ * and Escape doesn't close it. The dialog is painted before `work` starts, so it shows even when
+ * the work blocks the page (parsing a big file). Calls made while one is open share its dialog,
+ * which shows the newest message; `ask()` and the others open on top of it.
+ *
+ * ```ts
+ * const model = await busyBox(`Loading ${file.name}…`, () => load(file));
+ * ```
+ */
+export async function busyBox<T>(message: string | Signal<string>, work: () => Promise<T> | T): Promise<T> {
+    injectStyle("smoke-sheet", SHEET_CSS);
+    const call = { message };
+    if (!busy) {
+        const text = <p className="smoke-busy-text" /> as HTMLElement;
+        const dialog = (
+            <dialog className="smoke-sheet smoke-busy" aria-busy="true">
+                <div className="smoke-busy-body"><span className="smoke-busy-spinner" aria-hidden="true" />{text}</div>
+            </dialog>
+        ) as HTMLDialogElement;
+        // (not closed by Escape: it closes when the work is done)
+        dialog.addEventListener("cancel", (e) => e.preventDefault());
+        document.body.append(dialog);
+        dialog.showModal();
+        busy = { dialog, text, calls: [] };
+    }
+    busy.calls.push(call);
+    showBusy();
+    try {
+        // two frames: the dialog is on screen before the work can block the page
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        return await work();
+    } finally {
+        if (busy) {
+            busy.calls = busy.calls.filter((c) => c !== call);
+            if (busy.calls.length) showBusy();
+            else {
+                busy.unsubscribe?.();
+                busy.dialog.close();
+                busy.dialog.remove();
+                busy = null;
+            }
+        }
+    }
+}
+
 const SHEET_CSS = `
 .smoke-sheet { padding: 0; max-height: min(44rem, calc(100vh - 24px)); color: ${COLOR_FG}; background: ${COLOR_BG};
   border: 1px solid ${COLOR_BORDER}; border-radius: 8px; box-shadow: 0 12px 40px rgba(0, 0, 0, .55); font-family: ${FONT_MONO}; font-size: ${FONT_SIZE_MD}; }
@@ -205,4 +269,11 @@ const SHEET_CSS = `
 .smoke-prompt-field input:focus, .smoke-prompt-field select:focus { outline: 2px solid var(--smoke-accent); outline-offset: -1px; }
 .smoke-prompt-check { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; }
 .smoke-prompt .smoke-ask-buttons { margin-top: 14px; }
+.smoke-busy { width: fit-content; min-width: min(16rem, calc(100vw - 24px)); max-width: min(30rem, calc(100vw - 24px)); }
+.smoke-busy-body { display: flex; align-items: center; gap: 12px; padding: 16px 18px; }
+.smoke-busy-text { margin: 0; line-height: 1.4; overflow-wrap: anywhere; }
+.smoke-busy-spinner { flex: none; width: 18px; height: 18px; border-radius: 50%; border: 2px solid ${COLOR_BORDER};
+  border-top-color: var(--smoke-accent); animation: smoke-busy-spin .8s linear infinite; }
+@keyframes smoke-busy-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .smoke-busy-spinner { animation-duration: 2.4s; } }
 `;
