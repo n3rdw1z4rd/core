@@ -5,6 +5,7 @@ import { Select } from '../smoke-ui/components/Menu';
 import { Row } from '../smoke-ui/components/Row';
 import { Toggle } from '../smoke-ui/components/Toggle';
 import type { FieldDef } from '../three/schema';
+import { FILE_DRAG_TYPE } from './files-panel';
 
 /**
  * One editable value in the inspector: its control, and a `sync` that the inspector calls each
@@ -153,6 +154,31 @@ function assetControl(name: string, def: FieldDef, json: unknown, commit: (json:
     });
     const node = b.node(<Row label={name}><Select options={options} signal={b.signal} label={name} /></Row>) as HTMLElement;
     node.addEventListener('pointerdown', () => options.set(choices(value)), true);
+    // a file dragged from the file tree: take it if it's the right kind
+    const dropped = (ev: DragEvent): string | null => {
+        const path = ev.dataTransfer?.getData(FILE_DRAG_TYPE) ?? '';
+        return path && (!accept || accept.some((ext) => path.toLowerCase().endsWith(ext))) ? path : null;
+    };
+    node.addEventListener('dragover', (ev) => {
+        if (!ev.dataTransfer?.types.includes(FILE_DRAG_TYPE)) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.dataTransfer.dropEffect = 'link';
+        node.classList.add('editor-drop-target');
+    });
+    node.addEventListener('dragleave', () => node.classList.remove('editor-drop-target'));
+    node.addEventListener('drop', (ev) => {
+        node.classList.remove('editor-drop-target');
+        if (!ev.dataTransfer?.types.includes(FILE_DRAG_TYPE)) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        const path = dropped(ev);
+        if (!path || path === value || node.querySelector(':disabled')) return;
+        value = path;
+        options.set(choices(path));
+        b.sync(path);
+        commit(path);
+    });
     return {
         node: lock(node),
         sync: (v) => {

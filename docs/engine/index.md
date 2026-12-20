@@ -126,7 +126,7 @@ runtime.setMode("play");                          // it falls
 - **The fixed step.** Physics steps once per fixed update ([`fixedStep`](/api/engine/classes/Runtime), 1/60 s), after the components' `fixedUpdate`, so forces a script adds there count in that step. Dynamic bodies then move their entities.
 - **Moving a body yourself:** set its entity's position or rotation, and the body is moved there at the next step.
 - **Gravity** is a project setting (`settings.physics.gravity`, default 9.81 m/s² down).
-- **Rapier** is an optional peer dependency, `@dimforge/rapier3d-compat`. Install it to use physics: `npm install @dimforge/rapier3d-compat`. It's loaded the first time a scene has a body or collider, so a game without physics never loads it. `physicsOf(runtime)` is the runtime's physics: `bodyOf(entity)` and `colliderOf(entity)` give the Rapier objects while the game runs, and `world` the Rapier world.
+- **Rapier** is an optional peer dependency, `@dimforge/rapier3d-compat` (`@dimforge/rapier2d-compat` for 2D). Install the one your game uses: `npm install @dimforge/rapier3d-compat`. It's loaded the first time a scene has a body or collider, so a game without physics never loads it. `physicsOf(runtime)` is the runtime's physics: `bodyOf(entity)` and `colliderOf(entity)` give the Rapier objects while the game runs, and `world` the Rapier world.
 
 ### Physics in scripts
 
@@ -150,7 +150,18 @@ export function collisionStart(entity, self, ctx, event) {
 
 The graph view has nodes for these: **Get velocity**, **Ray** (hit and how far, in one of six directions), **Touching** and **Push** (a kick, or setting the velocity).
 
-Still to come: collision layers, joints, and 2D physics.
+### 2D physics
+
+Set `settings.physics.dimension` to `"2d"` (**Physics: 2D** in the editor's settings) and the same components run on Rapier 2D, on the X–Y plane. Look at it with an orthographic camera pointing down −Z.
+
+- **Bodies** move along X and Y and turn about Z only. An entity keeps its Z (use it to draw things in front of or behind each other), and any tilt it has.
+- **Shapes** are their outlines on the plane: a sphere is a circle, a box a rectangle, a cylinder seen side on a rectangle, a cone a triangle. A capsule, cylinder or cone stands along Y, or lies along X. **Hull** is the convex outline of the entity's mesh, and **mesh** its triangles, both flattened onto the plane (a mesh edge-on to it, like a floor plane facing up, has no 2D shape).
+- **In scripts,** `ctx.physics` works the same, with Z left out: a raycast goes along the plane from the origin's Z, `applyTorque` and the turning speed use Z only, and `RigidBody`'s **Lock rotation Z** stops it turning.
+- **Gravity** uses X and Y.
+
+Switching between 3D and 2D while the game runs makes the physics world again; bodies carry on from where they are.
+
+Still to come: collision layers and joints.
 
 ## Projects
 

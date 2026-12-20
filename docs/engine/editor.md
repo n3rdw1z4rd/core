@@ -82,6 +82,23 @@ Esc closes the script editor.
 
 The starter components (Spin, and **New component…**) are written so they open as graphs. Built-in components (Mesh, Light, Camera, Model, Audio) are part of the engine, not scripts, so they open in neither view.
 
+## Files
+
+Under the hierarchy, **Files** lists the project's files by folder: its scenes, components (`components/`), prefabs and assets. Drag the divider between the two to share the height; click **Scene** or **Files** to fold one away. Both are kept for next time.
+
+| | |
+|---|---|
+| Open | double-click: a scene opens, a component opens in the script editor, a prefab or model is placed in front of the camera |
+| Place | drag a prefab or model into the view: it lands where you drop it, on what's under the pointer or on the ground |
+| Use | drag an asset onto a field in the inspector that takes that kind, such as `Mesh`'s texture |
+| Rename | F2, or **Rename…** in its menu |
+| Delete | Delete, or **Delete…** in its menu: it says first what uses the file |
+| More | right-click: **New scene…**, **New component…**, **Import assets…**, and for a scene **Start the game here** |
+
+- **Scenes:** a project can have several. Opening another keeps the changes to the one you leave, unsaved, until Save; undo starts again in each. The game starts in the one marked **start**; **open** marks the one you're editing. A new scene has a camera and lights.
+- **Renaming** a component renames it on every entity, in every scene and prefab. Renaming an asset changes every field that uses it, in scenes, prefabs and materials. A script that names the old one in its code is pointed out, to change by hand. Files stay in their folders.
+- **Deleting** and **renaming** are saved with Save, like everything else: Save deletes the old files.
+
 ## Assets
 
 Models, textures and sounds are the project's assets, kept in its `assets/` folder.
@@ -90,7 +107,7 @@ Models, textures and sounds are the project's assets, kept in its `assets/` fold
 - **Using:** fields that take an asset are dropdowns of the project's assets of the right kind, with **Import…** at the end: `Model`'s model, `Mesh`'s texture, `Audio`'s clip. A `Model`'s **Animation** lists the model's clips.
 - **Formats:** models are `.glb`, `.gltf` with its `.bin` and textures (import them together), or `.fbx` (import the textures it uses with it); textures are `.png`, `.jpg`, `.webp` and `.tga`; sounds are `.mp3`, `.ogg`, `.wav` and `.m4a`.
 - **Replacing:** importing a file with the name of an asset the project has replaces it, after asking; so does **Replace…** in its menu. Everything that uses it reloads.
-- **Deleting:** **Delete…** in an asset's menu takes it out of the project. Components that use it show nothing. Its file stays where it was.
+- **Deleting:** **Delete…** in an asset's menu takes it out of the project. Components that use it show nothing. Save deletes its file.
 - **Saving:** imported assets are saved with the project, and exported games include them.
 
 Sounds only play in play mode, so the editor is quiet while you work.
@@ -108,7 +125,7 @@ Sounds only play in play mode, so the editor is quiet while you work.
 A prefab is an entity and everything under it, kept to place again or to spawn from scripts (`ctx.runtime.spawn("Tree")`, see [prefabs](/engine/#prefabs)).
 
 - **Saving:** **Save as prefab…** in the inspector's **Entity** menu. Its name is a file name (`prefabs/<name>.prefab.json`); saving over a prefab of the same name replaces it, after asking.
-- **Placing:** **Add → Prefab** puts a copy in front of the camera, as one undoable step. **Project → Prefabs** lists them, each with **Place in scene** and **Delete…**.
+- **Placing:** **Add → Prefab** puts a copy in front of the camera, as one undoable step. **Project → Prefabs** lists them, each with **Place in scene** and **Delete…**; so does **Files**, where you can also drag one into the view.
 - **Copies aren't linked:** changing or replacing a prefab doesn't change copies already placed.
 - Prefabs are saved with the project, and exported games include them.
 
@@ -122,7 +139,7 @@ The **Entity** menu also has **Duplicate** (Ctrl+D) and **Delete**.
 index.html   the page: the game, full size
 player.js    the engine and three.js, prebuilt
 game.js      the project: project.json, scenes, scripts, prefabs, assets
-physics.js   Rapier, prebuilt: only in games with physics
+physics.js   Rapier (3D or 2D, as the project's physics is), prebuilt: only in games with physics
 ```
 
 - **On the web,** it downloads as a zip. **In the desktop app,** it asks where, and makes a folder there.
@@ -137,7 +154,7 @@ physics.js   Rapier, prebuilt: only in games with physics
 - **Editor:** fly speed, look sensitivity, invert look, the grid, collider outlines, and clearing the Recent list. These are the editor's own, kept on this computer.
 - **Project:** the project's name and the scene it starts in.
 - **Rendering:** background colour, fog, shadows, and the highest pixel ratio the game draws at.
-- **Physics:** gravity, in metres per second² on each axis (default 9.81 down).
+- **Physics:** 3D or 2D (on the X–Y plane; see [2D physics](/engine/#2d-physics)), and gravity, in metres per second² on each axis (default 9.81 down). Collider outlines show the shapes 2D physics uses.
 - **Input:** the game's actions. Add an action, name it, then **+ Add binding** and press a key, a mouse button, the wheel or a gamepad button or stick (Escape cancels). Scripts read actions through `ctx.input`, e.g. `ctx.input.isActionPressed("jump")`.
 
 Project settings apply at once and are saved with the project.

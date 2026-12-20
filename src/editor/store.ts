@@ -19,6 +19,8 @@ export interface ProjectStore extends ProjectSource {
     writeBytes(path: string, bytes: Uint8Array): Promise<void>;
     /** whether a file exists */
     exists(path: string): Promise<boolean>;
+    /** deletes a file, if it's there (a file renamed or deleted in the project, at Save) */
+    remove(path: string): Promise<void>;
     /** the folder handle, for a folder or browser store (kept in Recent) */
     readonly handle?: FileSystemDirectoryHandle;
 }
@@ -74,6 +76,19 @@ export function directoryStore(handle: FileSystemDirectoryHandle, kind: 'folder'
                 return false;
             }
         },
+        async remove(path) {
+            let dir: FileSystemDirectoryHandle, name: string;
+            try {
+                [dir, name] = await dirOf(handle, path, false);
+            } catch {
+                return; // its folder isn't there either
+            }
+            try {
+                await dir.removeEntry(name);
+            } catch (e) {
+                if ((e as Error)?.name !== 'NotFoundError') throw e;
+            }
+        },
     };
 }
 
@@ -110,6 +125,10 @@ export function memoryStore(
         },
         async exists(path) {
             return path in files || path in bytes;
+        },
+        async remove(path) {
+            delete files[path];
+            delete bytes[path];
         },
     };
 }
