@@ -2,6 +2,7 @@ import { Signal } from '../signal';
 import type { InputActionMap } from '../input/input-action-map';
 import { onCleanup, unmount } from '../smoke-ui/cleanup';
 import { Choices } from '../smoke-ui/components/Choices';
+import { pickFiles as pickFileDialog } from '../smoke-ui/components/files';
 import { Icon } from '../smoke-ui/components/Icon';
 import { Menu, type MenuEntry } from '../smoke-ui/components/Menu';
 import { alertBox, ask, promptBox } from '../smoke-ui/components/Sheet';
@@ -130,15 +131,8 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
     /* ── assets ────────────────────────────────────────────────── */
 
     /** asks for files; `accept` limits them to some extensions */
-    const pickFiles = (accept: readonly string[] | undefined, multiple: boolean): Promise<File[]> => new Promise((resolve) => {
-        const input = document.createElement('input');
-        input.type = 'file';
-        input.multiple = multiple;
-        input.accept = (accept ?? [...ASSET_TYPES.model, '.bin', ...ASSET_TYPES.texture, ...ASSET_TYPES.audio]).join(',');
-        input.addEventListener('change', () => resolve([...(input.files ?? [])]), { once: true });
-        input.addEventListener('cancel', () => resolve([]), { once: true });
-        input.click();
-    });
+    const pickFiles = (accept: readonly string[] | undefined, multiple: boolean): Promise<File[]> =>
+        pickFileDialog({ accept: accept ?? [...ASSET_TYPES.model, '.bin', ...ASSET_TYPES.texture, ...ASSET_TYPES.audio], multiple });
 
     /** imports files as assets, asking first before replacing ones of the same name; returns their paths */
     const importFiles = async (files: File[]): Promise<string[]> => {
