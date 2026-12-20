@@ -10,7 +10,7 @@ app.
 
 This is the plan agreed before any code. Change this file when a decision changes.
 
-**Status:** milestone 1 is built (import, view and export).
+**Status:** milestones 1 (import, view and export) and 2 (the editable mesh, and edit mode's selection) are built.
 
 ## Ground rules
 
@@ -71,8 +71,9 @@ The modeler edits a **`ModelDoc`**, its own document, separate from the engine's
 - materials
 - animation clips
 
-Milestone 1 holds the meshes as three `BufferGeometry`, because nothing can edit them yet.
-Milestone 2 replaces that with the editable mesh below.
+The meshes stay three `BufferGeometry`, which is what the view draws and the exporters write. A
+mesh is read into the editable mesh below when edit mode starts on it, and (from milestone 3,
+when the mesh can change) written back when it's changed.
 
 ### The editable mesh (milestone 2)
 
@@ -90,6 +91,40 @@ vertices, edges, faces, and one **loop** per face corner.
 
 That makes import → edit → export lossless, so imported models stay usable after editing. The
 round trip gets tests of its own.
+
+As built (`src/modeler/mesh.ts`, `EditMesh`):
+
+- **Arrays of indices**, not objects: positions, each vertex's edges (its disk), each edge's
+  loops (its radial cycle), each face's loops in order. Fast to build for a 24k-triangle mesh
+  (about 80 ms) and simple to snapshot for undo.
+- **Which attributes go where:** position, `skinIndex`, `skinWeight` and morph positions with the
+  vertex; everything else (normals, UVs, colours, tangents, morph normals) with the loop.
+- **Welding** joins vertices with the same position and the same vertex data, exactly (no
+  tolerance), so nothing moves.
+- **Kept as read:** the attributes' array types and normalized flags, groups and their order,
+  morphs, and triangles that are degenerate once welded (kept apart, written back as they were).
+- **Triangles stay triangles:** a quad read from OBJ or FBX arrives as two triangles, so its
+  diagonal is an edge. Joining triangles into quads is a tool for milestone 3.
+- **Selection** (vertices, edges, faces, and the mode) lives on the edit mesh and is flushed as
+  Blender does: faces with all their vertices selected are selected, and the reverse.
+- **Links back** to the geometry it was read from (`source`), so edit mode draws the vertices
+  where the mesh shows them (skinned, morphed) and picks faces with three's raycast.
+
+### Edit mode (milestone 2)
+
+- **Tab** edits the active mesh (`src/modeler/edit-mode.ts`, `EditMode`). The edit mesh is
+  kept per geometry while the modeler runs, so the selection is there again next time, and is
+  shared by meshes that share a geometry, as Blender's linked duplicates are.
+- **Drawing and picking** (`src/modeler/edit-view.ts`, `EditView`): vertices as points, edges as
+  lines, selected faces tinted. The mesh's depth is drawn again, pushed back a little, so its
+  own elements show over it, and elements behind it don't. Picking reads that depth once per
+  click or box, so hidden elements aren't picked. X-ray (Alt+Z) shows and picks through it.
+  Other objects don't hide the edited mesh's elements.
+- **Playback stops** on entering, so the mesh is in its rest pose; the elements are where the
+  mesh shows them then.
+- **Undo** is `src/editor/history.ts`'s `History`, imported (it depends only on `Signal`).
+  Entering and leaving edit mode, the select mode and every change of selection are undoable.
+  Object mode's selection isn't, yet.
 
 ## Milestone 1 in detail
 

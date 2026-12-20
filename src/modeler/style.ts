@@ -9,6 +9,10 @@ export const MODELER_CSS = /* css */ `
 }
 .modeler-stage { position: absolute; inset: 0; }
 .modeler-canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
+.modeler-box-select {
+    position: absolute; pointer-events: none; z-index: 1;
+    border: 1px dashed var(--smoke-fg); background: color-mix(in srgb, var(--smoke-fg) 8%, transparent);
+}
 .modeler-toolbar, .modeler-left, .modeler-props, .modeler-status {
     position: absolute; background: var(--modeler-glass); backdrop-filter: blur(8px);
     border: 1px solid var(--smoke-border); border-radius: var(--smoke-radius-md);

@@ -17,6 +17,8 @@ import { MODEL_FILES } from './load';
 import { describeStats, materialsOf, modelStats, texturesOf, type ModelDoc } from './model';
 import { saveFiles } from './save';
 import { MODELER_CSS } from './style';
+import { EditMode } from './edit-mode';
+import type { SelectMode } from './mesh';
 import { ModelViewport, type Shading, type ViewSide } from './viewport';
 
 /** Options for {@link createModeler}. @category Modeler */
@@ -39,6 +41,8 @@ export interface Modeler {
     readonly selection: Signal<Object3D[]>;
     /** the Unity package open in the Package panel, if any */
     readonly package: Signal<OpenedPackage | null>;
+    /** edit mode: the mesh edited, its selection, and the undo history */
+    readonly edit: EditMode;
     /** Opens files: model files (with the files they use) and Unity packages. */
     openFiles(files: (File | ModelerFile)[], mode?: OpenMode): Promise<void>;
     /** Opens prefabs and models of the open Unity package. */
@@ -79,6 +83,8 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     const root = <div className="modeler">{stage}</div> as HTMLElement;
     container.append(root);
     const viewport = new ModelViewport(stage);
+    const editMode = new EditMode(viewport);
+    const editing = () => editMode.mesh.get();
 
     const message = new Signal('');
     let messageTimer = 0;
@@ -104,6 +110,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     /* ── the model ─────────────────────────────────────────────── */
 
     const setModel = (doc: ModelDoc | null) => {
+        editMode.reset();
         model.set(doc);
         selection.set([]);
         viewport.setModel(doc);
@@ -269,6 +276,30 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         hide(objects().filter((o) => !keep.has(o) && o.visible), false);
     };
 
+    /* ── edit mode ─────────────────────────────────────────────── */
+
+    const isMesh = (o: Object3D | undefined): o is Mesh => !!o && (o as Mesh).isMesh === true;
+    /** Tab: edits the active mesh, or goes back to object mode */
+    const toggleEdit = () => {
+        if (editing()) return editMode.toggle(null);
+        const sel = selection.get();
+        const o = sel[sel.length - 1];
+        if (!isMesh(o)) return say(o ? `${o.name || 'This'} is not a mesh: select a mesh to edit it` : 'Select a mesh to edit it (Tab)');
+        if (!isShown(o)) return say(`${o.name || 'This mesh'} is hidden`);
+        selection.set([o]);
+        editMode.toggle(o);
+    };
+    const isShown = (o: Object3D) => { for (let at: Object3D | null = o; at; at = at.parent) if (!at.visible) return false; return true; };
+    const editAll = () => editMode.change('Select all', (e) => e.selectAll());
+    const editNone = () => editMode.change('Select none', (e) => e.clearSelection());
+    const editInvert = () => editMode.change('Invert selection', (e) => e.invertSelection());
+    const editLinked = () => editMode.change('Select linked', (e) => e.selectLinked());
+    editMode.onEnter = (mesh) => { if (selection.get().at(-1) !== mesh) selection.set([mesh]); };
+    viewport.onEditPick = (element, add) => editMode.click(element, add);
+    viewport.onBoxSelect = (rect, how) => editMode.box(rect, how);
+    const undo = () => { const c = editMode.history.undoLabel; editMode.undo(); if (c) say(`Undid ${c}`); };
+    const redo = () => { const c = editMode.history.redoLabel; editMode.redo(); if (c) say(`Redid ${c}`); };
+
     /* ── the toolbar ───────────────────────────────────────────── */
 
     const noModel = Signal.computed(() => !model.get());
@@ -288,9 +319,16 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         'separator',
         { label: 'About…', onSelect: guard(() => alertBox('Core Modeler', `A small model editor, from @n3rdw1z4rd/core.${options.version ? `\n\n${options.version}` : ''}`)) },
     ];
+    const editMenu = (): MenuEntry[] => [
+        { label: editMode.history.undoLabel ? `Undo ${editMode.history.undoLabel}` : 'Undo', shortcut: 'Ctrl+Z', onSelect: undo, disabled: !editMode.history.canUndo.get() },
+        { label: editMode.history.redoLabel ? `Redo ${editMode.history.redoLabel}` : 'Redo', shortcut: 'Ctrl+Shift+Z', onSelect: redo, disabled: !editMode.history.canRedo.get() },
+        'separator',
+        { label: editing() ? 'Object mode' : 'Edit mode', shortcut: 'Tab', onSelect: toggleEdit, disabled: !model.get() },
+        { label: viewport.xray.get() ? 'X-ray off' : 'X-ray', shortcut: 'Alt+Z', title: 'In edit mode: see and select through the mesh', onSelect: () => viewport.xray.set(!viewport.xray.get()) },
+    ];
     const side = (label: string, s: ViewSide, shortcut: string): MenuEntry => ({ label, shortcut, onSelect: () => viewport.viewFrom(s) });
     const viewMenu = (): MenuEntry[] => [
-        { label: 'Frame selected', shortcut: 'Numpad .', onSelect: () => viewport.frame(selection.get()) },
+        { label: 'Frame selected', shortcut: 'Numpad .', onSelect: () => frameSelected() },
         { label: 'Frame all', shortcut: 'Home', onSelect: () => viewport.frame() },
         'separator',
         side('Front', 'front', 'Numpad 1'), side('Back', 'back', 'Ctrl+Numpad 1'),
@@ -300,7 +338,16 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         'separator',
         { label: viewport.showGrid.get() ? 'Hide the grid' : 'Show the grid', onSelect: () => viewport.showGrid.set(!viewport.showGrid.get()) },
     ];
-    const selectMenu = (): MenuEntry[] => [
+    const selectMenu = (): MenuEntry[] => editing() ? [
+        { label: 'All', shortcut: 'A', onSelect: editAll },
+        { label: 'None', shortcut: 'Alt+A', onSelect: editNone },
+        { label: 'Invert', shortcut: 'Ctrl+I', onSelect: editInvert },
+        { label: 'Linked', shortcut: 'Ctrl+L', title: 'Everything connected to what is selected', onSelect: editLinked },
+        'separator',
+        ...(['vertex', 'edge', 'face'] as SelectMode[]).map((m, i): MenuEntry => ({
+            label: `${editMode.selectMode.get() === m ? '● ' : ''}${m === 'vertex' ? 'Vertices' : m === 'edge' ? 'Edges' : 'Faces'}`, shortcut: String(i + 1), onSelect: () => editMode.setSelectMode(m),
+        })),
+    ] : [
         { label: 'All', shortcut: 'A', onSelect: selectAll, disabled: !model.get() },
         { label: 'None', shortcut: 'Alt+A', onSelect: () => selection.set([]) },
         { label: 'Invert', shortcut: 'Ctrl+I', onSelect: invert, disabled: !model.get() },
@@ -310,16 +357,32 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         { label: 'Show all', shortcut: 'Alt+H', onSelect: revealAll, disabled: !model.get() },
     ];
     const title = Signal.computed(() => model.get()?.name ?? 'Core Modeler');
+    // the toolbar's mode buttons, in step with edit mode (a click goes through it, for undo)
+    const modeChoice = new Signal<'object' | 'edit'>('object');
+    const selectModeChoice = new Signal<SelectMode>('vertex');
+    const frameSelected = () => (editing() ? viewport.frameElements() : viewport.frame(selection.get()));
 
     const toolbar = (
         <header className="modeler-toolbar" role="toolbar" aria-label="Core Modeler">
             <div className="modeler-toolbar-group">
                 <Menu label="File" items={fileMenu} />
+                <Menu label="Edit" items={editMenu} />
                 <Menu label="View" items={viewMenu} />
                 <Menu label="Select" items={selectMenu} />
                 <span className="modeler-title">{title}</span>
             </div>
             <div className="modeler-toolbar-group">
+                <span style={{ display: Signal.computed(() => (editMode.mesh.get() ? 'contents' : 'none')) }}>
+                    <Choices<SelectMode> signal={selectModeChoice} options={[
+                        { value: 'vertex', label: 'Vertex', title: 'Select vertices (1)' },
+                        { value: 'edge', label: 'Edge', title: 'Select edges (2)' },
+                        { value: 'face', label: 'Face', title: 'Select faces (3)' },
+                    ]} />
+                </span>
+                <Choices<'object' | 'edit'> signal={modeChoice} options={[
+                    { value: 'object', label: 'Object', title: 'Object mode: select objects (Tab)' },
+                    { value: 'edit', label: 'Edit', title: 'Edit mode: select the vertices, edges and faces of a mesh (Tab)' },
+                ]} />
                 <Choices<Shading> signal={viewport.shading} options={[
                     { value: 'material', label: 'Material', title: 'With its materials, lit (Z cycles)' },
                     { value: 'solid', label: 'Solid', title: 'One grey material, to see the shape (Z cycles)' },
@@ -472,6 +535,21 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         const sel = selection.get();
         const activeObject = sel[sel.length - 1];
         const parts: HTMLElement[] = [];
+        const edit = editMode.edit;
+        if (edit) {
+            const c = edit.counts();
+            const of = (n: number, all: number) => `${n.toLocaleString('en')} of ${all.toLocaleString('en')} selected`;
+            parts.push(section('Edit mesh',
+                row('Mesh', editing()!.name || '(unnamed)'),
+                row('Vertices', of(edit.selectedVerts.size, c.vertices)),
+                row('Edges', of(edit.selectedEdges.size, c.edges)),
+                row('Faces', of(edit.selectedFaces.size, c.faces)),
+                <p className="modeler-muted modeler-small">{[
+                    c.boundaryEdges ? `${plural(c.boundaryEdges, 'open edge')}` : 'closed',
+                    c.nonManifoldEdges ? plural(c.nonManifoldEdges, 'non-manifold edge') : '',
+                    c.degenerate ? plural(c.degenerate, 'degenerate triangle') : '',
+                ].filter(Boolean).join(' · ')}</p> as HTMLElement));
+        }
         if (activeObject) {
             const o = activeObject;
             const deg = (r: number) => fmt(MathUtils.radToDeg(r));
@@ -513,7 +591,9 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         <footer className="modeler-status" role="status">
             {options.version ? <span className="modeler-status-version" title="Core Modeler version">{options.version}</span> : null}
             <span className="modeler-status-message">{message}</span>
-            <span className="modeler-status-hint">Middle-drag orbit · Shift pans · wheel zooms · Alt+left-drag orbits · Numpad . frames</span>
+            <span className="modeler-status-hint">{Signal.computed(() => (editMode.mesh.get()
+                ? 'Click selects · drag a box (Shift adds, Ctrl takes away) · 1 2 3 vertex/edge/face · Alt+Z X-ray · Tab object mode'
+                : 'Middle-drag orbit · Shift pans · wheel zooms · Alt+left-drag orbits · Numpad . frames · Tab edits'))}</span>
         </footer>
     ) as HTMLElement;
     const empty = (
@@ -554,6 +634,8 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         model.subscribe(refresh),
         viewport.playing.subscribe(refresh),
         selection.subscribe((list) => {
+            // picking another object (in the outliner) leaves edit mode
+            if (editing() && list.at(-1) !== editing()) editMode.toggle(null);
             viewport.select(list);
             syncing = true;
             active.set(list.length ? list[list.length - 1].uuid : null);
@@ -568,6 +650,19 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             requestAnimationFrame(layout);
         }),
         offActive,
+        editMode.changed.subscribe(refresh),
+        editMode.mesh.subscribe((m) => {
+            modeChoice.set(m ? 'edit' : 'object');
+            root.classList.toggle('modeler-editing', !!m);
+        }),
+        editMode.selectMode.subscribe((m) => selectModeChoice.set(m)),
+        modeChoice.subscribe((m) => {
+            if ((m === 'edit') === !!editing()) return;
+            toggleEdit();
+            // couldn't: the buttons go back
+            queueMicrotask(() => modeChoice.set(editing() ? 'edit' : 'object'));
+        }),
+        selectModeChoice.subscribe((m) => { if (m !== editMode.selectMode.get()) editMode.setSelectMode(m); }),
     ];
     viewport.onPick = (o, add) => {
         // a click on a mesh picks its object: the mesh itself
@@ -616,17 +711,30 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         const run = (fn: () => unknown) => { e.preventDefault(); guard(fn)(); };
         const k = e.key.toLowerCase();
         if (mod(e) && k === 'o') return run(openAction('open'));
+        if (mod(e) && ((k === 'z' && e.shiftKey) || k === 'y')) return run(redo);
+        if (mod(e) && k === 'z') return run(undo);
+        // Tab still moves the focus in the panels
+        const inView = !document.activeElement || document.activeElement === document.body || document.activeElement === viewport.canvas;
+        if (e.key === 'Tab' && inView && !mod(e) && !e.altKey) return run(toggleEdit);
+        if (k === 'z' && e.altKey && !mod(e)) return run(() => viewport.xray.set(!viewport.xray.get()));
+        if (editing()) {
+            if (mod(e) && k === 'i') return run(editInvert);
+            if (mod(e) && k === 'l') return run(editLinked);
+            if (!mod(e) && !e.altKey && /^Digit[123]$/.test(e.code)) return run(() => editMode.setSelectMode((['vertex', 'edge', 'face'] as const)[+e.code.slice(5) - 1]));
+            if (!mod(e) && k === 'a') return run(e.altKey ? editNone : editAll);
+            if (!mod(e) && (k === 'h' || e.key === ' ' || e.key === 'Escape')) return;
+        }
         if (mod(e) && k === 'i') return run(invert);
         if (e.code.startsWith('Numpad')) {
             const n = e.code.slice(6);
             const sides: Record<string, [ViewSide, ViewSide]> = { '1': ['front', 'back'], '3': ['right', 'left'], '7': ['top', 'bottom'] };
             if (sides[n]) return run(() => viewport.viewFrom(sides[n][mod(e) ? 1 : 0]));
             if (n === '5') return run(() => viewport.toggleProjection());
-            if (n === 'Decimal') return run(() => viewport.frame(selection.get()));
+            if (n === 'Decimal') return run(frameSelected);
         }
         if (mod(e)) return;
         if (e.key === 'Home') return run(() => viewport.frame());
-        if (k === 'f') return run(() => viewport.frame(selection.get()));
+        if (k === 'f') return run(frameSelected);
         if (k === 'a' && e.altKey) return run(() => selection.set([]));
         if (k === 'a') return run(selectAll);
         if (k === 'h' && e.altKey) return run(revealAll);
@@ -650,6 +758,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         model,
         selection,
         package: pkg,
+        edit: editMode,
         openFiles,
         openFromPackage,
         exportAs,

@@ -33,6 +33,26 @@ function drop(target: Element, files: File[]): void {
     target.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
 }
 
+// a 2 m cube of quads (read as 12 triangles), its bottom at y = 0
+const CUBE_OBJ = 'v -1 0 -1\nv 1 0 -1\nv 1 2 -1\nv -1 2 -1\nv -1 0 1\nv 1 0 1\nv 1 2 1\nv -1 2 1\n'
+    + 'f 1 4 3 2\nf 5 6 7 8\nf 1 5 8 4\nf 2 3 7 6\nf 4 8 7 3\nf 1 2 6 5\n';
+const key = (k: string, code = k.length === 1 ? `Key${k.toUpperCase()}` : k, mods: KeyboardEventInit = {}) =>
+    dispatchEvent(new KeyboardEvent('keydown', { key: k, code, bubbles: true, cancelable: true, ...mods }));
+
+/** opens the cube, selects it, and looks at it from the front (the face at z = 1 towards the view) */
+async function cube() {
+    const m = mount();
+    await m.modeler.openFiles([{ name: 'cube.obj', bytes: new TextEncoder().encode(CUBE_OBJ) }]);
+    const [mesh] = meshes(m.modeler.model.get()!.root);
+    m.modeler.selection.set([mesh]);
+    const v = m.modeler.viewport;
+    v.viewFrom('front');
+    v.frame(undefined, false);
+    v.step(0);
+    (document.activeElement as HTMLElement | null)?.blur();
+    return { ...m, mesh, v };
+}
+
 const row = (root: Element, id: string) => root.querySelector<HTMLElement>(`.smoke-tree-row[data-id="${id}"]`);
 
 export const modelerBrowserTests: TestSuite = {
@@ -221,6 +241,115 @@ export const modelerBrowserTests: TestSuite = {
             modeler.package.set({ ...opened });
             await frame();
             assert.equal(fold.getAttribute('aria-expanded'), 'true');
+        } finally {
+            done();
+        }
+    },
+
+    async 'modeler: Tab edits the selected mesh; clicks pick seen vertices, a box picks what is seen (X-ray: all), undo steps back'() {
+        const { modeler, mesh, v, done } = await cube();
+        try {
+            key('Tab');
+            assert.equal(modeler.edit.mesh.get(), mesh);
+            assert.equal(v.editing, mesh);
+            const edit = modeler.edit.edit!;
+            assert.matchObject(edit.counts(), { vertices: 8, edges: 18, faces: 12, boundaryEdges: 0 });
+            v.step(0);
+            const screen = (i: number) => v.view.worldToScreen(mesh.localToWorld(mesh.position.clone().fromArray(edit.position(i))));
+            const front = [4, 5, 6, 7].map(screen); // z = 1: seen
+            // in perspective, from the front, the back corners are inside the front face: hidden, so not picked,
+            // but X-ray picks them
+            const back = screen(2);
+            assert.equal(v.pickElement(back.x, back.y), null);
+            v.xray.set(true);
+            assert.equal(v.pickElement(back.x + 2, back.y - 1), 2);
+            v.xray.set(false);
+            assert.equal(v.pickElement(screen(6).x + 3, screen(6).y + 2), 6);
+            v.onEditPick!(v.pickElement(screen(6).x, screen(6).y), false);
+            v.onEditPick!(v.pickElement(screen(7).x, screen(7).y), true);
+            assert.deepEqual([...edit.selectedVerts].sort(), [6, 7]);
+            assert.deepEqual([...edit.selectedEdges].map((e) => [...edit.edgeVerts[e]].sort()), [[6, 7]]);
+            // a box around the whole cube: only the four corners seen, then all eight with X-ray
+            const rect = { x0: Math.min(...front.map((p) => p.x)) - 40, y0: Math.min(...front.map((p) => p.y)) - 40, x1: Math.max(...front.map((p) => p.x)) + 40, y1: Math.max(...front.map((p) => p.y)) + 40 };
+            v.onBoxSelect!(rect, 'set');
+            assert.deepEqual([...edit.selectedVerts].sort(), [4, 5, 6, 7]);
+            assert.equal(edit.selectedFaces.size, 2);
+            key('z', 'KeyZ', { altKey: true });
+            assert.equal(v.xray.get(), true);
+            v.onBoxSelect!(rect, 'subtract');
+            assert.equal(edit.selectedVerts.size, 0);
+            v.onBoxSelect!(rect, 'add');
+            assert.equal(edit.selectedVerts.size, 8);
+            v.xray.set(false);
+            // undo: back to the box, then to the two clicked; redo forward again
+            key('z', 'KeyZ', { ctrlKey: true });
+            assert.equal(edit.selectedVerts.size, 0);
+            key('z', 'KeyZ', { ctrlKey: true });
+            assert.deepEqual([...edit.selectedVerts].sort(), [4, 5, 6, 7]);
+            key('z', 'KeyZ', { ctrlKey: true });
+            assert.deepEqual([...edit.selectedVerts].sort(), [6, 7]);
+            key('z', 'KeyZ', { ctrlKey: true, shiftKey: true });
+            assert.deepEqual([...edit.selectedVerts].sort(), [4, 5, 6, 7]);
+            // a click on nothing clears; the props say what's selected
+            v.onEditPick!(null, false);
+            assert.equal(edit.selectedVerts.size, 0);
+            await frame();
+            await frame();
+            assert.ok(modeler.root.querySelector('.modeler-props')!.textContent!.includes('0 of 8 selected'), 'the props count the selection');
+        } finally {
+            done();
+        }
+    },
+
+    async 'modeler: in edit mode 1/2/3 switch what is picked, A/Alt+A/Ctrl+I/Ctrl+L select; Tab back keeps the selection for next time'() {
+        const { modeler, mesh, v, done } = await cube();
+        try {
+            key('Tab');
+            const edit = modeler.edit.edit!;
+            key('3', 'Digit3');
+            assert.equal(edit.mode, 'face');
+            assert.equal(modeler.edit.selectMode.get(), 'face');
+            v.step(0);
+            // the face under the middle of the view: one of the two triangles of the front
+            const middle = v.view.worldToScreen(mesh.localToWorld(mesh.position.clone().set(0.3, 1.2, 1)));
+            const f = v.pickElement(middle.x, middle.y)!;
+            assert.ok(f !== null && edit.faceVerts(f).every((i) => edit.position(i)[2] === 1), 'a face at the front');
+            v.onEditPick!(f, false);
+            key('i', 'KeyI', { ctrlKey: true });
+            assert.equal(edit.selectedFaces.size, 11);
+            key('a', 'KeyA', { altKey: true });
+            assert.equal(edit.selectedFaces.size, 0);
+            v.onEditPick!(f, false);
+            key('l', 'KeyL', { ctrlKey: true });
+            assert.equal(edit.selectedFaces.size, 12);
+            key('2', 'Digit2');
+            assert.equal(edit.mode, 'edge');
+            assert.equal(edit.selectedEdges.size, 18);
+            key('a', 'KeyA', { altKey: true });
+            key('1', 'Digit1');
+            key('a');
+            assert.equal(edit.selectedVerts.size, 8);
+            // H, Space and Escape do nothing to the objects while editing
+            key('h');
+            assert.equal(mesh.visible, true);
+            // Tab back: object mode, the mesh still selected; Tab again: the same selection
+            key('Tab');
+            assert.equal(modeler.edit.mesh.get(), null);
+            assert.equal(v.editing, null);
+            assert.deepEqual(modeler.selection.get(), [mesh]);
+            key('Tab');
+            assert.equal(modeler.edit.edit!.selectedVerts.size, 8);
+            // undo through it all, to object mode before the first Tab
+            while (modeler.edit.history.canUndo.get()) key('z', 'KeyZ', { ctrlKey: true });
+            assert.equal(modeler.edit.mesh.get(), null);
+            assert.equal(edit.selectedVerts.size + edit.selectedFaces.size, 0);
+            // picking another object (none) leaves edit mode; Tab with nothing selected says so
+            key('Tab');
+            modeler.selection.set([]);
+            assert.equal(modeler.edit.mesh.get(), null);
+            key('Tab');
+            assert.equal(modeler.edit.mesh.get(), null);
+            assert.ok(modeler.root.querySelector('.modeler-status')!.textContent!.includes('Select a mesh'), 'says to select a mesh');
         } finally {
             done();
         }
