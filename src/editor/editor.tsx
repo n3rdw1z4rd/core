@@ -41,7 +41,7 @@ export interface EditorOptions {
     input?: InputActionMap | null;
     /** open this project at start; default: the last project opened, or else the sample */
     project?: ProjectStore;
-    /** shown in Settings, e.g. the app's version */
+    /** shown at the left of the status bar and in Settings, e.g. the app's version */
     version?: string;
     /**
      * Where projects are kept: `'browser'` (default), in the browser's own storage, as the web
@@ -713,6 +713,7 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
     const modeText = Signal.computed(() => (session.mode.get() === 'play' ? 'Playing: edits are kept when you stop' : 'Editing'));
     const status = (
         <footer className="editor-status" role="status">
+            {options.version ? <span className="editor-status-version" title="Core Editor version">{options.version}</span> : null}
             <span className="editor-status-mode">{modeText}</span>
             <span className="editor-status-error">{errors}</span>
             <span className="editor-status-message">{message}</span>
