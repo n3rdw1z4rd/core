@@ -1,0 +1,66 @@
+# Builds the modeler's desktop app: installers for the systems ticked, on GitHub's own runners
+# (free for a public repository). Run it by hand from the Actions tab: "modeler desktop" → Run
+# workflow. The installers are attached to the run as artifacts.
+#
+# The installer rarely needs rebuilding: the app updates itself from the web modeler on the docs
+# site (published by the docs workflow), so a new installer is only needed when the desktop shell
+# itself changes.
+name: modeler desktop
+
+on:
+  workflow_dispatch:
+    inputs:
+      linux:
+        description: Linux (AppImage)
+        type: boolean
+        default: true
+      windows:
+        description: Windows (installer)
+        type: boolean
+        default: true
+      macos:
+        description: macOS (dmg, unsigned)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  pick:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - id: pick
+        run: |
+          os=()
+          [ "${{ inputs.linux }}" = "true" ] && os+=('"ubuntu-latest"')
+          [ "${{ inputs.windows }}" = "true" ] && os+=('"windows-latest"')
+          [ "${{ inputs.macos }}" = "true" ] && os+=('"macos-latest"')
+          if [ ${#os[@]} -eq 0 ]; then echo "Tick at least one system." >&2; exit 1; fi
+          echo "matrix={\"os\":[$(IFS=,; echo "${os[*]}")]}" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: pick
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.pick.outputs.matrix) }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build and package
+        run: npm run modeler:desktop -- --package
+      - uses: actions/upload-artifact@v7
+        with:
+          name: modeler-${{ runner.os }}
+          path: |
+            apps/modeler/desktop/out/*.AppImage
+            apps/modeler/desktop/out/*.exe
+            apps/modeler/desktop/out/*.dmg
+          if-no-files-found: error

@@ -1,0 +1,169 @@
+// The modeler's library, in Node: opening model files and Unity prefabs as models, and exporting
+// OBJ and STL (glTF export needs a browser: see browser/modeler-tests.tsx).
+import { Box3, Mesh, MeshStandardMaterial, Vector3 } from 'three';
+import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
+import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
+import { assert, type TestSuite } from './assert';
+import { describeStats, exportObj, exportStl, findReferenced, mergeModel, modelStats, ModelLibrary } from '../modeler';
+import { triangleFbx, triangleGlb, triangleGltf } from './gltf-fixture';
+import { unityPackageBytes } from './unity-fixture';
+
+const text = (s: string) => new TextEncoder().encode(s);
+const close = (a: number, b: number, eps = 1e-5) => Math.abs(a - b) < eps;
+const meshes = (o: { traverse(f: (o: any) => void): void }) => { const out: Mesh[] = []; o.traverse((x) => { if (x.isMesh) out.push(x); }); return out; };
+
+/** a unit quad in the XY plane, as an .obj with a material in a .mtl */
+const QUAD_OBJ = `mtllib quad.mtl
+o Quad
+v 0 0 0
+v 1 0 0
+v 1 1 0
+v 0 1 0
+vt 0 0
+vt 1 0
+vt 1 1
+vt 0 1
+usemtl Red
+f 1/1 2/2 3/3
+f 1/1 3/3 4/4
+`;
+const QUAD_MTL = 'newmtl Red\nKd 1 0 0\n';
+
+export const modelerTests: TestSuite = {
+    'modeler: a referenced file is found next to the model, or else by its name anywhere'() {
+        const lib = new ModelLibrary();
+        lib.addFiles([{ name: 'a/b/model.fbx', bytes: text('') }, { name: 'a/b/tex/wood.png', bytes: text('') }, { name: 'other/wood.png', bytes: text('') }, { name: 'a/stone.png', bytes: text('') }]);
+        assert.equal(findReferenced(lib.files, 'files/a/b/model.fbx', 'tex/wood.png'), 'files/a/b/tex/wood.png');
+        // an absolute path from the artist's machine: by name, the nearest one
+        assert.equal(findReferenced(lib.files, 'files/a/b/model.fbx', 'C:\\Art\\Wood.PNG'), 'files/a/b/tex/wood.png');
+        assert.equal(findReferenced(lib.files, 'files/a/b/model.fbx', '../stone.png'), 'files/a/stone.png');
+        assert.equal(findReferenced(lib.files, 'files/a/b/model.fbx', 'missing.png'), null);
+        lib.dispose();
+    },
+
+    async 'modeler: .glb, .gltf (with its .bin), .fbx and .obj (with its .mtl) open as models'() {
+        const lib = new ModelLibrary();
+        const { gltf, bin } = triangleGltf('tri.bin');
+        const [glb, gltfPath, fbx, obj] = lib.addFiles([
+            { name: 'tri.glb', bytes: triangleGlb() },
+            { name: 'tri.gltf', bytes: text(gltf) },
+            { name: 'Tri.fbx', bytes: text(triangleFbx()) },
+            { name: 'quad.obj', bytes: text(QUAD_OBJ) },
+            { name: 'tri.bin', bytes: bin },
+            { name: 'quad.mtl', bytes: text(QUAD_MTL) },
+        ]);
+        assert.deepEqual(lib.models().sort(), [glb, gltfPath, fbx, obj].sort());
+
+        const a = await lib.openFile(glb);
+        assert.equal(a.name, 'tri');
+        assert.matchObject(modelStats(a.root, true), { objects: 1, meshes: 1, vertices: 3, triangles: 1 });
+
+        const b = await lib.openFile(gltfPath);
+        assert.deepEqual(b.clips.map((c) => c.name), ['Bob']);
+        assert.deepEqual(b.root.children.map((o) => o.name), ['Tri']);
+
+        const c = await lib.openFile(fbx);
+        assert.equal(meshes(c.root)[0].name, 'Tri');
+        assert.ok(close(meshes(c.root)[0].getWorldPosition(new Vector3()).y, 2), 'the FBX mesh sits at y = 2');
+
+        const d = await lib.openFile(obj);
+        const quad = meshes(d.root)[0];
+        assert.equal(quad.name, 'Quad');
+        assert.equal((quad.material as MeshStandardMaterial).name, 'Red');
+        assert.equal(describeStats(modelStats(d.root, true)), '1 mesh · 6 vertices · 2 triangles · 1 material');
+
+        // Import puts several into one model
+        mergeModel(b, a);
+        assert.equal(b.root.children.length, 2);
+        assert.equal(a.root.children.length, 0);
+        assert.deepEqual(b.clips.map((x) => x.name), ['Bob', 'Bob']); // both files have it
+        lib.dispose();
+    },
+
+    async 'modeler: a Unity prefab opens as Unity has it, with its material; a model file at its Unity scale'() {
+        const lib = new ModelLibrary();
+        const opened = await lib.readPackage({ name: 'PolygonTest.unitypackage', bytes: await unityPackageBytes() });
+        assert.deepEqual(opened.contents.prefabs.map((a) => a.path), ['Assets/PolygonTest/Prefabs/SM_Prop_Crate_01.prefab']);
+
+        const doc = await lib.openUnity(opened, { prefabs: ['Assets/PolygonTest/Prefabs/SM_Prop_Crate_01.prefab'] });
+        assert.equal(doc.name, 'SM_Prop_Crate_01');
+        assert.deepEqual(doc.notes, []);
+        const [mesh] = meshes(doc.root);
+        assert.ok(mesh, 'the prefab has its mesh');
+        const mat = mesh.material as MeshStandardMaterial;
+        assert.equal(mat.alphaTest, 0.4);
+        assert.ok(mat.map !== null, 'with the material\'s texture');
+        // a plain copy: none of the engine's components
+        doc.root.traverse((o) => assert.deepEqual(o.userData, {}));
+        assert.equal(lib.runtime.world.childrenOf().length, 0);
+        assert.equal(doc.root.getObjectByName('Model'), undefined); // the engine's own group is folded away
+        // the FBX vertex (1, 0, 0), as the engine places it (see the unity tests): (-0.02, 0, 0)
+        doc.root.updateMatrixWorld(true);
+        const pos = mesh.geometry.attributes.position;
+        const placed = Array.from({ length: pos.count }, (_, i) => new Vector3().fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld));
+        assert.ok(placed.some((v) => close(v.x, -0.02) && close(v.y, 0) && close(v.z, 0)), `vertices ${placed.map((v) => v.toArray().join(','))}`);
+
+        // the model on its own: in centimetres in the file, so a hundredth
+        const model = await lib.openUnity(opened, { models: ['Assets/PolygonTest/Models/SM_Prop_Crate_01.fbx'] });
+        const fbxRoot = model.root.children[0];
+        assert.ok(close(fbxRoot.scale.x, 0.01), `scale ${fbxRoot.scale.x}`);
+        lib.dispose();
+    },
+
+    async 'modeler: OBJ export writes each mesh in its place, with its material in the .mtl, and reads back'() {
+        const lib = new ModelLibrary();
+        const [obj] = lib.addFiles([{ name: 'quad.obj', bytes: text(QUAD_OBJ) }, { name: 'quad.mtl', bytes: text(QUAD_MTL) }]);
+        const doc = await lib.openFile(obj);
+        doc.name = 'My Quad';
+        meshes(doc.root)[0].position.set(0, 5, 0);
+        const files = await exportObj(doc);
+        assert.deepEqual(Object.keys(files).sort(), ['My Quad.mtl', 'My Quad.obj']);
+        const out = String(files['My Quad.obj']);
+        assert.ok(out.includes('mtllib My Quad.mtl') && out.includes('usemtl Red'), out);
+        const mtl = String(files['My Quad.mtl']);
+        assert.ok(mtl.includes('newmtl Red') && mtl.includes('Kd 1 0 0'), mtl);
+
+        const back = new OBJLoader().parse(out);
+        const [quad] = meshes(back);
+        assert.equal(quad.name, 'Quad');
+        assert.equal(quad.geometry.attributes.position.count, 6);
+        const box = new Box3().setFromObject(back);
+        assert.ok(close(box.min.y, 5) && close(box.max.y, 6) && close(box.max.x, 1), `bounds ${box.min.toArray()} ${box.max.toArray()}`);
+        assert.ok(quad.geometry.attributes.uv !== undefined, 'with its UVs');
+        lib.dispose();
+    },
+
+    async 'modeler: STL export is in millimetres and Z-up by default; a height scales it; one file per mesh'() {
+        const lib = new ModelLibrary();
+        const [obj] = lib.addFiles([{ name: 'quad.obj', bytes: text(QUAD_OBJ) }]);
+        const doc = await lib.openFile(obj);
+        const read = (bytes: string | Uint8Array) => {
+            const b = typeof bytes === 'string' ? text(bytes) : bytes;
+            const g = new STLLoader().parse(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer);
+            g.computeBoundingBox();
+            return g;
+        };
+
+        const files = exportStl(doc);
+        assert.deepEqual(Object.keys(files), ['quad.stl']);
+        assert.ok(files['quad.stl'] instanceof Uint8Array, 'binary by default');
+        const g = read(files['quad.stl']);
+        assert.equal(g.attributes.position.count, 6);
+        // the quad stands 1 m tall in +Y: 1000 mm in +Z
+        const box = g.boundingBox!;
+        assert.ok(close(box.max.z, 1000, 1e-3) && close(box.min.z, 0, 1e-3) && close(box.max.y - box.min.y, 0, 1e-3), `bounds ${box.min.toArray()} ${box.max.toArray()}`);
+
+        const ascii = exportStl(doc, { binary: false, up: 'y', height: 50 });
+        assert.ok(typeof ascii['quad.stl'] === 'string' && ascii['quad.stl'].startsWith('solid'), 'ASCII');
+        const h = read(ascii['quad.stl']).boundingBox!;
+        assert.ok(close(h.max.y, 50, 1e-3) && close(h.max.x, 50, 1e-3), `bounds ${h.max.toArray()}`);
+
+        const twice = doc.root.children[0].clone();
+        twice.name = 'Copy';
+        doc.root.add(twice);
+        assert.deepEqual(Object.keys(exportStl(doc, { perMesh: true })).sort(), ['quad_Copy.stl', 'quad_Quad.stl']);
+        // only what's selected
+        assert.equal(read(exportStl(doc, { objects: [twice] })['quad.stl']).attributes.position.count, 6);
+        lib.dispose();
+    },
+};

@@ -1,0 +1,363 @@
+import {
+    AnimationMixer, Box3, BoxHelper, DirectionalLight, GridHelper, Group, HemisphereLight, LineBasicMaterial, Mesh,
+    MeshBasicMaterial, MeshStandardMaterial, PMREMGenerator, Raycaster, Scene, Sphere, Vector2, Vector3, WebGLRenderer,
+    BufferGeometry, Float32BufferAttribute, LineSegments, type AnimationAction, type AnimationClip, type Material, type Object3D,
+} from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { Signal } from '../signal';
+import { EditorCamera, type ViewInsets } from '../three/editor-camera';
+import type { ModelDoc } from './model';
+
+/**
+ * How the viewport draws the model: with its materials (lit, as in a game), in one plain grey
+ * material to see the shape, or as wireframe.
+ *
+ * @category Modeler
+ */
+export type Shading = 'material' | 'solid' | 'wireframe';
+
+/** The views of the View menu (and the numpad), as in Blender. @category Modeler */
+export type ViewSide = 'front' | 'back' | 'right' | 'left' | 'top' | 'bottom';
+
+const SIDES: Record<ViewSide, [yaw: number, pitch: number]> = {
+    front: [0, 0], back: [Math.PI, 0], right: [Math.PI / 2, 0], left: [-Math.PI / 2, 0], top: [0, Math.PI / 2], bottom: [0, -Math.PI / 2],
+};
+
+const isTyping = (t: EventTarget | null) =>
+    t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+
+/**
+ * The modeler's view of its model: the canvas, a camera that moves as Blender's does, the ground
+ * grid and axes, lighting for PBR materials, outlines of what's selected, clicking to select, and
+ * animation playback.
+ *
+ * Controls (Blender's): middle-drag orbits, Shift+middle-drag pans, Ctrl+middle-drag or the wheel
+ * zooms. Alt+left-drag orbits and Alt+Shift+left-drag pans, for a touchpad. Holding the right
+ * button looks around, with WASD (Q and E down and up) to fly. A click selects, Shift+click adds
+ * or takes away.
+ *
+ * @category Modeler
+ */
+export class ModelViewport {
+    readonly renderer: WebGLRenderer;
+    readonly canvas: HTMLCanvasElement;
+    readonly view = new EditorCamera({ projection: 'perspective', fov: 50 });
+    readonly shading = new Signal<Shading>('material');
+    readonly showGrid = new Signal(true);
+    /** the clip playing, if any */
+    readonly playing = new Signal<AnimationClip | null>(null);
+    /** screen edges covered by panels, CSS px: framing keeps clear of them */
+    insets: ViewInsets = { l: 0, r: 0, t: 0, b: 0 };
+    /** a click picked `object` (null: nothing), Shift held or not */
+    onPick: ((object: Object3D | null, add: boolean) => void) | null = null;
+
+    private readonly scene = new Scene();
+    private readonly overlay = new Scene();
+    private readonly grid = new Group();
+    private readonly outlines = new Map<Object3D, BoxHelper>();
+    private readonly solid = new MeshStandardMaterial({ color: 0xb8bcc6, roughness: 0.65, metalness: 0 });
+    private readonly wire = new MeshBasicMaterial({ color: 0x9aa4ba, wireframe: true });
+    private readonly raycaster = new Raycaster();
+    private readonly held = new Set<string>();
+    private doc: ModelDoc | null = null;
+    private mixer: AnimationMixer | null = null;
+    private action: AnimationAction | null = null;
+    private width = 0;
+    private height = 0;
+    private frameId = 0;
+    private last = 0;
+    private looking = false;
+    private tween: { from: Vector3; to: Vector3; zoomFrom: number; zoomTo: number; t: number } | null = null;
+    private readonly off: (() => void)[] = [];
+
+    constructor(readonly container: HTMLElement) {
+        this.renderer = new WebGLRenderer({ antialias: true });
+        this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+        this.renderer.autoClear = false;
+        this.renderer.setClearColor(0x2a2d34);
+        this.canvas = this.renderer.domElement;
+        this.canvas.className = 'modeler-canvas';
+        this.canvas.tabIndex = 0;
+        container.append(this.canvas);
+
+        // lighting for PBR: a soft room around it, a sun, and some light from the sky
+        const pmrem = new PMREMGenerator(this.renderer);
+        this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+        this.scene.environmentIntensity = 0.6;
+        pmrem.dispose();
+        const sun = new DirectionalLight(0xffffff, 1.6);
+        sun.position.set(3, 5, 4);
+        this.scene.add(sun, new HemisphereLight(0xdde6ff, 0x30333a, 0.5));
+
+        // the ground grid, with the X axis red and the Z axis blue
+        const grid = new GridHelper(20, 20, 0x4a4f5c, 0x3a3e48);
+        (grid.material as LineBasicMaterial).transparent = true;
+        (grid.material as LineBasicMaterial).opacity = 0.7;
+        const axes = new BufferGeometry();
+        axes.setAttribute('position', new Float32BufferAttribute([-10, 0, 0, 10, 0, 0, 0, 0, -10, 0, 0, 10], 3));
+        axes.setAttribute('color', new Float32BufferAttribute([0.85, 0.3, 0.35, 0.85, 0.3, 0.35, 0.3, 0.5, 0.9, 0.3, 0.5, 0.9], 3));
+        this.grid.add(grid, new LineSegments(axes, new LineBasicMaterial({ vertexColors: true })));
+
+        // from a few millimetres (a Synty prop in centimetres) to whole buildings
+        this.view.minZoom = 0.05;
+        this.view.maxZoom = 1e6;
+        this.view.target.set(0, 0.5, 0);
+        this.view.yaw = 0.6;
+        this.view.pitch = 0.4;
+        this.view.zoom = 120;
+
+        this.off.push(this.shading.subscribe((s) => {
+            this.scene.overrideMaterial = s === 'solid' ? this.solid : s === 'wireframe' ? this.wire : null;
+        }));
+        this.listen();
+        this.resize();
+    }
+
+    /** The model shown, or none. Playback stops. */
+    setModel(doc: ModelDoc | null): void {
+        this.play(null);
+        if (this.doc) this.scene.remove(this.doc.root);
+        this.doc = doc;
+        this.mixer = doc ? new AnimationMixer(doc.root) : null;
+        if (doc) this.scene.add(doc.root);
+        this.select([]);
+    }
+
+    /** Outlines these objects. */
+    select(objects: Object3D[]): void {
+        const keep = new Set(objects);
+        for (const [o, box] of this.outlines) {
+            if (keep.has(o)) continue;
+            box.removeFromParent();
+            box.dispose();
+            this.outlines.delete(o);
+        }
+        objects.forEach((o, i) => {
+            if (this.outlines.has(o)) return;
+            // the last one picked (the active one) brighter, as in Blender
+            const box = new BoxHelper(o, i === objects.length - 1 ? 0xffa040 : 0xd06a20);
+            this.outlines.set(o, box);
+            this.overlay.add(box);
+        });
+    }
+
+    /** Plays a clip of the model, looping; null stops (the model goes back to its rest pose). */
+    play(clip: AnimationClip | null): void {
+        this.action?.stop();
+        this.action = null;
+        if (clip && this.mixer) this.action = this.mixer.clipAction(clip).reset().play();
+        if (!clip) this.mixer?.stopAllAction();
+        this.playing.set(clip);
+    }
+
+    /* ── the loop ──────────────────────────────────────────────── */
+
+    start(): void {
+        if (this.frameId) return;
+        this.last = 0;
+        const loop = (now: number) => {
+            this.frameId = requestAnimationFrame(loop);
+            const dt = this.last ? Math.min((now - this.last) / 1000, 0.1) : 0;
+            this.last = now;
+            this.step(dt);
+        };
+        this.frameId = requestAnimationFrame(loop);
+    }
+
+    stop(): void {
+        cancelAnimationFrame(this.frameId);
+        this.frameId = 0;
+    }
+
+    /** One frame: camera controls, animation, then drawing. */
+    step(dt: number): void {
+        this.resize();
+        this.flyStep(dt);
+        this.tweenStep(dt);
+        this.mixer?.update(dt);
+        const r = this.renderer;
+        const cam = this.view.camera;
+        r.clear();
+        if (this.showGrid.get()) {
+            // cells of a power of ten that suits how close the view is: 1 m, 10 cm, 1 cm…
+            this.grid.scale.setScalar(10 ** Math.round(Math.log10(Math.max(1e-4, this.view.distance) / 8)));
+            r.render(this.grid, cam);
+        }
+        r.render(this.scene, cam);
+        for (const [o, box] of this.outlines) box.setFromObject(o);
+        r.clearDepth();
+        r.render(this.overlay, cam);
+    }
+
+    private resize(): void {
+        const w = Math.max(1, this.container.clientWidth);
+        const h = Math.max(1, this.container.clientHeight);
+        if (w === this.width && h === this.height) return;
+        this.width = w;
+        this.height = h;
+        this.renderer.setSize(w, h, false);
+        this.view.resize(w, h);
+    }
+
+    /* ── picking and framing ───────────────────────────────────── */
+
+    /** The model's object under a screen point (CSS px on the canvas): the mesh hit first. */
+    pick(x: number, y: number): Object3D | null {
+        if (!this.doc) return null;
+        const ndc = new Vector2((x / this.width) * 2 - 1, -(y / this.height) * 2 + 1);
+        this.raycaster.setFromCamera(ndc, this.view.camera);
+        const hits = this.raycaster.intersectObject(this.doc.root, true).filter((h) => (h.object as Mesh).isMesh && visible(h.object));
+        return hits[0]?.object ?? null;
+    }
+
+    /** Moves the camera, smoothly, to frame these objects (default: the whole model), clear of the panels. */
+    frame(objects?: Object3D[], animate = true): void {
+        const box = new Box3();
+        const list = objects?.length ? objects : this.doc ? [this.doc.root] : [];
+        for (const o of list) box.expandByObject(o, true);
+        const sphere = box.isEmpty() ? new Sphere(new Vector3(0, 0.5, 0), 1) : box.getBoundingSphere(new Sphere());
+        const from = this.view.target.clone();
+        const zoomFrom = this.view.zoom;
+        this.view.frameSphere(sphere.center, Math.max(0.01, sphere.radius) * 1.1, this.insets, 32, 1e5);
+        if (!animate) return;
+        this.tween = { from, to: this.view.target.clone(), zoomFrom, zoomTo: this.view.zoom, t: 0 };
+        this.view.target.copy(from);
+        this.view.zoom = zoomFrom;
+        this.view.update();
+    }
+
+    /** Looks from one side (front, top…), as numpad 1, 3 and 7 do. */
+    viewFrom(side: ViewSide): void {
+        [this.view.yaw, this.view.pitch] = SIDES[side];
+        this.view.update();
+    }
+
+    /** Switches between perspective and orthographic, as numpad 5 does. */
+    toggleProjection(): void {
+        this.view.projection = this.view.projection === 'perspective' ? 'orthographic' : 'perspective';
+    }
+
+    private tweenStep(dt: number): void {
+        const t = this.tween;
+        if (!t) return;
+        t.t = Math.min(1, t.t + dt / 0.3);
+        const k = 1 - Math.pow(1 - t.t, 3);
+        this.view.target.lerpVectors(t.from, t.to, k);
+        this.view.zoom = t.zoomFrom + (t.zoomTo - t.zoomFrom) * k;
+        this.view.update();
+        if (t.t >= 1) this.tween = null;
+    }
+
+    /* ── input ─────────────────────────────────────────────────── */
+
+    private flyStep(dt: number): void {
+        if (!this.looking) return;
+        const axis = (neg: string, pos: string) => (this.held.has(pos) ? 1 : 0) - (this.held.has(neg) ? 1 : 0);
+        const fast = this.held.has('ShiftLeft') || this.held.has('ShiftRight') ? 3 : 1;
+        // fly speed follows how far away the target is, so small models aren't flown past
+        const d = Math.max(0.2, this.view.distance) * 0.8 * fast * dt;
+        const f = axis('KeyS', 'KeyW');
+        const r = axis('KeyA', 'KeyD');
+        const u = axis('KeyQ', 'KeyE');
+        if (f || r || u) {
+            this.tween = null;
+            this.view.fly(f * d, r * d, u * d);
+        }
+    }
+
+    private listen(): void {
+        const c = this.canvas;
+        let down: { button: number; alt: boolean } | null = null;
+        let moved = 0;
+
+        const onDown = (e: PointerEvent) => {
+            c.focus();
+            down = { button: e.button, alt: e.altKey };
+            moved = 0;
+            if (e.button === 2) {
+                this.looking = true;
+                this.tween = null;
+            }
+            if (e.button !== 0 || e.altKey) {
+                c.setPointerCapture(e.pointerId);
+                if (e.button === 1) e.preventDefault(); // no auto-scroll
+            }
+        };
+        const onMove = (e: PointerEvent) => {
+            if (!down) return;
+            moved += Math.abs(e.movementX) + Math.abs(e.movementY);
+            const navigating = down.button === 1 || (down.button === 0 && down.alt);
+            if (down.button === 2) this.view.look(e.movementX, e.movementY);
+            else if (navigating && e.shiftKey) this.view.pan(e.movementX, e.movementY);
+            else if (navigating && (e.ctrlKey || e.metaKey)) this.view.zoomAt(this.width / 2, this.height / 2, Math.exp(-e.movementY * 0.01));
+            else if (navigating) this.view.rotate(e.movementX, e.movementY);
+            else return;
+            this.tween = null;
+        };
+        const onUp = (e: PointerEvent) => {
+            if (!down) return;
+            if (down.button === 0 && !down.alt && moved < 4) this.onPick?.(this.pick(e.offsetX, e.offsetY), e.shiftKey);
+            if (down.button === 2) {
+                this.looking = false;
+                this.held.clear();
+            }
+            down = null;
+        };
+        const onWheel = (e: WheelEvent) => {
+            e.preventDefault();
+            this.tween = null;
+            this.view.zoomAt(e.offsetX, e.offsetY, e.deltaY < 0 ? 1.12 : 1 / 1.12);
+        };
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (isTyping(e.target) || !this.looking) return;
+            this.held.add(e.code);
+            e.preventDefault();
+        };
+        const onKeyUp = (e: KeyboardEvent) => this.held.delete(e.code);
+        const onBlur = () => this.held.clear();
+        const noMenu = (e: Event) => e.preventDefault();
+
+        c.addEventListener('pointerdown', onDown);
+        c.addEventListener('pointermove', onMove);
+        c.addEventListener('pointerup', onUp);
+        c.addEventListener('pointercancel', onUp);
+        c.addEventListener('wheel', onWheel, { passive: false });
+        c.addEventListener('contextmenu', noMenu);
+        addEventListener('keydown', onKeyDown);
+        addEventListener('keyup', onKeyUp);
+        addEventListener('blur', onBlur);
+        this.off.push(() => {
+            c.removeEventListener('pointerdown', onDown);
+            c.removeEventListener('pointermove', onMove);
+            c.removeEventListener('pointerup', onUp);
+            c.removeEventListener('pointercancel', onUp);
+            c.removeEventListener('wheel', onWheel);
+            c.removeEventListener('contextmenu', noMenu);
+            removeEventListener('keydown', onKeyDown);
+            removeEventListener('keyup', onKeyUp);
+            removeEventListener('blur', onBlur);
+        });
+    }
+
+    /** Whether the right mouse button is held (flying): shortcuts on letter keys wait. */
+    get flying(): boolean {
+        return this.looking;
+    }
+
+    dispose(): void {
+        this.stop();
+        this.setModel(null);
+        for (const off of this.off) off();
+        this.scene.environment?.dispose();
+        for (const m of [this.solid, this.wire] as Material[]) m.dispose();
+        this.renderer.dispose();
+        this.canvas.remove();
+    }
+}
+
+/** whether an object and all its parents are visible */
+function visible(o: Object3D): boolean {
+    for (let at: Object3D | null = o; at; at = at.parent) if (!at.visible) return false;
+    return true;
+}
+

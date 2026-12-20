@@ -11,3 +11,6 @@ docs/public/playground
 apps/editor/dist
 apps/editor/desktop/stage
 apps/editor/desktop/out
+apps/modeler/dist
+apps/modeler/desktop/stage
+apps/modeler/desktop/out

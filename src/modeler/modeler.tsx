@@ -1,0 +1,645 @@
+import { MathUtils, type Material, type Mesh, type MeshStandardMaterial, type Object3D } from 'three';
+import { Signal } from '../signal';
+import { unmount } from '../smoke-ui/cleanup';
+import { Choices } from '../smoke-ui/components/Choices';
+import { pickFiles } from '../smoke-ui/components/files';
+import { Menu, type MenuEntry } from '../smoke-ui/components/Menu';
+import { alertBox, ask, promptBox } from '../smoke-ui/components/Sheet';
+import { injectStyle } from '../smoke-ui/components/style';
+import { ensureTheme } from '../smoke-ui/components/theme';
+import { toast } from '../smoke-ui/components/Toast';
+import { Tree, type TreeNode } from '../smoke-ui/components/Tree';
+import { ASSET_TYPES } from '../engine/assets';
+import type { UnityAsset } from '../engine/unity';
+import { exportGlb, exportGltf, exportObj, exportStl, fileNameOf, type ExportFiles, type ExportFormat } from './export';
+import { mergeModel, ModelLibrary, type ModelerFile, type OpenedPackage, type UnityPick } from './library';
+import { MODEL_FILES } from './load';
+import { describeStats, materialsOf, modelStats, texturesOf, type ModelDoc } from './model';
+import { saveFiles } from './save';
+import { MODELER_CSS } from './style';
+import { ModelViewport, type Shading, type ViewSide } from './viewport';
+
+/** Options for {@link createModeler}. @category Modeler */
+export interface ModelerOptions {
+    /** shown at the left of the status bar and in the About box, e.g. the app's version */
+    version?: string;
+}
+
+/** How files are opened: as the model (replacing the one open), or added to the model open. @category Modeler */
+export type OpenMode = 'open' | 'add';
+
+/** A running modeler, made by {@link createModeler}. @category Modeler */
+export interface Modeler {
+    readonly root: HTMLElement;
+    readonly library: ModelLibrary;
+    readonly viewport: ModelViewport;
+    /** the model open, if any */
+    readonly model: Signal<ModelDoc | null>;
+    /** the objects selected; the last is the active one */
+    readonly selection: Signal<Object3D[]>;
+    /** the Unity package open in the Package panel, if any */
+    readonly package: Signal<OpenedPackage | null>;
+    /** Opens files: model files (with the files they use) and Unity packages. */
+    openFiles(files: (File | ModelerFile)[], mode?: OpenMode): Promise<void>;
+    /** Opens prefabs and models of the open Unity package. */
+    openFromPackage(pick: UnityPick, mode?: OpenMode): Promise<void>;
+    /** Exports the model (or the selected objects); asks for options where the format has them. */
+    exportAs(format: ExportFormat): Promise<void>;
+    dispose(): void;
+}
+
+const OPENABLE = [...MODEL_FILES, '.unitypackage', '.bin', '.mtl', ...ASSET_TYPES.texture];
+const isTyping = (t: EventTarget | null) =>
+    t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+const mod = (e: KeyboardEvent) => e.ctrlKey || e.metaKey;
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const fmt = (x: number) => String(+x.toFixed(3));
+const kindOf = (o: Object3D) =>
+    (o as { isSkinnedMesh?: boolean }).isSkinnedMesh ? 'skinned mesh' : (o as Mesh).isMesh ? 'mesh' : (o as { isBone?: boolean }).isBone ? 'bone' : o.children.some((c) => (c as { isBone?: boolean }).isBone) ? 'armature' : o.children.length ? 'group' : 'empty';
+
+/**
+ * Mounts the modeler in `container`: the model in the view, the outliner on the left (and a
+ * Unity package's contents under it), the properties of what's selected on the right.
+ *
+ * @category Modeler
+ */
+export function createModeler(container: HTMLElement, options: ModelerOptions = {}): Modeler {
+    ensureTheme();
+    injectStyle('n3rdw1z4rd-modeler', MODELER_CSS);
+
+    const library = new ModelLibrary();
+    const model = new Signal<ModelDoc | null>(null);
+    const selection = new Signal<Object3D[]>([]);
+    const pkg = new Signal<OpenedPackage | null>(null);
+    /** bumped when the model's objects change (shown or hidden, added) */
+    const version = new Signal(0);
+    const bump = () => version.set(version.get() + 1);
+
+    const stage = <div className="modeler-stage" /> as HTMLElement;
+    const root = <div className="modeler">{stage}</div> as HTMLElement;
+    container.append(root);
+    const viewport = new ModelViewport(stage);
+
+    const message = new Signal('');
+    let messageTimer = 0;
+    const say = (text: string, ms = 4000) => {
+        message.set(text);
+        clearTimeout(messageTimer);
+        if (ms) messageTimer = window.setTimeout(() => message.set(''), ms);
+    };
+    const fail = (e: unknown) => {
+        console.error(e);
+        say(e instanceof Error ? e.message : String(e), 10_000);
+        toast(e instanceof Error ? e.message : String(e), { kind: 'error' });
+    };
+    const guard = (fn: () => unknown) => () => {
+        try {
+            const r = fn();
+            if (r instanceof Promise) r.catch(fail);
+        } catch (e) {
+            fail(e);
+        }
+    };
+
+    /* ── the model ─────────────────────────────────────────────── */
+
+    const setModel = (doc: ModelDoc | null) => {
+        model.set(doc);
+        selection.set([]);
+        viewport.setModel(doc);
+        bump();
+        requestAnimationFrame(() => { layout(); viewport.frame(undefined, false); });
+    };
+    const objectById = (id: string | null) => (id ? model.get()?.root.getObjectByProperty('uuid', id) ?? null : null);
+
+    /** shows a model just opened, or adds it to the one open */
+    const take = (doc: ModelDoc, mode: OpenMode) => {
+        const current = model.get();
+        if (mode === 'add' && current) {
+            const added = [...doc.root.children];
+            mergeModel(current, doc);
+            selection.set(added);
+            bump();
+            say(`Added ${doc.name} to ${current.name}`);
+        } else {
+            setModel(doc);
+            say(`Opened ${doc.name}`);
+        }
+        const notes = model.get()?.notes ?? [];
+        if (doc.notes.length || (mode === 'open' && notes.length)) toast(`${plural(notes.length, 'note')} on the import: see Notes`, { ms: 4000 });
+    };
+
+    /* ── opening ───────────────────────────────────────────────── */
+
+    let batch = 0;
+    const openFiles = async (files: (File | ModelerFile)[], mode: OpenMode = 'open') => {
+        if (!files.length) return;
+        say(`Reading ${files.length === 1 ? files[0].name : plural(files.length, 'file')}…`, 0);
+        const read = await Promise.all(files.map(async (f): Promise<ModelerFile> => (f instanceof Blob ? { name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) } : f)));
+        const packages = read.filter((f) => f.name.toLowerCase().endsWith('.unitypackage'));
+        const rest = read.filter((f) => !packages.includes(f));
+        if (packages.length) {
+            const file = packages[0];
+            say(`Reading ${file.name}…`, 0);
+            const opened = await library.readPackage(file);
+            pkg.set(opened);
+            const { prefabs, models } = opened.contents;
+            say(`${file.name}: ${plural(prefabs.length, 'prefab')} and ${plural(models.length, 'model')}. Double-click one to open it`);
+            if (!prefabs.length && !models.length) await alertBox('Nothing to open', `${file.name} has no prefabs or models.`);
+            // one thing in it: open it at once
+            else if (!rest.length && prefabs.length + models.length === 1) await openFromPackage(prefabs.length ? { prefabs: [prefabs[0].path] } : { models: [models[0].path] }, mode);
+        }
+        if (!rest.length) return;
+        // each drop in a folder of its own, so files of the same name don't clash
+        const paths = library.addFiles(rest, `files/${++batch}`);
+        const found = library.models(paths);
+        if (!found.length) {
+            if (!packages.length) await alertBox('Nothing to open', `Open ${MODEL_FILES.join(', ')} or .unitypackage files (with the textures, .bin and .mtl files they use).`);
+            return;
+        }
+        say(`Opening ${found.length === 1 ? found[0].replace(/^.*\//, '') : plural(found.length, 'model')}…`, 0);
+        const docs = [];
+        for (const path of found) docs.push(await library.openFile(path));
+        const [first, ...others] = docs;
+        for (const d of others) mergeModel(first, d);
+        if (others.length) first.name = fileNameOf(first.name);
+        take(first, mode);
+    };
+
+    const openFromPackage = async (pick: UnityPick, mode: OpenMode = 'open') => {
+        const opened = pkg.get();
+        if (!opened) return;
+        const n = (pick.prefabs?.length ?? 0) + (pick.models?.length ?? 0);
+        if (!n) return;
+        say(`Opening ${n === 1 ? [...(pick.prefabs ?? []), ...(pick.models ?? [])][0].replace(/^.*\//, '') : plural(n, 'item')}…`, 0);
+        take(await library.openUnity(opened, pick), mode);
+    };
+
+    /** asks for files to open */
+    const openAction = (mode: OpenMode) => guard(async () => {
+        const files = await pickFiles({ accept: OPENABLE, multiple: true });
+        if (files.length) await openFiles(files, mode);
+    });
+
+    /* ── exporting ─────────────────────────────────────────────── */
+
+    const exportAs = async (format: ExportFormat) => {
+        const doc = model.get();
+        if (!doc) return;
+        const selected = selection.get();
+        const only = { name: 'selected', label: `Only the ${plural(selected.length, 'selected object')}`, type: 'checkbox' as const, value: false };
+        let objects: Object3D[] | undefined;
+        let files: ExportFiles;
+        if (format === 'stl') {
+            const r = await promptBox('Export STL', {
+                message: 'For 3D printing: the meshes\' triangles, with no colours or materials. Skinned meshes as they are posed now.',
+                fields: [
+                    { name: 'units', label: 'Size', type: 'select', value: 'mm', options: [
+                        { value: 'mm', label: 'Millimetres (×1000), as slicers read it' },
+                        { value: 'as-is', label: 'As it is (×1)' },
+                        { value: 'height', label: 'Scaled to a height' },
+                    ] },
+                    { name: 'height', label: 'Height, when scaled to one', type: 'number', value: 100, min: 0.001, step: 1 },
+                    { name: 'up', label: 'Up', type: 'select', value: 'z', options: [{ value: 'z', label: 'Z up (slicers, CAD)' }, { value: 'y', label: 'Y up (as in the modeler)' }] },
+                    { name: 'binary', label: 'Binary (smaller; untick for ASCII text)', type: 'checkbox', value: true },
+                    { name: 'perMesh', label: 'A file for each mesh', type: 'checkbox', value: false },
+                    ...(selected.length ? [only] : []),
+                ],
+                ok: 'Export',
+            });
+            if (!r) return;
+            objects = r.selected ? selected : undefined;
+            files = exportStl(doc, {
+                objects, binary: r.binary === true, up: r.up === 'y' ? 'y' : 'z', perMesh: r.perMesh === true,
+                scale: r.units === 'as-is' ? 1 : 1000, height: r.units === 'height' ? Number(r.height) || undefined : undefined,
+            });
+        } else {
+            if (selected.length) {
+                const r = await promptBox(`Export ${format === 'glb' ? 'glTF binary (.glb)' : format === 'gltf' ? 'glTF (.gltf)' : 'OBJ'}`, { fields: [only], ok: 'Export' });
+                if (!r) return;
+                if (r.selected) objects = selected;
+            }
+            say('Exporting…', 0);
+            const name = fileNameOf(doc.name);
+            files = format === 'glb' ? { [`${name}.glb`]: await exportGlb(doc, { objects }) }
+                : format === 'gltf' ? await exportGltf(doc, { objects })
+                : await exportObj(doc, { objects });
+        }
+        const saved = await saveFiles(files, `${fileNameOf(doc.name)}.zip`);
+        say(saved ? `Exported ${Object.keys(files).length === 1 ? Object.keys(files)[0] : plural(Object.keys(files).length, 'file')}` : '');
+    };
+
+    /* ── selecting and showing ─────────────────────────────────── */
+
+    const objects = () => {
+        const out: Object3D[] = [];
+        model.get()?.root.traverse((o) => { if (o !== model.get()!.root) out.push(o); });
+        return out;
+    };
+    const selectAll = () => selection.set(objects().filter((o) => !(o as { isBone?: boolean }).isBone));
+    const invert = () => {
+        const now = new Set(selection.get());
+        selection.set(objects().filter((o) => !now.has(o) && !(o as { isBone?: boolean }).isBone));
+    };
+    const hide = (list: Object3D[], visible: boolean) => {
+        for (const o of list) o.visible = visible;
+        bump();
+    };
+    const hideSelected = () => { hide(selection.get(), false); selection.set([]); };
+    const revealAll = () => { const hidden = objects().filter((o) => !o.visible); hide(hidden, true); selection.set(hidden); };
+    const hideOthers = () => {
+        const keep = new Set<Object3D>();
+        for (const o of selection.get()) { o.traverseAncestors((a) => keep.add(a)); o.traverse((d) => keep.add(d)); }
+        hide(objects().filter((o) => !keep.has(o) && o.visible), false);
+    };
+
+    /* ── the toolbar ───────────────────────────────────────────── */
+
+    const noModel = Signal.computed(() => !model.get());
+    const fileMenu = (): MenuEntry[] => [
+        { label: 'Open…', shortcut: 'Ctrl+O', onSelect: openAction('open') },
+        { label: 'Import into this model…', title: 'Adds the objects of other files to the model open', onSelect: openAction('add'), disabled: !model.get() },
+        'separator',
+        { label: 'Export', disabled: !model.get(), items: [
+            { label: 'glTF binary (.glb)', title: 'One file, with meshes, materials, textures, skins and animations', onSelect: guard(() => exportAs('glb')) },
+            { label: 'glTF (.gltf + .bin + textures)', onSelect: guard(() => exportAs('gltf')) },
+            { label: 'OBJ (.obj + .mtl + textures)', onSelect: guard(() => exportAs('obj')) },
+            { label: 'STL (3D printing)…', onSelect: guard(() => exportAs('stl')) },
+        ] },
+        'separator',
+        { label: 'Close model', onSelect: () => setModel(null), disabled: !model.get() },
+        { label: 'Close package', onSelect: () => pkg.set(null), disabled: !pkg.get() },
+        'separator',
+        { label: 'About…', onSelect: guard(() => alertBox('Core Modeler', `A small model editor, from @n3rdw1z4rd/core.${options.version ? `\n\n${options.version}` : ''}`)) },
+    ];
+    const side = (label: string, s: ViewSide, shortcut: string): MenuEntry => ({ label, shortcut, onSelect: () => viewport.viewFrom(s) });
+    const viewMenu = (): MenuEntry[] => [
+        { label: 'Frame selected', shortcut: 'Numpad .', onSelect: () => viewport.frame(selection.get()) },
+        { label: 'Frame all', shortcut: 'Home', onSelect: () => viewport.frame() },
+        'separator',
+        side('Front', 'front', 'Numpad 1'), side('Back', 'back', 'Ctrl+Numpad 1'),
+        side('Right', 'right', 'Numpad 3'), side('Left', 'left', 'Ctrl+Numpad 3'),
+        side('Top', 'top', 'Numpad 7'), side('Bottom', 'bottom', 'Ctrl+Numpad 7'),
+        { label: viewport.view.projection === 'perspective' ? 'Orthographic' : 'Perspective', shortcut: 'Numpad 5', onSelect: () => viewport.toggleProjection() },
+        'separator',
+        { label: viewport.showGrid.get() ? 'Hide the grid' : 'Show the grid', onSelect: () => viewport.showGrid.set(!viewport.showGrid.get()) },
+    ];
+    const selectMenu = (): MenuEntry[] => [
+        { label: 'All', shortcut: 'A', onSelect: selectAll, disabled: !model.get() },
+        { label: 'None', shortcut: 'Alt+A', onSelect: () => selection.set([]) },
+        { label: 'Invert', shortcut: 'Ctrl+I', onSelect: invert, disabled: !model.get() },
+        'separator',
+        { label: 'Hide selected', shortcut: 'H', onSelect: hideSelected, disabled: !selection.get().length },
+        { label: 'Hide the others', shortcut: 'Shift+H', onSelect: hideOthers, disabled: !selection.get().length },
+        { label: 'Show all', shortcut: 'Alt+H', onSelect: revealAll, disabled: !model.get() },
+    ];
+    const title = Signal.computed(() => model.get()?.name ?? 'Core Modeler');
+
+    const toolbar = (
+        <header className="modeler-toolbar" role="toolbar" aria-label="Core Modeler">
+            <div className="modeler-toolbar-group">
+                <Menu label="File" items={fileMenu} />
+                <Menu label="View" items={viewMenu} />
+                <Menu label="Select" items={selectMenu} />
+                <span className="modeler-title">{title}</span>
+            </div>
+            <div className="modeler-toolbar-group">
+                <Choices<Shading> signal={viewport.shading} options={[
+                    { value: 'material', label: 'Material', title: 'With its materials, lit (Z cycles)' },
+                    { value: 'solid', label: 'Solid', title: 'One grey material, to see the shape (Z cycles)' },
+                    { value: 'wireframe', label: 'Wire', title: 'Wireframe (Z cycles)' },
+                ]} />
+                <button type="button" className="modeler-button" disabled={noModel} onClick={guard(() => exportAs('glb'))} title="Export the model as one .glb file">Export .glb</button>
+            </div>
+        </header>
+    ) as HTMLElement;
+
+    /* ── the outliner ──────────────────────────────────────────── */
+
+    const nodes = new Signal<TreeNode[]>([]);
+    const active = new Signal<string | null>(null);
+    const toNode = (o: Object3D): TreeNode => {
+        const kind = kindOf(o);
+        const tris = (o as Mesh).isMesh ? modelStats(o).triangles : 0;
+        return {
+            id: o.uuid,
+            label: o.name || `(${kind})`,
+            // short, so the name has the room: a mesh by its triangles, the rest by what they are
+            info: tris ? `${tris.toLocaleString('en')} ▵` : kind,
+            hidden: !o.visible,
+            ...(o.children.length ? { children: o.children.map(toNode) } : {}),
+        };
+    };
+    const outliner = (
+        <nav className="modeler-outliner" aria-label="Outliner">
+            <Tree label="Model" nodes={nodes} selected={active} filter={true}
+                onActivate={(id) => { const o = objectById(id); if (o) viewport.frame([o]); }}
+                onRename={(id, name) => { const o = objectById(id); if (o) { o.name = name; bump(); } }}
+                onToggleHidden={(id) => { const o = objectById(id); if (o) hide([o], !o.visible); }} />
+        </nav>
+    ) as HTMLElement;
+    // the tree's selection is the active object; picking one there selects it alone
+    let syncing = false;
+    const offActive = active.subscribe((id) => {
+        if (syncing) return;
+        const o = objectById(id);
+        selection.set(o ? [o] : []);
+    });
+
+    /* ── a Unity package's contents ────────────────────────────── */
+
+    const packageNodes = new Signal<TreeNode[]>([]);
+    const packagePick = new Signal<string | null>(null);
+    const packageKind = new Map<string, 'prefab' | 'model'>();
+    const toPackageTree = (opened: OpenedPackage): TreeNode[] => {
+        packageKind.clear();
+        const top: TreeNode[] = [];
+        const folders = new Map<string, TreeNode>();
+        const folder = (path: string): TreeNode[] => {
+            if (!path) return top;
+            const hit = folders.get(path);
+            if (hit) return hit.children!;
+            const node: TreeNode = { id: `folder:${path}`, label: path.replace(/^.*\//, ''), children: [] };
+            folders.set(path, node);
+            folder(path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '').push(node);
+            return node.children!;
+        };
+        const add = (a: UnityAsset, kind: 'prefab' | 'model') => {
+            packageKind.set(a.path, kind);
+            const rel = a.path.replace(/^Assets\//, '');
+            const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+            folder(dir).push({ id: a.path, label: rel.replace(/^.*\//, '').replace(/\.prefab$/i, ''), info: kind });
+        };
+        for (const a of opened.contents.prefabs) add(a, 'prefab');
+        for (const a of opened.contents.models) add(a, 'model');
+        // a folder that holds only one folder is shown as one row (Assets/Pack/…)
+        const squash = (list: TreeNode[]): TreeNode[] => list.map((n) => {
+            let node = n;
+            while (node.children?.length === 1 && node.children[0].children) {
+                const only = node.children[0];
+                node = { ...only, label: `${node.label}/${only.label}` };
+            }
+            return node.children ? { ...node, info: plural(count(node), 'item'), children: squash(node.children) } : node;
+        });
+        const count = (n: TreeNode): number => (n.children ? n.children.reduce((s, c) => s + count(c), 0) : 1);
+        return squash(top);
+    };
+    const pickOf = (path: string | null): UnityPick | null => {
+        const kind = path ? packageKind.get(path) : undefined;
+        return kind === 'prefab' ? { prefabs: [path!] } : kind === 'model' ? { models: [path!] } : null;
+    };
+    const openPicked = (mode: OpenMode) => guard(async () => {
+        const p = pickOf(packagePick.get());
+        if (p) await openFromPackage(p, mode);
+    });
+    const noPick = Signal.computed(() => !pickOf(packagePick.get()));
+    const packageName = Signal.computed(() => pkg.get()?.name ?? '');
+    const packagePane = (
+        <section className="modeler-pane modeler-package" aria-label="Package">
+            <header className="modeler-pane-title">
+                <span>Package</span>
+                <span className="modeler-pane-sub" title={packageName}>{packageName}</span>
+                <button type="button" className="modeler-close" title="Close the package" onClick={() => pkg.set(null)}>×</button>
+            </header>
+            <div className="modeler-pane-body">
+                <Tree label="Package" nodes={packageNodes} selected={packagePick} filter={true} maxRows={2000}
+                    onActivate={(id) => { packagePick.set(id); openPicked('open')(); }} />
+            </div>
+            <footer className="modeler-pane-foot">
+                <button type="button" className="modeler-button" disabled={noPick} onClick={openPicked('open')} title="Open it as the model (double-click does too)">Open</button>
+                <button type="button" className="modeler-button" disabled={Signal.computed(() => noPick.get() || !model.get())} onClick={openPicked('add')} title="Add it to the model open">Add to model</button>
+            </footer>
+        </section>
+    ) as HTMLElement;
+    const left = (
+        <aside className="modeler-left">
+            <section className="modeler-pane modeler-outline" aria-label="Outliner">
+                <header className="modeler-pane-title"><span>Outliner</span></header>
+                <div className="modeler-pane-body">{outliner}</div>
+            </section>
+            {packagePane}
+        </aside>
+    ) as HTMLElement;
+
+    /* ── properties ────────────────────────────────────────────── */
+
+    const props = <aside className="modeler-props" aria-label="Properties" /> as HTMLElement;
+    const section = (heading: string, ...body: (Node | string)[]) => (
+        <section className="modeler-section"><h3>{heading}</h3>{body}</section>
+    ) as HTMLElement;
+    const row = (label: string, value: Node | string) => <div className="modeler-row"><span>{label}</span><span>{value}</span></div> as HTMLElement;
+    const materialRow = (m: Material) => {
+        const s = m as MeshStandardMaterial;
+        const swatch = <span className="modeler-swatch" style={{ background: s.color ? `#${s.color.getHexString()}` : 'transparent' }} /> as HTMLElement;
+        const textures = texturesOf(m).map(([k, t]) => `${k}${t.name ? `: ${t.name.replace(/^.*\//, '')}` : ''}`);
+        return (
+            <div className="modeler-material">
+                <div className="modeler-material-head">{swatch}<span>{m.name || '(unnamed)'}</span><span className="modeler-muted">{m.type.replace(/Material$/, '')}</span></div>
+                {textures.length ? <div className="modeler-muted modeler-small">{textures.join(' · ')}</div> : ''}
+            </div>
+        ) as HTMLElement;
+    };
+    const renderProps = () => {
+        const doc = model.get();
+        if (!doc) {
+            props.replaceChildren();
+            props.hidden = true;
+            return;
+        }
+        props.hidden = false;
+        const sel = selection.get();
+        const activeObject = sel[sel.length - 1];
+        const parts: HTMLElement[] = [];
+        if (activeObject) {
+            const o = activeObject;
+            const deg = (r: number) => fmt(MathUtils.radToDeg(r));
+            parts.push(section(sel.length > 1 ? `Object (${plural(sel.length, 'selected')})` : 'Object',
+                row('Name', o.name || '(unnamed)'),
+                row('Kind', kindOf(o)),
+                row('Position', o.position.toArray().map(fmt).join(', ')),
+                row('Rotation', [o.rotation.x, o.rotation.y, o.rotation.z].map(deg).join('°, ') + '°'),
+                row('Scale', o.scale.toArray().map(fmt).join(', ')),
+                <p className="modeler-muted modeler-small">{describeStats(modelStats(o))}</p> as HTMLElement));
+        }
+        parts.push(section('Model', row('Name', doc.name), <p className="modeler-muted modeler-small">{describeStats(modelStats(doc.root, true))}</p> as HTMLElement));
+
+        const mats = new Set<Material>();
+        (activeObject ? sel : [doc.root]).forEach((s) => s.traverse((o) => { if ((o as Mesh).isMesh) for (const m of materialsOf(o as Mesh)) mats.add(m); }));
+        if (mats.size) parts.push(section(activeObject ? 'Materials (selected)' : 'Materials', ...[...mats].map(materialRow)));
+
+        if (doc.clips.length) {
+            const playing = viewport.playing.get();
+            parts.push(section('Animation', ...doc.clips.map((clip) => {
+                const on = playing === clip;
+                return (
+                    <div className="modeler-clip">
+                        <button type="button" className="modeler-button" aria-pressed={String(on)} title={on ? 'Stop (Space)' : 'Play (Space plays the first)'}
+                            onClick={() => { viewport.play(on ? null : clip); }}>{on ? '■' : '▶'}</button>
+                        <span>{clip.name || '(unnamed)'}</span>
+                        <span className="modeler-muted">{fmt(clip.duration)} s</span>
+                    </div>
+                ) as HTMLElement;
+            })));
+        }
+        if (doc.notes.length) parts.push(section(`Notes (${doc.notes.length})`, <ul className="modeler-notes">{doc.notes.map((n) => <li>{n}</li>)}</ul> as HTMLElement));
+        props.replaceChildren(...parts);
+    };
+
+    /* ── status line, and the empty view ───────────────────────── */
+
+    const status = (
+        <footer className="modeler-status" role="status">
+            {options.version ? <span className="modeler-status-version" title="Core Modeler version">{options.version}</span> : null}
+            <span className="modeler-status-message">{message}</span>
+            <span className="modeler-status-hint">Middle-drag orbit · Shift pans · wheel zooms · Alt+left-drag orbits · Numpad . frames</span>
+        </footer>
+    ) as HTMLElement;
+    const empty = (
+        <div className="modeler-empty">
+            <p>Drop a model here (.glb, .gltf, .fbx, .obj, with the textures it uses) or a Unity package (.unitypackage)</p>
+            <button type="button" className="modeler-button" onClick={openAction('open')}>Open…</button>
+        </div>
+    ) as HTMLElement;
+    root.append(toolbar, left, props, empty, status);
+
+    /* ── wiring ────────────────────────────────────────────────── */
+
+    const layout = () => {
+        const r = root.getBoundingClientRect();
+        viewport.insets = {
+            l: left.hidden ? 0 : left.getBoundingClientRect().right - r.left,
+            r: props.hidden ? 0 : r.right - props.getBoundingClientRect().left,
+            t: toolbar.getBoundingClientRect().bottom - r.top,
+            b: r.bottom - status.getBoundingClientRect().top,
+        };
+    };
+    let queued = false;
+    const refresh = () => {
+        if (queued) return;
+        queued = true;
+        requestAnimationFrame(() => {
+            queued = false;
+            const doc = model.get();
+            nodes.set(doc ? doc.root.children.map(toNode) : []);
+            empty.hidden = !!doc;
+            renderProps();
+            document.title = doc ? `${doc.name} · Core Modeler` : 'Core Modeler';
+            layout();
+        });
+    };
+    const offs = [
+        version.subscribe(refresh),
+        model.subscribe(refresh),
+        viewport.playing.subscribe(refresh),
+        selection.subscribe((list) => {
+            viewport.select(list);
+            syncing = true;
+            active.set(list.length ? list[list.length - 1].uuid : null);
+            syncing = false;
+            refresh();
+        }),
+        pkg.subscribe((opened) => {
+            packagePane.hidden = !opened;
+            packagePick.set(null);
+            packageNodes.set(opened ? toPackageTree(opened) : []);
+            requestAnimationFrame(layout);
+        }),
+        offActive,
+    ];
+    viewport.onPick = (o, add) => {
+        // a click on a mesh picks its object: the mesh itself
+        if (!o) { if (!add) selection.set([]); return; }
+        const now = selection.get();
+        if (!add) selection.set([o]);
+        else if (now[now.length - 1] === o) selection.set(now.filter((x) => x !== o));
+        else selection.set([...now.filter((x) => x !== o), o]);
+    };
+
+    // dropping files: open them, or add them to the model open
+    const onDragOver = (e: DragEvent) => {
+        if (!e.dataTransfer?.types.includes('Files')) return;
+        e.preventDefault();
+        root.classList.add('modeler-dropping');
+    };
+    const onDragLeave = (e: DragEvent) => { if (e.target === root || !root.contains(e.relatedTarget as Node)) root.classList.remove('modeler-dropping'); };
+    const onDrop = (e: DragEvent) => {
+        root.classList.remove('modeler-dropping');
+        const files = [...(e.dataTransfer?.files ?? [])];
+        if (!files.length) return;
+        e.preventDefault();
+        guard(async () => {
+            const models = files.some((f) => (MODEL_FILES as readonly string[]).some((x) => f.name.toLowerCase().endsWith(x)));
+            let mode: OpenMode = 'open';
+            if (model.get() && models) {
+                const answer = await ask('Open or add?', `Open ${files.length === 1 ? files[0].name : plural(files.length, 'file')} as a model of its own, or add ${files.length === 1 ? 'it' : 'them'} to ${model.get()!.name}?`, [
+                    { label: 'Cancel', value: 'cancel' },
+                    { label: 'Add to this model', value: 'add' },
+                    { label: 'Open', value: 'open', primary: true },
+                ]);
+                if (answer === 'cancel' || !answer) return;
+                mode = answer as OpenMode;
+            }
+            await openFiles(files, mode);
+        })();
+    };
+    root.addEventListener('dragover', onDragOver);
+    root.addEventListener('dragleave', onDragLeave);
+    root.addEventListener('drop', onDrop);
+
+    // Blender's keys, where they mean something here
+    const cycle: Shading[] = ['material', 'solid', 'wireframe'];
+    const onKey = (e: KeyboardEvent) => {
+        if (isTyping(e.target) || document.querySelector('.smoke-sheet-backdrop, dialog[open]') || viewport.flying) return;
+        const run = (fn: () => unknown) => { e.preventDefault(); guard(fn)(); };
+        const k = e.key.toLowerCase();
+        if (mod(e) && k === 'o') return run(openAction('open'));
+        if (mod(e) && k === 'i') return run(invert);
+        if (e.code.startsWith('Numpad')) {
+            const n = e.code.slice(6);
+            const sides: Record<string, [ViewSide, ViewSide]> = { '1': ['front', 'back'], '3': ['right', 'left'], '7': ['top', 'bottom'] };
+            if (sides[n]) return run(() => viewport.viewFrom(sides[n][mod(e) ? 1 : 0]));
+            if (n === '5') return run(() => viewport.toggleProjection());
+            if (n === 'Decimal') return run(() => viewport.frame(selection.get()));
+        }
+        if (mod(e)) return;
+        if (e.key === 'Home') return run(() => viewport.frame());
+        if (k === 'f') return run(() => viewport.frame(selection.get()));
+        if (k === 'a' && e.altKey) return run(() => selection.set([]));
+        if (k === 'a') return run(selectAll);
+        if (k === 'h' && e.altKey) return run(revealAll);
+        if (k === 'h' && e.shiftKey) return run(hideOthers);
+        if (k === 'h') return run(hideSelected);
+        if (k === 'z' && !e.altKey) return run(() => viewport.shading.set(cycle[(cycle.indexOf(viewport.shading.get()) + 1) % cycle.length]));
+        if (e.key === ' ' && model.get()?.clips.length) return run(() => viewport.play(viewport.playing.get() ? null : model.get()!.clips[0]));
+        if (e.key === 'Escape' && selection.get().length) return run(() => selection.set([]));
+    };
+    addEventListener('keydown', onKey);
+    const onResize = () => requestAnimationFrame(layout);
+    addEventListener('resize', onResize);
+
+    refresh();
+    viewport.start();
+
+    return {
+        root,
+        library,
+        viewport,
+        model,
+        selection,
+        package: pkg,
+        openFiles,
+        openFromPackage,
+        exportAs,
+        dispose() {
+            removeEventListener('keydown', onKey);
+            removeEventListener('resize', onResize);
+            root.removeEventListener('dragover', onDragOver);
+            root.removeEventListener('dragleave', onDragLeave);
+            root.removeEventListener('drop', onDrop);
+            for (const off of offs) off();
+            viewport.dispose();
+            library.dispose();
+            unmount(root);
+        },
+    };
+}
