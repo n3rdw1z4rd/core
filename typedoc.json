@@ -6,6 +6,7 @@
         "src/three/index.ts",
         "src/engine/index.ts",
         "src/editor/index.ts",
+        "src/modeler/index.ts",
         "src/graph/index.ts",
         "src/smoke-ui/index.ts",
         "src/smoke-ui/components/index.ts",

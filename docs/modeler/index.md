@@ -1,0 +1,86 @@
+# Core Modeler
+
+Core Modeler is a small model editor: one model at a time (a few meshes, their armature, their materials and animations), not whole scenes. It opens model files and Unity packages, and exports glTF, OBJ and STL.
+
+**[Open Core Modeler](https://n3rdw1z4rd.github.io/core/modeler/)** in your browser: nothing to install.
+
+::: info Still being built
+This is milestone 1 of the [design](https://github.com/n3rdw1z4rd/core/blob/main/src/modeler/DESIGN.md): import, view and export. Editing meshes, materials, rigs and animations comes in the milestones after it.
+:::
+
+## Opening models
+
+Drop files on the window, or use **File → Open…** (Ctrl+O):
+
+- **Model files:** `.glb`, `.gltf`, `.fbx` and `.obj`. Drop the files a model uses with it: a `.gltf`'s `.bin`, an `.obj`'s `.mtl`, and textures (`.png`, `.jpg`, `.webp`, `.tga`). A file a model refers to is found next to it, or else by its name, since exporters often write paths from the machine the model was made on.
+- **Unity packages** (`.unitypackage`): the Package panel lists the package's prefabs and models, in its folders, with a search. Double-click one, or pick it and press **Open**, to open it as the model. **Add to model** puts it beside what's open. A prefab comes with its materials and textures, as Unity shows it; a model file alone comes at the scale Unity imports it with, with the materials in the file. Nested prefabs and prefab variants aren't read yet: the Notes section lists them, and anything else the import couldn't bring across.
+
+With a model open, dropping more files asks whether to open them as a model of their own or add them to this one. **File → Import into this model…** adds them too.
+
+## Moving around and selecting
+
+The keys are Blender's.
+
+| | |
+|---|---|
+| Orbit | middle-drag, or Alt + left-drag |
+| Pan | Shift + middle-drag, or Alt + Shift + left-drag |
+| Zoom | the wheel, or Ctrl + middle-drag |
+| Fly | hold the right mouse button, then WASD; Q and E go down and up, Shift goes faster |
+| Front, right, top | numpad 1, 3, 7 (with Ctrl: back, left, bottom) |
+| Perspective / orthographic | numpad 5 |
+| Frame the selection | numpad `.`, or F |
+| Frame the model | Home |
+| Select | click; Shift + click adds or takes away |
+| Select all, none, invert | A, Alt + A, Ctrl + I |
+| Hide, hide the others, show all | H, Shift + H, Alt + H |
+| Material, solid, wireframe | Z goes through them (or the buttons at the top right) |
+| Play the first animation | Space |
+
+The outliner lists the model's objects: click one to select it, double-click to frame it, F2 to rename it, and the eye hides it. The properties on the right show the selected object, the model's counts (meshes, vertices, triangles, materials, textures, bones), its materials and their textures, its animations (with a play button each), and the import's notes.
+
+## Exporting
+
+**File → Export**, or **Export .glb** at the top right. With objects selected, each format asks whether to export only them.
+
+| Format | What's in it |
+|---|---|
+| glTF binary (`.glb`) | one file: meshes, materials, textures, skins and animation clips |
+| glTF (`.gltf`) | the same, as a `.gltf` with its `.bin` and textures beside it |
+| OBJ | a `.obj` with each mesh in its place (skinned ones as posed now), a `.mtl` of its materials, and their textures as `.png` |
+| STL | the meshes' triangles, for 3D printing: binary or ASCII, one file or one per mesh |
+
+STL export turns the model Z-up and multiplies it by 1000 by default, because game models are in metres and Y-up, and slicers read STL as millimetres and Z-up. It can also keep the size as it is, or scale the model to a height you give.
+
+Where the browser can ask where to save (Chromium-based browsers, and the desktop app), one file gets a save dialog and several go into a folder you pick. Elsewhere one file downloads, and several download as a zip.
+
+## The desktop app
+
+The same modeler as a desktop app (Windows, macOS and Linux), with its own window and settings, apart from Core Editor's. It updates itself from the web modeler above. Installers come from the **modeler desktop** workflow in core's repository (Actions → modeler desktop → Run workflow), as artifacts of the run. The macOS build isn't signed: open it the first time with right-click → Open.
+
+## From a clone
+
+The modeler app is `apps/modeler` in core's repository:
+
+```bash
+npm run modeler            # the web modeler, served with live reload
+npm run modeler:build      # the web build -> apps/modeler/dist
+npm run modeler:desktop    # the desktop app, staged -> apps/modeler/desktop/stage
+```
+
+`npx electron apps/modeler/desktop/stage --no-update` runs the staged desktop app. `npm run modeler:desktop -- --package` also makes an installer for the system you're on, in `apps/modeler/desktop/out`.
+
+## As a library
+
+`@n3rdw1z4rd/core/modeler` is the modeler as a library: `createModeler(element)` mounts all of it. Its parts work without the UI, to open and convert models in your own tools:
+
+```ts
+import { ModelLibrary, exportObj, exportStl } from "@n3rdw1z4rd/core/modeler";
+
+const library = new ModelLibrary();
+const [path] = library.addFiles([{ name: "crate.fbx", bytes }]);
+const model = await library.openFile(path);
+const stl = exportStl(model, { height: 50 }); // { "crate.stl": Uint8Array }
+```
+
+`exportGlb` and `exportGltf` need a browser, since three's exporter reads textures through a canvas. See the [API reference](/api/@n3rdw1z4rd/core/modeler/).

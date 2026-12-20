@@ -44,6 +44,12 @@ const guide: DefaultTheme.SidebarItem[] = [
         ],
     },
     {
+        text: "Modeler",
+        items: [
+            { text: "Core Modeler", link: "/modeler/" },
+        ],
+    },
+    {
         text: "Node graphs",
         items: [
             { text: "Graphs and evaluation", link: "/graph/" },
@@ -90,9 +96,10 @@ export default defineConfig({
     },
     themeConfig: {
         nav: [
-            { text: "Guide", link: "/guide/getting-started", activeMatch: "^/(guide|three|engine|graph|smoke-ui|tooling)/" },
+            { text: "Guide", link: "/guide/getting-started", activeMatch: "^/(guide|three|engine|modeler|graph|smoke-ui|tooling)/" },
             { text: "API", link: "/api/@n3rdw1z4rd/core/", activeMatch: "^/api/" },
             { text: "Core Editor", link: "https://n3rdw1z4rd.github.io/core/editor/" },
+            { text: "Core Modeler", link: "https://n3rdw1z4rd.github.io/core/modeler/" },
             { text: "npm", link: "https://www.npmjs.com/package/@n3rdw1z4rd/core" },
         ],
         sidebar: {

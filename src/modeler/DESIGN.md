@@ -10,6 +10,8 @@ app.
 
 This is the plan agreed before any code. Change this file when a decision changes.
 
+**Status:** milestone 1 is built (import, view and export).
+
 ## Ground rules
 
 - **The modeler uses only core.** It adds no runtime dependencies. three.js stays a peer
@@ -106,9 +108,14 @@ round trip gets tests of its own.
 
 ### The UI (smoke-ui)
 
-- **Viewport:** three.js with core's editor camera, picking and adaptive grid. It has an
-  orbit/fly camera, frame-selected (numpad `.`), wireframe and shaded views, and lights.
-- **Outliner:** the model's objects, as a tree.
+- **Viewport:** three.js with core's `EditorCamera`, moving as Blender's does (middle-drag
+  orbits, Shift pans, the wheel zooms, Alt+left-drag for touchpads, numpad views,
+  frame-selected on numpad `.`). Material, solid and wireframe shading, a room environment for
+  PBR materials, and a ground grid whose cells follow the zoom (1 m, 10 cm, 1 cm…), since Synty
+  props are a few centimetres across. Picking is a raycast on the model: `pickEntity` works on
+  a `World`, which the modeler doesn't have.
+- **Outliner:** the model's objects, as a tree. The selection (Shift+click adds) is a list,
+  the last one active.
 - **Properties:** the selected object's transform, mesh stats (vertices, triangles, materials)
   and materials. Read-only in milestone 1.
 - **Import notes** for anything the importer couldn't bring across.
@@ -122,15 +129,24 @@ round trip gets tests of its own.
   `.mtl`. Dropped or opened together, so that relative paths resolve.
 - **`.unitypackage`:**
   1. `readUnityPackage`, then `unityContents`.
-  2. The modeler's own import panel lists the prefabs and models, as a tree with search and a
-     preview. Opening one opens it as the model; ticking several imports them into one model.
+  2. The modeler's own Package panel lists the prefabs and models in the package's folders,
+     with search. Double-click or Open opens one as the model (the view is the preview);
+     **Add to model** puts it beside what's open.
      The editor's `chooseUnityImport` dialog stays in the editor, because this is a different
      UI.
   3. `importUnity` gives assets and `PrefabDoc`s.
   4. A headless engine `Runtime` builds them, so the engine's model and material loading
-     (`.mat` → material, FBX unit scale, mirrored Z) is reused rather than written again.
+     (`.mat` → material, FBX unit scale, mirrored Z) is reused rather than written again. It
+     defines only the `Model` kind: a prefab's colliders and bodies stay as data, so Rapier
+     isn't bundled (with all the built-ins the web build was 8.6 MB; with this, 0.87 MB).
   5. Once its models have loaded, the built hierarchy is copied into a `ModelDoc`: plain three
-     objects, with the engine's components removed and materials and textures resolved.
+     objects, with the engine's components removed and materials and textures resolved. The
+     group each `Model` component makes is folded into its entity.
+- **Model files** (loose, or a Unity package's model alone) are read with three's loaders
+  directly, not through the engine's `Model` component, which keeps its animation clips to
+  itself. The files they refer to are found next to them, or else by file name, since FBX
+  files often hold absolute paths from the artist's machine. A Unity model alone gets the
+  scale Unity imports it with (`unityModelScale`).
 - **Large packs:** the Synty pack (648 prefabs and 605 FBX files in 45 MB) has to stay
   responsive. The list stays virtual at 2000 items, as the editor's is, and only the chosen
   items are parsed.

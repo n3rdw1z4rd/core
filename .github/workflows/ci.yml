@@ -29,12 +29,16 @@ jobs:
         run: npx tsc -p docs
       - name: Type-check the editor app
         run: npx tsc -p apps/editor
+      - name: Type-check the modeler app
+        run: npx tsc -p apps/modeler
       - name: Node tests
         run: npm test
       - name: Build
         run: npm run build
       - name: Build the editor app, and stage its desktop app
         run: npm run editor:build && npm run editor:desktop
+      - name: Build the modeler app, and stage its desktop app
+        run: npm run modeler:build && npm run modeler:desktop
       - name: Browser tests
         # headless Chrome, which GitHub's Ubuntu runners come with
         run: npm run test:browser:headless
