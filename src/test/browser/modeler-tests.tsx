@@ -91,9 +91,11 @@ export const modelerBrowserTests: TestSuite = {
             v.viewFrom('front');
             v.frame(undefined, false);
             v.step(0);
-            // the middle of the triangle, on screen
-            mesh.geometry.computeBoundingBox();
-            const c = mesh.geometry.boundingBox!.getCenter(mesh.position.clone()).applyMatrix4(mesh.matrixWorld);
+            // the middle of the triangle (its centroid: the middle of its box is on its slanted edge), on screen
+            const p = mesh.geometry.attributes.position;
+            const c = mesh.position.clone().set(0, 0, 0);
+            for (let i = 0; i < 3; i++) c.add(mesh.position.clone().fromBufferAttribute(p, i));
+            c.divideScalar(3).applyMatrix4(mesh.matrixWorld);
             const at = v.view.worldToScreen(c);
             assert.equal(v.pick(at.x, at.y), mesh);
             v.onPick!(v.pick(at.x, at.y), false);
@@ -161,7 +163,11 @@ export const modelerBrowserTests: TestSuite = {
             dt.items.add(new File([triangleGlb() as Uint8Array<ArrayBuffer>], 'tri.glb', { type: 'model/gltf-binary' }));
             input.files = dt.files;
             input.dispatchEvent(new Event('change'));
+            // a modal Loading box while it opens, gone once it has
+            await wait(() => document.querySelector('dialog.smoke-busy') !== null);
+            assert.equal(document.querySelector('dialog.smoke-busy')!.textContent, 'Loading tri.glb…');
             await wait(() => modeler.model.get()?.root.getObjectByName('Tri') !== undefined);
+            await wait(() => document.querySelector('dialog.smoke-busy') === null);
             assert.equal(document.querySelector('input[type=file]'), null);
         } finally {
             HTMLInputElement.prototype.click = click;

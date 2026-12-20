@@ -4,7 +4,7 @@ import { unmount } from '../smoke-ui/cleanup';
 import { Choices } from '../smoke-ui/components/Choices';
 import { pickFiles } from '../smoke-ui/components/files';
 import { Menu, type MenuEntry } from '../smoke-ui/components/Menu';
-import { alertBox, ask, promptBox } from '../smoke-ui/components/Sheet';
+import { alertBox, ask, busyBox, promptBox } from '../smoke-ui/components/Sheet';
 import { injectStyle } from '../smoke-ui/components/style';
 import { ensureTheme } from '../smoke-ui/components/theme';
 import { toast } from '../smoke-ui/components/Toast';
@@ -131,39 +131,55 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
 
     /* ── opening ───────────────────────────────────────────────── */
 
+    /** what the Loading box says, kept in step with the status line */
+    const progress = new Signal('');
+    const step = (text: string) => {
+        progress.set(text);
+        say(text, 0);
+    };
+    /** runs `work` behind a modal Loading box that says `text` (and what `step()` says after) */
+    const loading = <T,>(text: string, work: () => Promise<T>): Promise<T> => {
+        step(text);
+        return busyBox(progress, work);
+    };
+
     let batch = 0;
     const openFiles = async (files: (File | ModelerFile)[], mode: OpenMode = 'open') => {
         if (!files.length) return;
-        say(`Reading ${files.length === 1 ? files[0].name : plural(files.length, 'file')}…`, 0);
+        // (says why nothing opened, once the Loading box has gone)
+        const nothing = await loading(`Loading ${files.length === 1 ? files[0].name : plural(files.length, 'file')}…`, () => readAndOpen(files, mode));
+        if (nothing) await alertBox('Nothing to open', nothing);
+    };
+    /** opens or adds what `files` hold; returns why nothing opened, if nothing did */
+    const readAndOpen = async (files: (File | ModelerFile)[], mode: OpenMode): Promise<string | null> => {
+        let nothing: string | null = null;
         const read = await Promise.all(files.map(async (f): Promise<ModelerFile> => (f instanceof Blob ? { name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) } : f)));
         const packages = read.filter((f) => f.name.toLowerCase().endsWith('.unitypackage'));
         const rest = read.filter((f) => !packages.includes(f));
         if (packages.length) {
             const file = packages[0];
-            say(`Reading ${file.name}…`, 0);
+            step(`Loading ${file.name}…`);
             const opened = await library.readPackage(file);
             pkg.set(opened);
             const { prefabs, models } = opened.contents;
             say(`${file.name}: ${plural(prefabs.length, 'prefab')} and ${plural(models.length, 'model')}. Double-click one to open it`);
-            if (!prefabs.length && !models.length) await alertBox('Nothing to open', `${file.name} has no prefabs or models.`);
+            if (!prefabs.length && !models.length) nothing = `${file.name} has no prefabs or models.`;
             // one thing in it: open it at once
             else if (!rest.length && prefabs.length + models.length === 1) await openFromPackage(prefabs.length ? { prefabs: [prefabs[0].path] } : { models: [models[0].path] }, mode);
         }
-        if (!rest.length) return;
+        if (!rest.length) return nothing;
         // each drop in a folder of its own, so files of the same name don't clash
         const paths = library.addFiles(rest, `files/${++batch}`);
         const found = library.models(paths);
-        if (!found.length) {
-            if (!packages.length) await alertBox('Nothing to open', `Open ${MODEL_FILES.join(', ')} or .unitypackage files (with the textures, .bin and .mtl files they use).`);
-            return;
-        }
-        say(`Opening ${found.length === 1 ? found[0].replace(/^.*\//, '') : plural(found.length, 'model')}…`, 0);
+        if (!found.length) return packages.length ? nothing : `Open ${MODEL_FILES.join(', ')} or .unitypackage files (with the textures, .bin and .mtl files they use).`;
+        step(`Opening ${found.length === 1 ? found[0].replace(/^.*\//, '') : plural(found.length, 'model')}…`);
         const docs = [];
         for (const path of found) docs.push(await library.openFile(path));
         const [first, ...others] = docs;
         for (const d of others) mergeModel(first, d);
         if (others.length) first.name = fileNameOf(first.name);
         take(first, mode);
+        return nothing;
     };
 
     const openFromPackage = async (pick: UnityPick, mode: OpenMode = 'open') => {
@@ -171,8 +187,8 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         if (!opened) return;
         const n = (pick.prefabs?.length ?? 0) + (pick.models?.length ?? 0);
         if (!n) return;
-        say(`Opening ${n === 1 ? [...(pick.prefabs ?? []), ...(pick.models ?? [])][0].replace(/^.*\//, '') : plural(n, 'item')}…`, 0);
-        take(await library.openUnity(opened, pick), mode);
+        const name = n === 1 ? [...(pick.prefabs ?? []), ...(pick.models ?? [])][0].replace(/^.*\//, '') : plural(n, 'item');
+        take(await loading(`Opening ${name}…`, () => library.openUnity(opened, pick)), mode);
     };
 
     /** asks for files to open */
