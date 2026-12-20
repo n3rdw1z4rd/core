@@ -70,7 +70,9 @@ export class ModelLibrary {
 
     /** Opens a model file of the library as a model of its own. */
     async openFile(path: string): Promise<ModelDoc> {
-        const { scene, clips } = await loadModelFile(this.files, path);
+        const { scene, clips } = await loadModelFile(this.files, path).catch((e: unknown) => {
+            throw new Error(`Couldn't read ${path.replace(/^.*\//, '')}: ${e instanceof Error ? e.message : String(e)}`);
+        });
         const doc = emptyModel(stem(path));
         adopt(doc.root, scene, stem(path));
         doc.clips = clips;

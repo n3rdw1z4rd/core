@@ -43,6 +43,8 @@ export const MODELER_CSS = /* css */ `
 .modeler-pane-foot { flex: none; display: flex; gap: 6px; padding: 6px 8px; border-top: 1px solid var(--smoke-border); }
 .modeler-close { background: none; border: 0; color: var(--smoke-fg-muted); font: inherit; font-size: 16px; cursor: pointer; padding: 0 4px; }
 .modeler-close:hover { color: var(--smoke-fg); }
+.modeler-outliner .smoke-tree-label { flex: 1 1 auto; min-width: 0; white-space: nowrap; }
+.modeler-outliner .smoke-tree-info { flex: none; padding-left: 6px; }
 .modeler-props {
     top: 52px; right: 8px; bottom: 40px; width: var(--modeler-panel-w); z-index: 2; overflow: auto; padding: 4px 0;
 }

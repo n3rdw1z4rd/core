@@ -88,7 +88,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     };
     const fail = (e: unknown) => {
         console.error(e);
-        say('');
+        say(e instanceof Error ? e.message : String(e), 10_000);
         toast(e instanceof Error ? e.message : String(e), { kind: 'error' });
     };
     const guard = (fn: () => unknown) => () => {
@@ -132,6 +132,8 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
 
     let batch = 0;
     const openFiles = async (files: (File | ModelerFile)[], mode: OpenMode = 'open') => {
+        if (!files.length) return;
+        say(`Reading ${files.length === 1 ? files[0].name : plural(files.length, 'file')}…`, 0);
         const read = await Promise.all(files.map(async (f): Promise<ModelerFile> => (f instanceof Blob ? { name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) } : f)));
         const packages = read.filter((f) => f.name.toLowerCase().endsWith('.unitypackage'));
         const rest = read.filter((f) => !packages.includes(f));
@@ -178,8 +180,12 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         input.type = 'file';
         input.multiple = true;
         input.accept = OPENABLE.join(',');
-        input.addEventListener('change', () => resolve([...(input.files ?? [])]), { once: true });
-        input.addEventListener('cancel', () => resolve([]), { once: true });
+        // in the page while the dialog is open: some browsers drop a detached input's change event
+        input.hidden = true;
+        root.append(input);
+        const done = (files: File[]) => { input.remove(); resolve(files); };
+        input.addEventListener('change', () => done([...(input.files ?? [])]), { once: true });
+        input.addEventListener('cancel', () => done([]), { once: true });
         input.click();
     });
     const openAction = (mode: OpenMode) => guard(async () => {
@@ -330,7 +336,8 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         return {
             id: o.uuid,
             label: o.name || `(${kind})`,
-            info: tris ? `${kind} · ${tris.toLocaleString('en')} tris` : kind,
+            // short, so the name has the room: a mesh by its triangles, the rest by what they are
+            info: tris ? `${tris.toLocaleString('en')} ▵` : kind,
             hidden: !o.visible,
             ...(o.children.length ? { children: o.children.map(toNode) } : {}),
         };
