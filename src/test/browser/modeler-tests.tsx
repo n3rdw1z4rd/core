@@ -140,4 +140,33 @@ export const modelerBrowserTests: TestSuite = {
             done();
         }
     },
+
+    async 'modeler: File → Open… uses an in-page file input and opens the picked model'() {
+        const { modeler, host, done } = mount();
+        const click = HTMLInputElement.prototype.click;
+        HTMLInputElement.prototype.click = function () {}; // no real dialog in a test
+        try {
+            const item = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('.smoke-menu-item')].find((x) => x.textContent?.includes(label));
+            for (const button of host.querySelectorAll<HTMLButtonElement>('.smoke-menu-button')) {
+                button.click();
+                if (item('Open…')) break;
+                button.click();
+            }
+            item('Open…')!.click();
+            await wait(() => document.querySelector('input[type=file]') !== null);
+            const input = document.querySelector<HTMLInputElement>('input[type=file]')!;
+            assert.ok(input.multiple, 'several files can be picked');
+            assert.ok(input.accept.split(',').includes('.glb'), `models are offered: ${input.accept}`);
+            const dt = new DataTransfer();
+            dt.items.add(new File([triangleGlb() as Uint8Array<ArrayBuffer>], 'tri.glb', { type: 'model/gltf-binary' }));
+            input.files = dt.files;
+            input.dispatchEvent(new Event('change'));
+            await wait(() => modeler.model.get()?.root.getObjectByName('Tri') !== undefined);
+            assert.equal(document.querySelector('input[type=file]'), null);
+        } finally {
+            HTMLInputElement.prototype.click = click;
+            done();
+        }
+    },
 };
+

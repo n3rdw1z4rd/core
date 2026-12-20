@@ -2,6 +2,7 @@ import { MathUtils, type Material, type Mesh, type MeshStandardMaterial, type Ob
 import { Signal } from '../signal';
 import { unmount } from '../smoke-ui/cleanup';
 import { Choices } from '../smoke-ui/components/Choices';
+import { pickFiles } from '../smoke-ui/components/files';
 import { Menu, type MenuEntry } from '../smoke-ui/components/Menu';
 import { alertBox, ask, promptBox } from '../smoke-ui/components/Sheet';
 import { injectStyle } from '../smoke-ui/components/style';
@@ -175,21 +176,8 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     };
 
     /** asks for files to open */
-    const pickFiles = (): Promise<File[]> => new Promise((resolve) => {
-        const input = document.createElement('input');
-        input.type = 'file';
-        input.multiple = true;
-        input.accept = OPENABLE.join(',');
-        // in the page while the dialog is open: some browsers drop a detached input's change event
-        input.hidden = true;
-        root.append(input);
-        const done = (files: File[]) => { input.remove(); resolve(files); };
-        input.addEventListener('change', () => done([...(input.files ?? [])]), { once: true });
-        input.addEventListener('cancel', () => done([]), { once: true });
-        input.click();
-    });
     const openAction = (mode: OpenMode) => guard(async () => {
-        const files = await pickFiles();
+        const files = await pickFiles({ accept: OPENABLE, multiple: true });
         if (files.length) await openFiles(files, mode);
     });
 
