@@ -18,6 +18,8 @@ function writePositions(mesh: Mesh, edit: EditMesh, verts: number[]): void {
     mesh.geometry.computeBoundingBox();
 }
 
+const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
+
 const sameSelection = (a: MeshSelection, b: MeshSelection) =>
     a.mode === b.mode && [a.verts, a.edges, a.faces].every((list, i) => {
         const other = [b.verts, b.edges, b.faces][i];
@@ -234,19 +236,7 @@ export class EditMode {
         this.write(mesh, edit);
         const v = this.viewport;
         mesh.updateWorldMatrix(true, false);
-        // measured on screen from the region's middle, in metres there
-        const centre = new Vector3();
-        for (const p of made.from) centre.add(new Vector3(...p));
-        centre.divideScalar(made.from.length).applyMatrix4(mesh.matrixWorld);
-        const cam = v.view.camera;
-        const toScreen = (p: Vector3) => { const q = p.clone().project(cam); return { x: (q.x + 1) / 2 * v.size.width, y: (1 - q.y) / 2 * v.size.height }; };
-        const c = toScreen(centre);
-        const right = new Vector3().setFromMatrixColumn(cam.matrixWorld, 0).normalize();
-        const r = toScreen(centre.clone().add(right));
-        const pxPerMetre = Math.max(1e-6, Math.hypot(r.x - c.x, r.y - c.y));
-        // the scale of the mesh's own space, so a width in metres is one in the world
-        const scale = new Vector3().setFromMatrixScale(mesh.matrixWorld);
-        const local = 1 / Math.max(1e-9, (Math.abs(scale.x) + Math.abs(scale.y) + Math.abs(scale.z)) / 3);
+        const { c, pxPerMetre, local } = this.measure(mesh, made.from);
         const start = v.pointerAt;
         const d0 = Math.hypot(start.x - c.x, start.y - c.y);
         const input: TransformInput = { axis: null, plane: false, typed: '', snap: false };
@@ -276,6 +266,115 @@ export class EditMode {
             },
         });
         return null;
+    }
+
+    /**
+     * Bevels the selected edges (Ctrl+B): a strip of face along each, as wide as the pointer
+     * says (moving it away from their middle) up to where it would overlap, or a typed width in
+     * metres; Ctrl for steps of 1 cm. One undo step; cancelling takes it back. Returns why it
+     * can't, or null.
+     */
+    bevel(): string | null {
+        const mesh = this.mesh.get();
+        const edit = this.edit;
+        if (!mesh || !edit) return 'Edit a mesh first (Tab)';
+        const before = edit.clone();
+        const made = edit.bevelEdges();
+        if (typeof made === 'string') {
+            edit.copyFrom(before);
+            return made;
+        }
+        this.write(mesh, edit);
+        const { c, pxPerMetre, local } = this.measure(mesh, made.from);
+        const start = this.viewport.pointerAt;
+        const d0 = Math.hypot(start.x - c.x, start.y - c.y);
+        const input: TransformInput = { axis: null, plane: false, typed: '', snap: false };
+        this.runModal(input, {
+            axes: false,
+            update: (at) => {
+                const typed = input.typed === '' || input.typed === '-' ? null : Number(input.typed);
+                let width = typed ?? Math.max(0, Math.hypot(at.x - c.x, at.y - c.y) - d0) / pxPerMetre;
+                if (typed === null && input.snap) width = Math.round(width * 100) / 100;
+                width = Math.min(Math.max(0, width), made.max / local);
+                made.verts.forEach((i, k) => { for (let a = 0; a < 3; a++) edit.positions[i * 3 + a] = made.from[k][a] + made.dirs[k][a] * width * local; });
+                writePositions(mesh, edit, made.verts);
+                this.viewport.updateEditPositions(made.verts);
+                return `Bevel: ${+width.toFixed(4)} m${width >= made.max / local - 1e-9 ? ' (as wide as it goes)' : ''}  ·  move away from the middle, or type a width; click or Enter applies, Esc cancels`;
+            },
+            confirm: () => {
+                edit.recomputeNormals(made.verts);
+                this.record('Bevel', mesh, edit, before, edit.clone());
+            },
+            cancel: () => {
+                edit.copyFrom(before);
+                this.write(mesh, edit);
+            },
+        });
+        return null;
+    }
+
+    /**
+     * Loop cut (Ctrl+R): the ring across quads from the edge under the pointer shows where it
+     * cuts; the wheel or a typed number sets how many cuts; a click cuts. Returns why it can't
+     * start, or null.
+     */
+    loopCut(): string | null {
+        const mesh = this.mesh.get();
+        const edit = this.edit;
+        if (!mesh || !edit) return 'Edit a mesh first (Tab)';
+        const v = this.viewport;
+        let cuts = 1;
+        let typed = '';
+        let edge: number | null = null;
+        let at = v.pointerAt;
+        const update = () => {
+            edge = v.pickElement(at.x, at.y, 'edge');
+            const count = typed ? Math.max(1, Math.min(64, Number(typed) || 1)) : cuts;
+            v.setEditPreview(edge === null ? null : edit.loopCutPreview(edge, count));
+            this.status.set(`Loop cut: ${plural(count, 'cut')}${edge === null ? ' (point at an edge)' : ''}  ·  the wheel or a number sets how many; click cuts, Esc cancels`);
+        };
+        v.beginModal({
+            move: (x, y) => { at = { x, y }; update(); },
+            wheel: (steps) => { typed = ''; cuts = Math.max(1, Math.min(64, cuts + steps)); update(); },
+            key: (e) => {
+                if (/^[0-9]$/.test(e.key)) typed += e.key;
+                else if (e.key === 'Backspace') typed = typed.slice(0, -1);
+                else if (e.key === '+' || e.key === '=' || e.key === 'PageUp') { typed = ''; cuts = Math.min(64, cuts + 1); }
+                else if (e.key === '-' || e.key === 'PageDown') { typed = ''; cuts = Math.max(1, cuts - 1); }
+                else return;
+                update();
+            },
+            confirm: () => {
+                this.status.set('');
+                v.setEditPreview(null);
+                const count = typed ? Math.max(1, Math.min(64, Number(typed) || 1)) : cuts;
+                const e = edge;
+                if (e !== null) this.modify('Loop cut', (m) => m.loopCut(e, count).length > 0);
+            },
+            cancel: () => { this.status.set(''); v.setEditPreview(null); },
+        });
+        update();
+        return null;
+    }
+
+    /** a region's middle on screen, how many pixels a metre is there, and the mesh's own scale */
+    private measure(mesh: Mesh, points: [number, number, number][]) {
+        const v = this.viewport;
+        mesh.updateWorldMatrix(true, false);
+        const centre = new Vector3();
+        for (const p of points) centre.add(new Vector3(...p));
+        centre.divideScalar(Math.max(1, points.length)).applyMatrix4(mesh.matrixWorld);
+        const cam = v.view.camera;
+        const toScreen = (p: Vector3) => { const q = p.clone().project(cam); return { x: (q.x + 1) / 2 * v.size.width, y: (1 - q.y) / 2 * v.size.height }; };
+        const c = toScreen(centre);
+        const right = new Vector3().setFromMatrixColumn(cam.matrixWorld, 0).normalize();
+        const r = toScreen(centre.clone().add(right));
+        const scale = new Vector3().setFromMatrixScale(mesh.matrixWorld);
+        return {
+            c,
+            pxPerMetre: Math.max(1e-6, Math.hypot(r.x - c.x, r.y - c.y)),
+            local: 1 / Math.max(1e-9, (Math.abs(scale.x) + Math.abs(scale.y) + Math.abs(scale.z)) / 3),
+        };
     }
 
     /**

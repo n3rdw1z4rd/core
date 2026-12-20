@@ -52,7 +52,7 @@ Tab edits the selected mesh: its vertices, edges and faces are drawn over it, an
 | Select all, none, invert | A, Alt + A, Ctrl + I |
 | Select linked | Ctrl + L: everything connected to what's selected |
 | X-ray | Alt + Z: see and select through the mesh |
-| Frame the selection | numpad `.`, or F |
+| Frame the selection | numpad `.` (F fills, in edit mode) |
 | Undo, redo | Ctrl + Z, Ctrl + Shift + Z (or Ctrl + Y) |
 
 To change the mesh (also in the **Mesh** menu):
@@ -65,6 +65,9 @@ To change the mesh (also in the **Mesh** menu):
 | … in steps | hold Ctrl: 0.1 m, 5°, 0.1 |
 | Extrude | E: the selected faces, moving along their normal (N, X, Y, Z constrain), or else the selected edges; Esc takes it back |
 | Inset faces | I: a rim inside the selected faces; move towards their middle, or type a width in metres |
+| Bevel edges | Ctrl + B: a strip of face along each selected edge; move away from them, or type a width in metres |
+| Loop cut | Ctrl + R: point at an edge, and the ring of quads across it shows where it cuts; the wheel or a number sets how many cuts; click to cut |
+| Fill | F: a face across selected open edges round a hole, or through 3 or 4 selected vertices |
 | Delete | X or Delete: the selected vertices, edges or faces, as the select mode picks (with the faces on them) |
 | Merge at center | M: the selected vertices into one |
 | Merge by distance | Mesh → Merge by distance: selected vertices closer than 0.1 mm |

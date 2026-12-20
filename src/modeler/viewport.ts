@@ -7,7 +7,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { Signal } from '../signal';
 import { EditorCamera, type ViewInsets } from '../three/editor-camera';
 import { EditView, type ScreenRect } from './edit-view';
-import type { EditMesh } from './mesh';
+import type { EditMesh, SelectMode } from './mesh';
 import type { ModelDoc } from './model';
 
 /**
@@ -30,6 +30,8 @@ export interface ModalHandlers {
     move(x: number, y: number, e: PointerEvent): void;
     /** a key, other than Enter and Escape */
     key(e: KeyboardEvent): void;
+    /** the wheel turned (up: `steps` > 0); without this, the wheel zooms as usual */
+    wheel?(steps: number): void;
     confirm(): void;
     cancel(): void;
 }
@@ -206,8 +208,13 @@ export class ModelViewport {
     }
 
     /** The element of the edit mesh's mode at a screen point (CSS px), as a click picks it. */
-    pickElement(x: number, y: number): number | null {
-        return this.edit ? this.edit.pick(x, y, this.renderer, this.view.camera, this.width, this.height) : null;
+    pickElement(x: number, y: number, mode?: SelectMode): number | null {
+        return this.edit ? this.edit.pick(x, y, this.renderer, this.view.camera, this.width, this.height, mode) : null;
+    }
+
+    /** Shows a tool's preview over the edit mesh: line segments in its space, or none. */
+    setEditPreview(segments: ArrayLike<number> | null): void {
+        this.edit?.setPreview(segments);
     }
 
     /** The elements of the edit mesh's mode in a screen rectangle (CSS px), as a box selects them. */
@@ -459,6 +466,7 @@ export class ModelViewport {
         };
         const onWheel = (e: WheelEvent) => {
             e.preventDefault();
+            if (this.modal?.wheel) return this.modal.wheel(e.deltaY < 0 ? 1 : -1);
             this.tween = null;
             this.view.zoomAt(e.offsetX, e.offsetY, e.deltaY < 0 ? 1.12 : 1 / 1.12);
         };

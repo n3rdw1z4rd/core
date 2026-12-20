@@ -36,6 +36,8 @@ export class EditView {
     private readonly points: Points;
     private readonly lines: LineSegments;
     private readonly faces: Mesh;
+    /** a tool's preview (a loop cut's lines), in the mesh's space */
+    private readonly preview: LineSegments;
     private readonly display: Float32Array;
     private readonly displayAttribute: BufferAttribute;
     private readonly hide = new MeshBasicMaterial({ colorWrite: false, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
@@ -79,7 +81,10 @@ export class EditView {
         faceGeometry.setAttribute('position', this.displayAttribute);
         this.faces = new Mesh(faceGeometry, new MeshBasicMaterial({ color: SELECTED, transparent: true, opacity: 0.28, depthWrite: false, side: DoubleSide }));
 
-        for (const o of [this.faces, this.lines, this.points]) {
+        this.preview = new LineSegments(new BufferGeometry(), new LineBasicMaterial({ color: 0xffe060, depthTest: false }));
+        this.preview.visible = false;
+        this.preview.renderOrder = 1;
+        for (const o of [this.faces, this.lines, this.points, this.preview]) {
             o.matrixAutoUpdate = false;
             o.frustumCulled = false;
             this.group.add(o);
@@ -136,6 +141,12 @@ export class EditView {
         this.faces.geometry.setIndex(index);
     }
 
+    /** Shows a tool's preview: line segments (x, y, z pairs, in the mesh's space), or none. */
+    setPreview(segments: ArrayLike<number> | null): void {
+        this.preview.visible = !!segments?.length;
+        this.preview.geometry.setAttribute('position', new BufferAttribute(new Float32Array(segments ?? []), 3));
+    }
+
     /** X-ray: elements behind the mesh show through, and are picked. */
     setXray(on: boolean): void {
         this.xray = on;
@@ -169,10 +180,9 @@ export class EditView {
      * The element of the edit mesh's mode nearest a screen point (CSS px), within a few pixels
      * (a face: under it), or null.
      */
-    pick(x: number, y: number, renderer: WebGLRenderer, camera: PerspectiveCamera | OrthographicCamera, width: number, height: number): number | null {
+    pick(x: number, y: number, renderer: WebGLRenderer, camera: PerspectiveCamera | OrthographicCamera, width: number, height: number, mode: SelectMode = this.edit.mode): number | null {
         const screen = this.project(camera, width, height);
         const visible = this.visibility(renderer, camera, width, height);
-        const mode = this.edit.mode;
         if (mode === 'vertex') {
             let best: number | null = null;
             let bestD = 12 * 12;
@@ -329,7 +339,7 @@ export class EditView {
 
     dispose(): void {
         this.group.removeFromParent();
-        for (const o of [this.points, this.lines, this.faces]) {
+        for (const o of [this.points, this.lines, this.faces, this.preview]) {
             o.geometry.dispose();
             (o.material as Material).dispose();
         }

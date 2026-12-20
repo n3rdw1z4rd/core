@@ -812,6 +812,391 @@ export class EditMesh {
         return { verts, from, dirs };
     }
 
+    /**
+     * The ring of edges across quads from an edge, as Blender's loop cut finds it: from each face
+     * on the edge, while it's a quad, on to the edge opposite. Stops at a face that isn't a quad,
+     * at an open edge, or back at the start (a closed ring). The faces crossed are in order.
+     */
+    edgeRing(start: number): { edges: number[]; faces: number[]; closed: boolean } {
+        const opposite = (l: number) => {
+            const ls = this.faceLoops[this.loopFace[l]];
+            return ls[(ls.indexOf(l) + 2) % 4];
+        };
+        const walk = (from: number, firstLoop: number | undefined) => {
+            const edges: number[] = [];
+            const faces: number[] = [];
+            let l = firstLoop;
+            const seen = new Set<number>([from]);
+            while (l !== undefined && this.faceLoops[this.loopFace[l]].length === 4) {
+                faces.push(this.loopFace[l]);
+                const o = opposite(l);
+                const e = this.loopEdge[o];
+                if (seen.has(e)) return { edges, faces, closed: e === from };
+                seen.add(e);
+                edges.push(e);
+                // on through the edge's other face
+                l = this.edgeLoops[e].length === 2 ? this.edgeLoops[e].find((x) => x !== o) : undefined;
+            }
+            return { edges, faces, closed: false };
+        };
+        const [l0, l1] = this.edgeLoops[start];
+        const ahead = walk(start, l0);
+        if (ahead.closed) return { edges: [start, ...ahead.edges], faces: ahead.faces, closed: true };
+        const back = this.edgeLoops[start].length === 2 ? walk(start, l1) : { edges: [], faces: [], closed: false };
+        return { edges: [...back.edges.reverse(), start, ...ahead.edges], faces: [...back.faces.reverse(), ...ahead.faces], closed: false };
+    }
+
+    /** Where {@link loopCut} would cut: line segments (x, y, z pairs) across the ring's quads. */
+    loopCutPreview(start: number, cuts = 1): number[] {
+        const ring = this.edgeRing(start);
+        const ringEdges = new Set(ring.edges);
+        const out: number[] = [];
+        for (const f of ring.faces) {
+            const loops = this.faceLoops[f];
+            const i = loops.findIndex((l, k) => ringEdges.has(this.loopEdge[l]) && ringEdges.has(this.loopEdge[loops[(k + 2) % 4]]));
+            if (i < 0) continue;
+            const [a, b, c, d] = [0, 1, 2, 3].map((k) => this.position(this.loopVert[loops[(i + k) % 4]]));
+            for (let k = 1; k <= cuts; k++) {
+                const t = k / (cuts + 1);
+                for (let j = 0; j < 3; j++) out.push(a[j] + (b[j] - a[j]) * t);
+                for (let j = 0; j < 3; j++) out.push(d[j] + (c[j] - d[j]) * t);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Cuts the quads of an edge's ring (see {@link edgeRing}) with `cuts` evenly spaced loops, as
+     * Blender's loop cut. A face at a ring's end that isn't a quad gets the new vertices in its
+     * edge, so nothing opens. The new loops are selected; returns their vertices.
+     */
+    loopCut(start: number, cuts = 1): number[] {
+        const ring = this.edgeRing(start);
+        if (!ring.faces.length || cuts < 1) return [];
+        const ringEdges = new Set(ring.edges);
+        // the new points on each ring edge, from its first vertex to its second
+        const points = new Map<number, number[]>();
+        const lerp = (a: number[], b: number[], t: number) => a.map((x, i) => x + (b[i] - x) * t);
+        // skin indices can't be blended: from the nearer end
+        const vertexData = (a: number, b: number, t: number) => {
+            const out = lerp(this.vertData[a], this.vertData[b], t);
+            for (const layout of this.vertexLayout) {
+                if (layout.name !== 'skinIndex' && layout.name !== 'skinWeight') continue;
+                const from = t < 0.5 ? this.vertData[a] : this.vertData[b];
+                for (let k = 0; k < layout.itemSize; k++) out[layout.offset + k] = from[layout.offset + k];
+            }
+            return out;
+        };
+        for (const e of ring.edges) {
+            const [a, b] = this.edgeVerts[e];
+            const pa = this.position(a), pb = this.position(b);
+            points.set(e, Array.from({ length: cuts }, (_, i) => {
+                const t = (i + 1) / (cuts + 1);
+                const p = lerp(pa, pb, t);
+                return this.addVertex(p[0], p[1], p[2], vertexData(a, b, t));
+            }));
+        }
+        // the points along a ring edge, from vertex `from`
+        const along = (e: number, from: number) => (this.edgeVerts[e][0] === from ? points.get(e)! : [...points.get(e)!].reverse());
+        const crossed = new Set(ring.faces);
+        const normalLayout = this.loopLayout.find((l) => l.name === 'normal' && l.itemSize === 3);
+        const blend = (a: number[], b: number[], t: number) => {
+            const d = lerp(a, b, t);
+            if (normalLayout) {
+                const o = normalLayout.offset;
+                const len = Math.hypot(d[o], d[o + 1], d[o + 2]) || 1;
+                for (let k = 0; k < 3; k++) d[o + k] /= len;
+            }
+            return d;
+        };
+        const specs: FaceSpec[] = [];
+        this.faceLoops.forEach((loops, f) => {
+            const material = this.faceMaterial[f];
+            if (crossed.has(f)) {
+                // the quad a b c d, cut across a→b and c→d
+                const i = loops.findIndex((l) => ringEdges.has(this.loopEdge[l]) && ringEdges.has(this.loopEdge[loops[(loops.indexOf(l) + 2) % 4]]));
+                const [la, lb, lc, ld] = [0, 1, 2, 3].map((k) => loops[(i + k) % 4]);
+                const [a, b, c, d] = [la, lb, lc, ld].map((l) => this.loopVert[l]);
+                const P = [a, ...along(this.loopEdge[la], a), b];
+                const Q = [d, ...along(this.loopEdge[lc], d), c];
+                const dA = this.loopData[la], dB = this.loopData[lb], dC = this.loopData[lc], dD = this.loopData[ld];
+                for (let k = 0; k <= cuts; k++) {
+                    const t0 = k / (cuts + 1), t1 = (k + 1) / (cuts + 1);
+                    specs.push({
+                        verts: [P[k], P[k + 1], Q[k + 1], Q[k]],
+                        data: [blend(dA, dB, t0), blend(dA, dB, t1), blend(dD, dC, t1), blend(dD, dC, t0)],
+                        material, selected: false,
+                    });
+                }
+                return;
+            }
+            // a face at the ring's end: the new points go into its edge
+            const verts: number[] = [];
+            const data: number[][] = [];
+            for (const l of loops) {
+                verts.push(this.loopVert[l]);
+                data.push([...this.loopData[l]]);
+                const e = this.loopEdge[l];
+                if (!ringEdges.has(e)) continue;
+                const next = loops[(loops.indexOf(l) + 1) % loops.length];
+                along(e, this.loopVert[l]).forEach((p, k) => {
+                    verts.push(p);
+                    data.push(blend(this.loopData[l], this.loopData[next], (k + 1) / (cuts + 1)));
+                });
+            }
+            specs.push({ verts, data, material, selected: false });
+        });
+        const made = [...points.values()].flat();
+        const map = this.rebuild(specs);
+        const verts = made.map((v) => map.get(v)).filter((v): v is number => v !== undefined);
+        this.selectRegion(verts);
+        return verts;
+    }
+
+    /**
+     * Fills (F): a face across the selected open edges, when they go once round a hole, or
+     * through 3 or 4 selected vertices. The face runs against the faces around it, so it faces
+     * the same way. Returns the face made (selected now), or why it can't.
+     */
+    fill(): number | string {
+        let ring = this.openLoop([...this.selectedEdges].filter((e) => this.edgeLoops[e].length === 1));
+        if (!ring) {
+            const verts = [...this.selectedVerts];
+            if (verts.length < 3 || verts.length > 4) return 'Select open edges round a hole, or 3 or 4 vertices';
+            // round their middle, in the plane they're nearest
+            const p = verts.map((v) => this.position(v));
+            const c = [0, 1, 2].map((k) => p.reduce((s, q) => s + q[k], 0) / p.length);
+            const n = [0, 0, 0];
+            for (let i = 0; i < p.length; i++) {
+                const a = p[i], b = p[(i + 1) % p.length];
+                const u = [a[0] - c[0], a[1] - c[1], a[2] - c[2]], w = [b[0] - c[0], b[1] - c[1], b[2] - c[2]];
+                const x = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+                // the same way round, so they add up
+                const s = x[0] * n[0] + x[1] * n[1] + x[2] * n[2] < 0 ? -1 : 1;
+                for (let k = 0; k < 3; k++) n[k] += s * x[k];
+            }
+            const len = Math.hypot(...n) || 1;
+            const nn = n.map((x) => x / len);
+            const ref = [p[0][0] - c[0], p[0][1] - c[1], p[0][2] - c[2]];
+            const side = [nn[1] * ref[2] - nn[2] * ref[1], nn[2] * ref[0] - nn[0] * ref[2], nn[0] * ref[1] - nn[1] * ref[0]];
+            const angle = (q: number[]) => {
+                const d = [q[0] - c[0], q[1] - c[1], q[2] - c[2]];
+                return Math.atan2(d[0] * side[0] + d[1] * side[1] + d[2] * side[2], d[0] * ref[0] + d[1] * ref[1] + d[2] * ref[2]);
+            };
+            ring = verts.map((v, i) => [v, angle(p[i])] as const).sort((a, b) => a[1] - b[1]).map(([v]) => v);
+        }
+        // the way round: against an edge of a face it shares, if it shares one
+        for (let i = 0; i < ring.length; i++) {
+            const e = this.findEdge(ring[i], ring[(i + 1) % ring.length]);
+            const l = e === undefined ? undefined : this.edgeLoops[e][0];
+            if (l === undefined) continue;
+            if (this.loopVert[l] === ring[i]) ring.reverse();
+            break;
+        }
+        if (this.faceThrough(ring)) return 'There is a face there already';
+        const data = ring.map((v) => {
+            const l = this.vertLoops(v)[0];
+            return l === undefined ? this.loopLayout.flatMap((x) => Array(x.itemSize).fill(0)) : this.flatData(l);
+        });
+        const specs = this.faceSpecs().map((s) => ({ ...s, selected: false }));
+        specs.push({ verts: ring, data, material: this.faceMaterial[this.loopFace[this.vertLoops(ring[0])[0]]] ?? 0, selected: true });
+        const mode = this.mode;
+        this.mode = 'face';
+        this.clearSelection();
+        this.rebuild(specs);
+        const f = this.faceCount - 1;
+        this.mode = mode;
+        const verts = this.faceVerts(f);
+        this.recomputeNormals(verts);
+        this.selectRegion(verts);
+        return f;
+    }
+
+    /** whether a face runs through just these vertices */
+    private faceThrough(verts: number[]): boolean {
+        const set = new Set(verts);
+        return this.vertLoops(verts[0]).some((l) => {
+            const fv = this.faceVerts(this.loopFace[l]);
+            return fv.length === verts.length && fv.every((v) => set.has(v));
+        });
+    }
+
+    /** the vertices of edges that go once round a loop, in order; null if they don't */
+    private openLoop(edges: number[]): number[] | null {
+        if (edges.length < 3) return null;
+        const at = new Map<number, number[]>();
+        for (const e of edges) for (const v of this.edgeVerts[e]) (at.get(v) ?? at.set(v, []).get(v)!).push(e);
+        if ([...at.values()].some((list) => list.length !== 2)) return null;
+        const ring: number[] = [];
+        let e = edges[0];
+        let v = this.edgeVerts[e][0];
+        const used = new Set<number>();
+        while (!used.has(e)) {
+            used.add(e);
+            ring.push(v);
+            v = this.edgeVerts[e][0] === v ? this.edgeVerts[e][1] : this.edgeVerts[e][0];
+            e = at.get(v)!.find((x) => x !== e)!;
+        }
+        return used.size === edges.length ? ring : null;
+    }
+
+    /**
+     * Bevels the selected edges, as Blender's bevel with one segment: each edge becomes a strip
+     * of face between its two faces, and where three or more meet (or the strip ends inside the
+     * mesh), a face fills the corner. Starts with no width: returns the new vertices with which
+     * way each moves per metre of width (from where they start), and the widest it can go before
+     * a vertex passes the far end of its edge; or why it can't.
+     */
+    bevelEdges(): { verts: number[]; from: [number, number, number][]; dirs: [number, number, number][]; max: number } | string {
+        const beveled = new Set([...this.selectedEdges].filter((e) => this.edgeLoops[e].length === 2));
+        if (!beveled.size) return this.selectedEdges.size ? 'Bevel needs edges between two faces' : 'Select edges to bevel';
+        const corners = new Set<number>();
+        for (const e of beveled) for (const v of this.edgeVerts[e]) corners.add(v);
+        // the faces round each corner, in order: each face's corner loop, with the edges in and out
+        const fans = new Map<number, { loop: number; inEdge: number; outEdge: number }[]>();
+        for (const u of corners) {
+            const fan: { loop: number; inEdge: number; outEdge: number }[] = [];
+            const first = this.vertLoops(u)[0];
+            let l = first;
+            for (let guard = 0; guard < 64; guard++) {
+                const ls = this.faceLoops[this.loopFace[l]];
+                const inEdge = this.loopEdge[ls[(ls.indexOf(l) + ls.length - 1) % ls.length]];
+                const outEdge = this.loopEdge[l];
+                fan.push({ loop: l, inEdge, outEdge });
+                if (this.edgeLoops[outEdge].length !== 2) return 'Bevel needs its edges to end at vertices inside the mesh (not on an open edge)';
+                const other = this.edgeLoops[outEdge].find((x) => x !== l)!;
+                const ols = this.faceLoops[this.loopFace[other]];
+                l = ols[(ols.indexOf(other) + 1) % ols.length];
+                if (l === first) break;
+            }
+            if (fan.length !== this.vertLoops(u).length) return 'Bevel needs its edges to end at vertices with one fan of faces round them';
+            fans.set(u, fan);
+        }
+        // the new points: where each is (a corner it starts at, and which way it goes)
+        const points = new Map<string, { u: number; dir: number[]; n: number; id: number }>();
+        const point = (key: string, u: number, dir: number[]) => {
+            const p = points.get(key);
+            if (p) { for (let k = 0; k < 3; k++) p.dir[k] += dir[k]; p.n++; return p.id; }
+            const [x, y, z] = this.position(u);
+            const id = this.addVertex(x, y, z, [...this.vertData[u]]);
+            points.set(key, { u, dir: [...dir], n: 1, id });
+            return id;
+        };
+        const unit = (u: number, e: number) => {
+            const [a, b] = this.edgeVerts[e];
+            const p = this.position(u), q = this.position(a === u ? b : a);
+            const d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+            const len = Math.hypot(...d) || 1;
+            return { dir: d.map((x) => x / len), len };
+        };
+        let max = Infinity;
+        // what each face's corner at a bevelled vertex becomes
+        const replace = new Map<number, number[]>(); // loop → vertices
+        for (const [u, fan] of fans) {
+            const carrier = new Map<number, number>();
+            const own: (number | null)[] = [];
+            for (const { inEdge, outEdge } of fan) {
+                const a = unit(u, inEdge), b = unit(u, outEdge);
+                const aB = beveled.has(inEdge), bB = beveled.has(outEdge);
+                const cross = [a.dir[1] * b.dir[2] - a.dir[2] * b.dir[1], a.dir[2] * b.dir[0] - a.dir[0] * b.dir[2], a.dir[0] * b.dir[1] - a.dir[1] * b.dir[0]];
+                const sin = Math.max(0.1, Math.hypot(...cross));
+                if (aB && bB) {
+                    own.push(point(`f${u},${inEdge},${outEdge}`, u, a.dir.map((x, k) => (x + b.dir[k]) / sin)));
+                    max = Math.min(max, (Math.min(a.len, b.len) / 2) * sin);
+                } else if (aB) {
+                    own.push(point(`e${u},${outEdge}`, u, b.dir.map((x) => x / sin)));
+                    carrier.set(outEdge, points.get(`e${u},${outEdge}`)!.id);
+                    max = Math.min(max, (b.len / 2) * sin);
+                } else if (bB) {
+                    own.push(point(`e${u},${inEdge}`, u, a.dir.map((x) => x / sin)));
+                    carrier.set(inEdge, points.get(`e${u},${inEdge}`)!.id);
+                    max = Math.min(max, (a.len / 2) * sin);
+                } else own.push(null);
+            }
+            fan.forEach(({ loop, inEdge, outEdge }, i) => {
+                const mine = own[i];
+                if (mine !== null) replace.set(loop, [mine]);
+                else {
+                    // a face with no bevelled edge here: its corner goes along the edges that carry new points
+                    const cin = carrier.get(inEdge), cout = carrier.get(outEdge);
+                    replace.set(loop, cin !== undefined && cout !== undefined ? (cin === cout ? [cin] : [cin, cout])
+                        : cin !== undefined ? [cin, u] : cout !== undefined ? [u, cout] : [u]);
+                }
+            });
+        }
+        const specs: FaceSpec[] = this.faceLoops.map((loops, f) => {
+            const verts: number[] = [];
+            const data: number[][] = [];
+            for (const l of loops) for (const v of replace.get(l) ?? [this.loopVert[l]]) { verts.push(v); data.push([...this.loopData[l]]); }
+            return { verts, data, material: this.faceMaterial[f], selected: false };
+        });
+        // which way round a new face goes: against the faces it borders
+        const directed = new Set<string>();
+        for (const s of specs) s.verts.forEach((v, i) => directed.add(`${v},${s.verts[(i + 1) % s.verts.length]}`));
+        const orient = (verts: number[]) => (verts.some((v, i) => directed.has(`${v},${verts[(i + 1) % verts.length]}`)) ? [...verts].reverse() : verts);
+        const added: FaceSpec[] = [];
+        const corner = (l: number) => replace.get(l)![0];
+        for (const e of beveled) {
+            // the strip: from each face's new corners at the edge's two ends
+            const [l1, l2] = this.edgeLoops[e];
+            const next = (l: number) => { const ls = this.faceLoops[this.loopFace[l]]; return ls[(ls.indexOf(l) + 1) % ls.length]; };
+            const verts = orient([corner(l1), corner(next(l1)), corner(l2), corner(next(l2))]);
+            const data = [l1, next(l1), l2, next(l2)].map((l) => this.flatData(l));
+            added.push({ verts, data: verts.map((v) => data[[corner(l1), corner(next(l1)), corner(l2), corner(next(l2))].indexOf(v)]), material: this.faceMaterial[this.loopFace[l1]], selected: true });
+        }
+        for (const s of added) s.verts.forEach((v, i) => directed.add(`${v},${s.verts[(i + 1) % s.verts.length]}`));
+        for (const [u, fan] of fans) {
+            // the corner: what's left of the hole round it
+            const ring: number[] = [];
+            for (const { loop } of fan) for (const v of replace.get(loop)!) if (ring[ring.length - 1] !== v) ring.push(v);
+            while (ring.length > 1 && ring[0] === ring[ring.length - 1]) ring.pop();
+            if (ring.length < 3) continue;
+            if (ring.length === 3 && ring.includes(u)) {
+                // the strip ends where the edges run on straight: no corner face (it would have no
+                // area), the strip's end runs through the vertex instead
+                const [p, q] = ring.filter((v) => v !== u).map((v) => [...points.values()].find((x) => x.id === v)!.dir);
+                const c = [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+                if (Math.hypot(...c) < 1e-3 * Math.hypot(...p) * Math.hypot(...q)) {
+                    const [x, y] = ring.filter((v) => v !== u);
+                    const strip = added.find((s) => s.verts.some((v, i) => (v === x && s.verts[(i + 1) % s.verts.length] === y) || (v === y && s.verts[(i + 1) % s.verts.length] === x)));
+                    if (strip) {
+                        const i = strip.verts.findIndex((v, k) => [x, y].includes(v) && [x, y].includes(strip.verts[(k + 1) % strip.verts.length]));
+                        strip.verts.splice(i + 1, 0, u);
+                        strip.data.splice(i + 1, 0, [...strip.data[i]]);
+                        continue;
+                    }
+                }
+            }
+            const verts = orient(ring);
+            const data = this.flatData(fan[0].loop);
+            added.push({ verts, data: verts.map(() => [...data]), material: this.faceMaterial[this.loopFace[fan[0].loop]], selected: true });
+        }
+        const made = [...points.values()];
+        const mode = this.mode;
+        this.mode = 'face';
+        this.clearSelection();
+        const map = this.rebuild([...specs, ...added]);
+        this.mode = mode;
+        const verts: number[] = [], from: [number, number, number][] = [], dirs: [number, number, number][] = [];
+        for (const p of made) {
+            const v = map.get(p.id);
+            if (v === undefined) continue;
+            verts.push(v);
+            from.push(this.position(v));
+            dirs.push(p.dir.map((x) => x / p.n) as [number, number, number]);
+        }
+        const faces = [...this.selectedFaces];
+        this.clearSelection();
+        this.select(faces, true, 'face');
+        if (mode !== 'face') {
+            const picked = [...this.selected(mode)];
+            this.clearSelection();
+            this.select(picked, true, mode);
+        }
+        this.mode = mode;
+        return { verts, from, dirs, max: Number.isFinite(max) ? max : 1 };
+    }
+
     /** selects these vertices (and what they close), as the mode shows it */
     private selectRegion(verts: number[]): void {
         const mode = this.mode;

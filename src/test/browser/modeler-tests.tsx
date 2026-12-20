@@ -488,6 +488,60 @@ export const modelerBrowserTests: TestSuite = {
             done();
         }
     },
+
+    async 'modeler: Ctrl+R cuts the ring under the pointer (2 cuts typed), Ctrl+B bevels an edge, F fills a hole'() {
+        const { modeler, mesh, v, done } = await cube();
+        try {
+            key('Tab');
+            const edit = modeler.edit.edit!;
+            key('3', 'Digit3');
+            key('a');
+            key('j', 'KeyJ', { altKey: true });
+            key('2', 'Digit2');
+            key('a', 'KeyA', { altKey: true });
+            v.step(0);
+            // the pointer at the middle of the front right upright edge: x = 1, z = 1
+            const mid = v.view.worldToScreen(mesh.localToWorld(mesh.position.clone().set(1, 1, 1)));
+            const canvas = v.canvas;
+            const r = canvas.getBoundingClientRect();
+            const pointer = (type: string, init: PointerEventInit = {}) => canvas.dispatchEvent(new PointerEvent(type, { clientX: r.left + mid.x, clientY: r.top + mid.y, bubbles: true, ...init }));
+            pointer('pointermove');
+            key('r', 'KeyR', { ctrlKey: true });
+            assert.equal(v.modalActive, true);
+            key('2', 'Digit2');
+            pointer('pointermove');
+            pointer('pointerdown', { button: 0 });
+            pointer('pointerup', { button: 0 });
+            assert.equal(v.modalActive, false);
+            assert.matchObject(edit.counts(), { vertices: 16, faces: 14, boundaryEdges: 0 });
+            assert.equal(modeler.edit.history.undoLabel, 'Loop cut');
+            key('z', 'KeyZ', { ctrlKey: true });
+            assert.equal(edit.faceCount, 6);
+            // Ctrl+B on the top front edge, 0.2 wide
+            const top = range(edit.edgeCount).find((e) => edit.edgeVerts[e].every((x) => edit.position(x)[1] === 2 && edit.position(x)[2] === 1))!;
+            edit.selectOnly([top]);
+            key('b', 'KeyB', { ctrlKey: true });
+            for (const d of '0.2') key(d, d === '.' ? 'Period' : `Digit${d}`);
+            key('Enter', 'Enter');
+            assert.matchObject(edit.counts(), { vertices: 10, faces: 7, boundaryEdges: 0 });
+            assert.equal(modeler.edit.history.undoLabel, 'Bevel');
+            assert.equal(mesh.geometry.index!.count, (5 * 2 + 2 * 3) * 3); // 5 quads and 2 five-sided ends
+            key('z', 'KeyZ', { ctrlKey: true });
+            // F: the top deleted, its four open edges selected, filled again
+            key('3', 'Digit3');
+            const lid = range(edit.faceCount).find((f) => edit.faceVerts(f).every((x) => edit.position(x)[1] === 2))!;
+            edit.selectOnly([lid]);
+            key('x');
+            assert.equal(edit.counts().boundaryEdges, 4);
+            key('2', 'Digit2');
+            edit.selectOnly(range(edit.edgeCount).filter((e) => edit.edgeLoops[e].length === 1));
+            key('f');
+            assert.matchObject(edit.counts(), { faces: 6, boundaryEdges: 0 });
+            assert.equal(modeler.edit.history.undoLabel, 'Fill');
+        } finally {
+            done();
+        }
+    },
 };
 
 const range = (n: number) => Array.from({ length: n }, (_, i) => i);
