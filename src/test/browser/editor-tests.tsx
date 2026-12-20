@@ -319,4 +319,26 @@ export const editorTests: TestSuite = {
         key('Escape', 'keyup');
         assert.equal(await pending, null);
     },
+
+    async 'editor: the version is at the left of the status bar'() {
+        const host = document.createElement('div');
+        host.style.cssText = 'position:fixed;inset:0;width:1000px;height:640px';
+        document.body.append(host);
+        const editor = createEditor(host, { project: memoryStore(newProject('Version'), 'Version'), version: '9.9.9 · abc1234' });
+        editor.viewport.stop();
+        try {
+            const first = host.querySelector('.editor-status')!.firstElementChild!;
+            assert.equal(first.textContent, '9.9.9 · abc1234');
+        } finally {
+            editor.dispose();
+            host.remove();
+        }
+        const { host: plain, done } = await mount();
+        try {
+            assert.equal(plain.querySelector('.editor-status-version'), null);
+        } finally {
+            done();
+        }
+    },
 };
+

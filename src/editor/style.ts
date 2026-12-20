@@ -114,6 +114,7 @@ export const EDITOR_CSS = /* css */ `
 }
 .editor-status-error { color: var(--smoke-danger); }
 .editor-status-hint { margin-left: auto; color: var(--smoke-fg-muted); }
+.editor-status-version { flex: none; white-space: nowrap; color: var(--smoke-fg-muted); font-variant-numeric: tabular-nums; }
 .editor[data-mode="play"] .editor-status-mode { color: var(--smoke-warn); }
 .editor-settings-page { padding-top: var(--smoke-spacing-md); min-height: 320px; }
 .editor-settings-page .editor-text { max-width: 18em; }
