@@ -8,7 +8,7 @@ export const EDITOR_CSS = /* css */ `
 }
 .editor-stage { position: absolute; inset: 0; }
 .editor-canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
-.editor-toolbar, .editor-hierarchy, .editor-inspector, .editor-status {
+.editor-toolbar, .editor-left, .editor-inspector, .editor-status {
     position: absolute; background: var(--editor-glass); backdrop-filter: blur(8px);
     border: 1px solid var(--smoke-border); border-radius: var(--smoke-radius-md);
 }
@@ -33,10 +33,31 @@ export const EDITOR_CSS = /* css */ `
 .editor[data-mode="play"] .editor-play { background: var(--smoke-danger); }
 .editor[data-mode="play"] .editor-toolbar { border-color: var(--smoke-danger); }
 .editor-play-icon { display: inline-flex; }
-.editor-hierarchy {
-    top: 56px; left: 8px; bottom: 40px; width: var(--editor-panel-w); overflow: auto; padding: 6px; z-index: 2;
+.editor-left {
+    top: 56px; left: 8px; bottom: 40px; width: var(--editor-panel-w); z-index: 2;
+    display: flex; flex-direction: column; overflow: hidden;
 }
-.editor[data-mode="play"] .editor-hierarchy { opacity: 0.85; }
+.editor[data-mode="play"] .editor-left { opacity: 0.85; }
+.editor-pane { display: flex; flex-direction: column; min-height: 0; }
+.editor-pane-title {
+    display: flex; align-items: center; gap: 4px; width: 100%; padding: 4px 8px; flex: none;
+    background: none; border: 0; color: var(--smoke-fg-muted); font: inherit; font-size: var(--smoke-font-size-sm);
+    text-transform: uppercase; letter-spacing: 0.06em; text-align: left; cursor: pointer;
+}
+.editor-pane-title:hover { color: var(--smoke-fg); }
+.editor-pane-caret { display: inline-block; transition: transform 0.15s ease; }
+.editor-pane-title[aria-expanded="false"] .editor-pane-caret { transform: rotate(-90deg); }
+.editor-pane-title[aria-expanded="false"] + .editor-pane-body { display: none; }
+.editor-pane-files { border-top: 1px solid var(--smoke-border); }
+.editor-pane-body { flex: 1 1 auto; min-height: 0; overflow: auto; }
+.editor-hierarchy, .editor-files { padding: 0 6px 6px; }
+.editor-splitter {
+    flex: none; height: 6px; margin: -3px 0; position: relative; z-index: 1; cursor: row-resize; outline: none;
+}
+.editor-splitter:hover, .editor-splitter:focus-visible { background: color-mix(in srgb, var(--smoke-accent) 45%, transparent); }
+.editor-drop-target { outline: 1px dashed var(--smoke-accent); outline-offset: 2px; border-radius: var(--smoke-radius-sm); }
+.editor-context-menu { position: fixed; z-index: 1000; min-width: 180px; font-family: var(--smoke-font-mono); color: var(--smoke-fg); }
+.editor-context-menu .editor-danger { color: var(--smoke-danger); }
 .editor-inspector {
     top: 56px; right: 8px; bottom: 40px; width: calc(50% - 8px); overflow: auto; z-index: 2;
     transform: translateX(calc(100% + 16px)); transition: transform 0.25s ease; visibility: hidden;

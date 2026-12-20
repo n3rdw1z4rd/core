@@ -354,6 +354,11 @@ Each is its own branch off `main`.
      spawning it from scripts.
    - **6c, Unity packages:** importing a `.unitypackage` (see below).
 7. **Physics:** Rapier 3D and 2D: rigid bodies, colliders, physics for scripts (see Physics).
+8. **Files:** a file tree under the hierarchy (split, folding), several scenes per project, and
+   opening, placing, dragging, renaming and deleting files, with what uses them following.
+   Renames and deletions are saved with Save. Not yet: folders of your own, moving files, and
+   showing a file in the system's file manager (a desktop folder is reached through a handle
+   that has no path).
 
 The web demo and the desktop app come with milestone 2: the docs build publishes the editor, and
 the desktop workflow packages it.

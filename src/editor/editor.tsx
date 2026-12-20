@@ -16,7 +16,9 @@ import { newProject } from '../engine/project';
 import { importUnity, readUnityPackage, unityContents } from '../engine/unity';
 import { chooseUnityImport } from './unity-import';
 import type { ThreeEntity } from '../three/ecs';
+import { FILE_DRAG_TYPE, FilesPanel } from './files-panel';
 import { Inspector } from './inspector';
+import { leftPanels } from './left-panels';
 import { ScriptPanel } from './script-panel';
 import { zip } from './zip';
 import { ENTITY_TEMPLATES, EditorSession } from './session';
@@ -199,16 +201,23 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
         return [Math.round(t.x * 2) / 2, Math.max(0, Math.round(t.y * 2) / 2), Math.round(t.z * 2) / 2];
     };
 
-    const addModel = (path: string) => {
+    const addModel = (path: string, at: [number, number, number] = targetPosition()) => {
         session.history.seal();
-        const uuid = session.addModel(path, targetPosition());
+        const uuid = session.addModel(path, at);
         session.history.seal();
         session.selection.set(uuid);
     };
 
+    const replaceAsset = async (path: string) => {
+        const [file] = await pickFiles([path.slice(path.lastIndexOf('.'))], false);
+        if (!file) return;
+        session.importAsset(path.slice(path.lastIndexOf('/') + 1), new Uint8Array(await file.arrayBuffer()));
+        say(`Replaced ${path.slice(path.lastIndexOf('/') + 1)}`);
+    };
+
     const deleteAsset = async (path: string) => {
         const name = path.slice(path.lastIndexOf('/') + 1);
-        const answer = await ask(`Delete ${name}?`, `Components that use it will show nothing. Its file is left where it is.`, [
+        const answer = await ask(`Delete ${name}?`, `Components that use it will show nothing. Save deletes its file.`, [
             { label: 'Cancel', value: 'cancel' },
             { label: 'Delete', value: 'delete', danger: true },
         ]);
@@ -228,12 +237,7 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
                     shortcut: missing.has(path) ? '⚠' : assetKind(path) ?? undefined,
                     items: [
                         ...(assetKind(path) === 'model' ? [{ label: 'Add to scene', onSelect: guard(() => addModel(path)), disabled: session.mode.get() === 'play' } as MenuEntry] : []),
-                        { label: 'Replace…', onSelect: guard(async () => {
-                            const [file] = await pickFiles([path.slice(path.lastIndexOf('.'))], false);
-                            if (!file) return;
-                            session.importAsset(path.slice(path.lastIndexOf('/') + 1), new Uint8Array(await file.arrayBuffer()));
-                            say(`Replaced ${path.slice(path.lastIndexOf('/') + 1)}`);
-                        }) },
+                        { label: 'Replace…', onSelect: guard(() => replaceAsset(path)) },
                         { label: 'Delete…', onSelect: guard(() => deleteAsset(path)) },
                     ],
                 }))
@@ -276,9 +280,9 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
         say(`Saved ${value} as a prefab: it's saved with the project`);
     };
 
-    const placePrefab = (name: string) => {
+    const placePrefab = (name: string, at: [number, number, number] = targetPosition()) => {
         session.history.seal();
-        session.placePrefab(name, targetPosition());
+        session.placePrefab(name, at);
         session.history.seal();
     };
 
@@ -290,7 +294,7 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
                 items: [
                     { label: 'Place in scene', onSelect: guard(() => placePrefab(name)), disabled: session.mode.get() === 'play' },
                     { label: 'Delete…', onSelect: guard(async () => {
-                        const answer = await ask(`Delete ${name}?`, 'Copies already placed stay. Its file is left where it is.', [
+                        const answer = await ask(`Delete ${name}?`, 'Copies already placed stay. Save deletes its file.', [
                             { label: 'Cancel', value: 'cancel' },
                             { label: 'Delete', value: 'delete', danger: true },
                         ]);
@@ -308,12 +312,36 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
     inspector.onImportAsset = async (accept) => (await importFiles(await pickFiles(accept, false)))[0] ?? null;
 
     // drop files anywhere on the editor to import them; a dropped model is also added to the scene
+    // a prefab or model dragged from the file tree is placed where it's dropped
+    const placeable = (path: string) => path.endsWith('.prefab.json') || assetKind(path) === 'model';
     root.addEventListener('dragover', (ev) => {
-        if (!session.project.get() || !ev.dataTransfer?.types.includes('Files')) return;
+        if (!session.project.get() || !ev.dataTransfer) return;
+        if (ev.dataTransfer.types.includes(FILE_DRAG_TYPE)) {
+            if (session.mode.get() === 'play' || !ev.composedPath().includes(viewport.canvas)) return;
+            ev.preventDefault();
+            ev.dataTransfer.dropEffect = 'copy';
+            return;
+        }
+        if (!ev.dataTransfer.types.includes('Files')) return;
         ev.preventDefault();
         ev.dataTransfer.dropEffect = 'copy';
     });
     root.addEventListener('drop', (ev) => {
+        const path = ev.dataTransfer?.getData(FILE_DRAG_TYPE);
+        if (path) {
+            ev.preventDefault();
+            if (session.mode.get() === 'play' || !placeable(path)) return;
+            const p = viewport.dropPoint(ev.clientX, ev.clientY);
+            const at: [number, number, number] = p ? [Math.round(p[0] * 2) / 2, Math.max(0, Math.round(p[1] * 2) / 2), Math.round(p[2] * 2) / 2] : targetPosition();
+            guard(() => {
+                if (path.endsWith('.prefab.json')) {
+                    const name = path.slice(path.lastIndexOf('/') + 1, -'.prefab.json'.length);
+                    placePrefab(name, at);
+                    say(`Placed ${name}`);
+                } else addModel(path, at);
+            })();
+            return;
+        }
         const files = [...(ev.dataTransfer?.files ?? [])];
         if (!files.length || !session.project.get()) return;
         ev.preventDefault();
@@ -654,7 +682,7 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
             nodes.set(session.world.childrenOf().map(toNode));
         });
     };
-    const hierarchy = (
+    const hierarchyNav = (
         <nav className="editor-hierarchy" aria-label="Hierarchy">
             <Tree label="Scene" nodes={nodes} selected={session.selection} filter={true}
                 onActivate={(id) => { inspector.open.set(true); viewport.focus(id); }}
@@ -663,6 +691,24 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
                 onMove={(id, parent) => guard(() => session.reparent(id, parent))()} />
         </nav>
     ) as HTMLElement;
+
+    /* ── the file tree, under the hierarchy ────────────────────── */
+
+    let following: string | null = null;
+    const files = new FilesPanel(session, {
+        editScript: (name) => { void scripts.open(name); },
+        // the script panel closes when its script goes from the list: reopen it under the new name
+        renamingScript: async (from) => { following = scripts.script.get() === from ? from : null; if (following) await scripts.flush(); },
+        renamedScript: (from, to) => { if (following === from) void scripts.open(to); following = null; },
+        newComponent: () => { void newComponent(); },
+        placePrefab: (name) => { placePrefab(name); say(`Placed ${name}`); },
+        addModel: (path) => addModel(path),
+        importAssets: () => guard(async () => importFiles(await pickFiles(undefined, true)))(),
+        replaceAsset: (path) => guard(() => replaceAsset(path))(),
+        say,
+        guard,
+    });
+    const hierarchy = leftPanels(hierarchyNav, files.node);
 
     /* ── status line ───────────────────────────────────────────── */
 
@@ -787,6 +833,7 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
             unbindPrefs();
             for (const off of offs) off();
             scripts.dispose();
+            files.dispose();
             viewport.dispose();
             session.runtime.dispose();
             unmount(root);

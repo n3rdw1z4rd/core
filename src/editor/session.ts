@@ -1,8 +1,8 @@
 import { MathUtils, Object3D } from 'three';
-import { normalizePath } from '../engine/assets';
+import { assetKind, normalizePath } from '../engine/assets';
 import { defineBuiltins } from '../engine/builtins';
 import type { RunMode } from '../engine/kinds';
-import { applySettings, loadProject, newProject, parseProject, type ProjectDoc } from '../engine/project';
+import { applySettings, loadProject, newProject, newScene, parseProject, type ProjectDoc } from '../engine/project';
 import { makePrefab, prefabCopy, prefabPath, type PrefabDoc } from '../engine/prefabs';
 import { Runtime } from '../engine/runtime';
 import { compileScript, SCRIPT_TEMPLATE, ScriptError } from '../engine/script';
@@ -80,6 +80,8 @@ export class EditorSession {
     readonly assetsVersion = new Signal(0);
     /** bumped when a prefab is saved or deleted */
     readonly prefabsVersion = new Signal(0);
+    /** bumped when a project file is added, renamed or deleted (what the file tree shows) */
+    readonly filesVersion = new Signal(0);
 
     /** script sources as last edited, which may not compile; saved with the project */
     private readonly drafts = new Map<string, string>();
@@ -89,6 +91,12 @@ export class EditorSession {
     private readonly assetsChanged = new Set<string>();
     /** prefabs saved since the last save, by name: written by Save */
     private readonly prefabsChanged = new Set<string>();
+    /** scenes other than the open one, as changed since the last save (by path): written by Save */
+    private readonly sceneTexts = new Map<string, string>();
+    /** scenes changed since the last save, the open one included once it was left or remade */
+    private readonly scenesChanged = new Set<string>();
+    /** files renamed away or deleted since the last save: removed from the store by Save */
+    private readonly removed = new Set<string>();
 
     private snapshot: SceneDoc | null = null;
     /** the history's head when last saved or opened; dirty while it's another */
@@ -103,6 +111,8 @@ export class EditorSession {
         this.runtime = this.makeRuntime();
         this.watch();
         this.history.version.subscribe(() => this.updateDirty());
+        // the project's lists (scenes, components, prefabs, assets) live in its doc
+        this.project.subscribe(() => this.filesVersion.set(this.filesVersion.get() + 1));
     }
 
     get world() {
@@ -167,8 +177,14 @@ export class EditorSession {
             const prefab = this.runtime.prefabs.get(name);
             if (prefab) await p.store.write(prefabPath(name), JSON.stringify(prefab, null, 4));
         }
+        for (const [path, text] of this.sceneTexts) {
+            if (path !== p.scene && p.doc.scenes.includes(path)) await p.store.write(path, text);
+        }
         await p.store.write('project.json', JSON.stringify(p.doc, null, 4));
         await p.store.write(p.scene, JSON.stringify(this.world.serialize(), null, 4));
+        // files renamed away or deleted go, unless something took their place since
+        const kept = new Set(this.filePaths());
+        for (const path of this.removed) if (!kept.has(path)) await p.store.remove(path);
         this.markSaved();
     }
 
@@ -182,7 +198,7 @@ export class EditorSession {
         if (this.mode.get() === 'play') throw new Error('stop playing before saving');
         const doc: ProjectDoc = { ...p.doc, name };
         for (const scene of doc.scenes) {
-            if (scene !== p.scene) await store.write(scene, await p.store.read(scene));
+            if (scene !== p.scene) await store.write(scene, this.sceneTexts.get(scene) ?? await p.store.read(scene));
         }
         for (const c of doc.components) await store.write(c.file, await this.scriptSource(c.name));
         for (const path of doc.assets) {
@@ -206,7 +222,7 @@ export class EditorSession {
         const files: Record<string, string> = {};
         // in play mode, the scene as it was when play began
         const scene = this.mode.get() === 'play' && this.snapshot ? this.snapshot : this.world.serialize();
-        for (const path of p.doc.scenes) files[path] = path === p.scene ? JSON.stringify(scene) : await p.store.read(path);
+        for (const path of p.doc.scenes) files[path] = path === p.scene ? JSON.stringify(scene) : this.sceneTexts.get(path) ?? await p.store.read(path);
         if (!(p.scene in files)) files[p.scene] = JSON.stringify(scene);
         for (const c of p.doc.components) files[c.file] = await this.scriptSource(c.name);
         for (const prefab of this.runtime.prefabs.values()) files[prefabPath(prefab.name)] = JSON.stringify(prefab);
@@ -249,11 +265,15 @@ export class EditorSession {
         this.scriptsChanged.clear();
         this.assetsChanged.clear();
         this.prefabsChanged.clear();
+        this.sceneTexts.clear();
+        this.scenesChanged.clear();
+        this.removed.clear();
         this.updateDirty();
     }
 
     private updateDirty(): void {
-        this.dirty.set(this.settingsChanged || this.scriptsChanged.size > 0 || this.assetsChanged.size > 0 || this.prefabsChanged.size > 0 || this.history.head !== this.savedHead);
+        this.dirty.set(this.settingsChanged || this.scriptsChanged.size > 0 || this.assetsChanged.size > 0 || this.prefabsChanged.size > 0
+            || this.scenesChanged.size > 0 || this.removed.size > 0 || this.history.head !== this.savedHead);
     }
 
     /* ── prefabs ───────────────────────────────────────────────── */
@@ -304,7 +324,7 @@ export class EditorSession {
         return prefab;
     }
 
-    /** Takes a prefab out of the project; copies placed stay. Its file is left where it was. Not undoable. */
+    /** Takes a prefab out of the project; copies placed stay. Save deletes its file. Not undoable. */
     deletePrefab(name: string): void {
         const p = this.project.get();
         if (!p || !this.runtime.prefabs.has(name)) return;
@@ -312,6 +332,7 @@ export class EditorSession {
         this.project.set({ ...p, doc: { ...p.doc, prefabs: p.doc.prefabs.filter((x) => x !== path) } });
         this.runtime.prefabs.delete(name);
         this.prefabsChanged.delete(name);
+        this.removed.add(path);
         this.settingsChanged = true;
         this.updateDirty();
         this.prefabsVersion.set(this.prefabsVersion.get() + 1);
@@ -400,8 +421,8 @@ export class EditorSession {
     }
 
     /**
-     * Takes an asset out of the project: components that use it show nothing. Its file is left
-     * where it was. Not undoable.
+     * Takes an asset out of the project: components that use it show nothing. Save deletes its
+     * file. Not undoable.
      */
     deleteAsset(path: string): void {
         const p = this.project.get();
@@ -410,6 +431,7 @@ export class EditorSession {
         this.runtime.assets.delete(path);
         this.assetsChanged.delete(path);
         this.missingAssets.set(this.missingAssets.get().filter((m) => m.path !== path));
+        this.removed.add(path);
         this.settingsChanged = true;
         this.updateDirty();
         this.assetsVersion.set(this.assetsVersion.get() + 1);
@@ -489,18 +511,325 @@ export class EditorSession {
     /**
      * Takes a script component out of the project: it stops, and is no longer listed or saved.
      * Components of it on entities stay, as saved, but don't run (remove them, or make the script
-     * again). Its file is left where it was. Not undoable.
+     * again). Save deletes its file. Not undoable.
      */
     deleteScript(name: string): void {
         const p = this.project.get();
         if (!p || !this.scripts().includes(name)) return;
+        const file = p.doc.components.find((c) => c.name === name)!.file;
         this.project.set({ ...p, doc: { ...p.doc, components: p.doc.components.filter((c) => c.name !== name) } });
+        this.removed.add(file);
         this.runtime.undefine(name);
         this.drafts.delete(name);
         this.scriptsChanged.delete(name);
         this.scriptErrors.set(this.scriptErrors.get().filter((x) => x.component !== name));
         this.settingsChanged = true;
         this.updateDirty();
+    }
+
+    /* ── scenes and files ─────────────────────────────────────── */
+
+    /** The project's scenes, by path, in the order it lists them. */
+    scenes(): string[] {
+        return [...(this.project.get()?.doc.scenes ?? [])];
+    }
+
+    /**
+     * Every file of the open project, by path: `project.json`, its scenes, script components,
+     * prefabs and assets (what the file tree shows), sorted.
+     */
+    filePaths(): string[] {
+        const p = this.project.get();
+        if (!p) return [];
+        const doc = p.doc;
+        return [...doc.scenes, ...doc.components.map((c) => c.file), ...doc.prefabs, ...doc.assets].sort((a, b) => a.localeCompare(b));
+    }
+
+    /** Why `name` can't be a scene's (a file name), or null if it can. */
+    checkSceneName(name: string): string | null {
+        if (!name.trim()) return 'A scene needs a name.';
+        if (/[\\/:*?"<>|\x00-\x1f]/.test(name)) return 'A scene\'s name is a file name: no \\ / : * ? " < > |.';
+        if (this.scenes().includes(scenePath(name))) return `There's already a scene called ${name}.`;
+        return null;
+    }
+
+    /**
+     * Opens another of the project's scenes for editing. The one being left keeps its unsaved
+     * changes (Save writes every scene changed), but Undo starts afresh. Refused while playing.
+     */
+    private sceneAsks = 0;
+
+    async openScene(path: string): Promise<void> {
+        const p = this.project.get();
+        if (!p) throw new Error('no project is open');
+        if (this.mode.get() === 'play') throw new Error('stop playing before opening another scene');
+        if (!p.doc.scenes.includes(path)) throw new Error(`no scene ${path} in the project`);
+        // the last scene asked for wins, if one is asked for while another is being read
+        const ask = ++this.sceneAsks;
+        if (path === p.scene) return;
+        const text = this.sceneTexts.get(path) ?? await p.store.read(path);
+        if (ask !== this.sceneAsks || this.project.get()?.store !== p.store) return;
+        const doc = JSON.parse(text) as SceneDoc;
+        // the scene being left: kept as it is, if it changed
+        if (this.history.head !== this.savedHead || this.scenesChanged.has(p.scene)) {
+            this.sceneTexts.set(p.scene, JSON.stringify(this.world.serialize(), null, 4));
+            this.scenesChanged.add(p.scene);
+        }
+        this.world.load(doc);
+        this.history.clear();
+        this.savedHead = this.history.head;
+        this.selection.set(null);
+        this.project.set({ ...this.project.get()!, scene: path });
+        this.bumpTree();
+        this.bumpComponents();
+        this.updateDirty();
+    }
+
+    /** Makes a new scene (a camera and lights) called `name`, and opens it. Saved with Save. */
+    async newScene(name: string): Promise<string> {
+        const p = this.project.get();
+        if (!p) throw new Error('no project is open');
+        const bad = this.checkSceneName(name);
+        if (bad) throw new Error(bad);
+        const path = scenePath(name);
+        this.sceneTexts.set(path, JSON.stringify(newScene(), null, 4));
+        this.scenesChanged.add(path);
+        this.removed.delete(path);
+        this.project.set({ ...p, doc: { ...p.doc, scenes: [...p.doc.scenes, path] } });
+        this.settingsChanged = true;
+        await this.openScene(path);
+        return path;
+    }
+
+    /** Makes a scene the one the game starts in. Saved with Save. */
+    setStartScene(path: string): void {
+        if (!this.scenes().includes(path)) throw new Error(`no scene ${path} in the project`);
+        this.updateProject((doc) => ({ ...doc, startScene: path }));
+    }
+
+    /** Renames a scene (its file); the start scene follows. Saved with Save. Returns its new path. */
+    async renameScene(path: string, name: string): Promise<string> {
+        const p = this.project.get();
+        if (!p) throw new Error('no project is open');
+        if (!p.doc.scenes.includes(path)) throw new Error(`no scene ${path} in the project`);
+        const to = scenePath(name);
+        if (to === path) return path;
+        const bad = this.checkSceneName(name);
+        if (bad) throw new Error(bad);
+        if (path !== p.scene) this.sceneTexts.set(to, this.sceneTexts.get(path) ?? await p.store.read(path));
+        this.sceneTexts.delete(path);
+        this.scenesChanged.delete(path);
+        this.scenesChanged.add(to);
+        this.removed.add(path);
+        this.removed.delete(to);
+        const doc = { ...p.doc, scenes: p.doc.scenes.map((s) => (s === path ? to : s)), startScene: p.doc.startScene === path ? to : p.doc.startScene };
+        this.project.set({ ...p, doc, scene: p.scene === path ? to : p.scene });
+        this.settingsChanged = true;
+        this.updateDirty();
+        return to;
+    }
+
+    /**
+     * Takes a scene out of the project (not the open one, nor the last). If it was the start
+     * scene, the first one left starts. Save deletes its file. Not undoable.
+     */
+    deleteScene(path: string): void {
+        const p = this.project.get();
+        if (!p || !p.doc.scenes.includes(path)) return;
+        if (path === p.scene) throw new Error('open another scene before deleting this one');
+        const scenes = p.doc.scenes.filter((s) => s !== path);
+        this.sceneTexts.delete(path);
+        this.scenesChanged.delete(path);
+        this.removed.add(path);
+        this.project.set({ ...p, doc: { ...p.doc, scenes, startScene: p.doc.startScene === path ? scenes[0] : p.doc.startScene } });
+        this.settingsChanged = true;
+        this.updateDirty();
+    }
+
+    /**
+     * Renames a script component: its file, and the component on every entity of every scene
+     * and prefab. Scripts that name it in their code aren't changed: they're returned, to be
+     * changed by hand. Undo starts afresh. Saved with Save. Refused while playing.
+     */
+    async renameScript(name: string, to: string): Promise<{ mentions: string[] }> {
+        const p = this.project.get();
+        if (!p) throw new Error('no project is open');
+        if (this.mode.get() === 'play') throw new Error('stop playing before renaming');
+        const entry = p.doc.components.find((c) => c.name === name);
+        if (!entry) throw new Error(`no script component called ${name}`);
+        if (to === name) return { mentions: [] };
+        const bad = this.checkScriptName(to);
+        if (bad) throw new Error(bad);
+        const source = await this.scriptSource(name);
+        const file = `components/${to}.js`;
+        const doc: ProjectDoc = { ...p.doc, components: p.doc.components.map((c) => (c.name === name ? { name: to, file } : c)) };
+        this.project.set({ ...p, doc });
+        // the new kind first, so the entities' components find it; then the old one goes
+        let error: ScriptError | null = null;
+        try {
+            this.runtime.define(await compileScript(this.runtime, to, source));
+        } catch (e) {
+            error = e instanceof ScriptError ? e : new ScriptError(to, e instanceof Error ? e.message : String(e), { cause: e });
+        }
+        await this.rewriteScenes((json) => renameComponent(json, name, to));
+        for (const prefab of this.runtime.prefabs.values()) {
+            if (renameComponent(prefab, name, to)) this.prefabsChanged.add(prefab.name);
+        }
+        this.runtime.undefine(name);
+        this.drafts.delete(name);
+        this.drafts.set(to, source);
+        this.scriptsChanged.delete(name);
+        this.scriptsChanged.add(to);
+        this.removed.add(entry.file);
+        this.removed.delete(file);
+        this.scriptErrors.set([...this.scriptErrors.get().filter((x) => x.component !== name), ...(error ? [error] : [])]);
+        this.settingsChanged = true;
+        this.updateDirty();
+        this.bumpComponents();
+        return { mentions: await this.scriptsMentioning(name, [to]) };
+    }
+
+    /**
+     * Renames a prefab: its file and name. Copies placed don't change. Scripts that spawn it by
+     * name aren't changed: they're returned, to be changed by hand. Saved with Save.
+     */
+    async renamePrefab(name: string, to: string): Promise<{ mentions: string[] }> {
+        const p = this.project.get();
+        const prefab = this.runtime.prefabs.get(name);
+        if (!p || !prefab) throw new Error(`no prefab called ${name}`);
+        to = to.trim();
+        if (to === name) return { mentions: [] };
+        const bad = this.checkPrefabName(to);
+        if (bad) throw new Error(bad);
+        if (this.runtime.prefabs.has(to)) throw new Error(`There's already a prefab called ${to}.`);
+        const from = prefabPath(name);
+        const path = prefabPath(to);
+        this.runtime.prefabs.delete(name);
+        this.runtime.prefabs.set(to, { ...prefab, name: to });
+        this.prefabsChanged.delete(name);
+        this.prefabsChanged.add(to);
+        this.removed.add(from);
+        this.removed.delete(path);
+        this.project.set({ ...p, doc: { ...p.doc, prefabs: p.doc.prefabs.map((x) => (x === from ? path : x)) } });
+        this.settingsChanged = true;
+        this.updateDirty();
+        this.prefabsVersion.set(this.prefabsVersion.get() + 1);
+        return { mentions: await this.scriptsMentioning(name) };
+    }
+
+    /**
+     * Renames an asset (in its folder): its file, and every use of its path in the project's
+     * scenes, prefabs and material assets. Undo starts afresh if the open scene used it. Saved
+     * with Save. Refused while playing. Returns its new path.
+     */
+    async renameAsset(path: string, fileName: string): Promise<string> {
+        const p = this.project.get();
+        if (!p) throw new Error('no project is open');
+        if (this.mode.get() === 'play') throw new Error('stop playing before renaming');
+        if (!p.doc.assets.includes(path)) throw new Error(`no asset ${path} in the project`);
+        const name = fileName.trim();
+        if (!name || /[\\/:*?"<>|\x00-\x1f]/.test(name)) throw new Error('A file name can\'t be empty or have \\ / : * ? " < > | in it.');
+        const to = path.slice(0, path.lastIndexOf('/') + 1) + name;
+        if (to === path) return path;
+        if (p.doc.assets.includes(to)) throw new Error(`There's already a file called ${name} there.`);
+        if (assetKind(to) !== assetKind(path)) throw new Error(`${name} isn't the same kind of file: keep its extension (${path.slice(path.lastIndexOf('.'))}).`);
+        const asset = this.runtime.assets.get(path);
+        if (!asset) throw new Error(`${path} couldn't be read when the project opened, so it can't be renamed`);
+        this.putAsset(to, asset.bytes);
+        // its uses: scenes, prefabs, then materials (their own files are assets)
+        await this.rewriteScenes((json) => replaceString(json, path, to));
+        for (const prefab of this.runtime.prefabs.values()) {
+            if (replaceString(prefab, path, to)) this.prefabsChanged.add(prefab.name);
+        }
+        for (const m of this.project.get()!.doc.assets.filter((a) => a.endsWith('.material.json') && a !== path)) {
+            const bytes = this.runtime.assets.get(m)?.bytes;
+            if (!bytes) continue;
+            let json: unknown;
+            try {
+                json = JSON.parse(new TextDecoder().decode(bytes));
+            } catch {
+                continue;
+            }
+            if (replaceString(json, path, to)) this.putAsset(m, new TextEncoder().encode(JSON.stringify(json, null, 4)));
+        }
+        this.deleteAsset(path);
+        return to;
+    }
+
+    /**
+     * Where a file is used, for a warning before it's deleted: the scenes and prefabs with
+     * entities that use an asset or a component, the materials that use a texture, and the
+     * scripts that name a component or prefab. A scene is "used" if it's the start scene.
+     */
+    async usesOf(path: string): Promise<string[]> {
+        const p = this.project.get();
+        if (!p) return [];
+        const out: string[] = [];
+        const doc = p.doc;
+        const component = doc.components.find((c) => c.file === path)?.name;
+        const prefab = doc.prefabs.includes(path) ? [...this.runtime.prefabs.values()].find((x) => prefabPath(x.name) === path)?.name : undefined;
+        if (doc.scenes.includes(path)) {
+            if (doc.startScene === path) out.push('the game starts in it');
+            return out;
+        }
+        const uses = (json: unknown) => (component ? usesComponent(json, component) : prefab ? 0 : countString(json, path));
+        if (!prefab) {
+            for (const scene of doc.scenes) {
+                const json = scene === p.scene ? this.world.serialize() : JSON.parse(this.sceneTexts.get(scene) ?? await p.store.read(scene));
+                const n = uses(json);
+                if (n) out.push(`${sceneName(scene)} (${n} ${n > 1 ? 'entities' : 'entity'})`);
+            }
+            for (const x of this.runtime.prefabs.values()) {
+                const n = uses(x);
+                if (n) out.push(`the prefab ${x.name}`);
+            }
+            if (!component) {
+                for (const m of doc.assets.filter((a) => a.endsWith('.material.json') && a !== path)) {
+                    const bytes = this.runtime.assets.get(m)?.bytes;
+                    try {
+                        if (bytes && countString(JSON.parse(new TextDecoder().decode(bytes)), path)) out.push(`the material ${m.slice(m.lastIndexOf('/') + 1)}`);
+                    } catch { /* not JSON */ }
+                }
+            }
+        }
+        const named = component ?? prefab;
+        if (named) for (const s of await this.scriptsMentioning(named, component ? [component] : [])) out.push(`the script ${s}`);
+        return out;
+    }
+
+    /** The scripts whose code has `name` in it as a word (a component's or prefab's name), but for `except`. */
+    private async scriptsMentioning(name: string, except: string[] = []): Promise<string[]> {
+        const word = new RegExp(`(^|[^\\w$])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\w$])`);
+        const out: string[] = [];
+        for (const s of this.scripts()) {
+            if (except.includes(s)) continue;
+            if (word.test(await this.scriptSource(s))) out.push(s);
+        }
+        return out;
+    }
+
+    /**
+     * Changes every scene: the open one (reloaded, with Undo started afresh, if it changed) and
+     * the others, kept to be written by Save. `change` returns whether it changed one.
+     */
+    private async rewriteScenes(change: (json: SceneDoc) => boolean | number): Promise<void> {
+        const p = this.project.get()!;
+        for (const scene of p.doc.scenes) {
+            if (scene === p.scene) {
+                const json = this.world.serialize();
+                if (!change(json)) continue;
+                this.world.load(json);
+                this.history.clear();
+                this.savedHead = this.history.head;
+                this.scenesChanged.add(scene);
+                this.bumpTree();
+                continue;
+            }
+            const json = JSON.parse(this.sceneTexts.get(scene) ?? await p.store.read(scene)) as SceneDoc;
+            if (!change(json)) continue;
+            this.sceneTexts.set(scene, JSON.stringify(json, null, 4));
+            this.scenesChanged.add(scene);
+        }
     }
 
     /* ── edit and play ─────────────────────────────────────────── */
@@ -826,6 +1155,57 @@ export class EditorSession {
     private bumpComponents(): void {
         this.componentsVersion.set(this.componentsVersion.get() + 1);
     }
+}
+
+/** Where a scene called `name` is kept. @category Editor */
+export function scenePath(name: string): string {
+    return `scenes/${name.trim()}.scene.json`;
+}
+
+/** A scene's name, from its path. @category Editor */
+export function sceneName(path: string): string {
+    return path.slice(path.lastIndexOf('/') + 1).replace(/\.scene\.json$/, '');
+}
+
+/** Renames a component on every entity of a scene or prefab; whether it changed any. */
+function renameComponent(doc: { entities: EntityDoc[] }, from: string, to: string): boolean {
+    let changed = false;
+    for (const e of doc.entities) {
+        if (!(from in e.components)) continue;
+        // keep its place among the entity's components
+        e.components = Object.fromEntries(Object.entries(e.components).map(([k, v]) => [k === from ? to : k, v]));
+        changed = true;
+    }
+    return changed;
+}
+
+/** How many entities of a scene or prefab have a component. */
+function usesComponent(doc: unknown, name: string): number {
+    return ((doc as { entities?: EntityDoc[] }).entities ?? []).filter((e) => name in (e.components ?? {})).length;
+}
+
+/** Replaces every string `from` in a JSON value (in place) with `to`; whether it did. */
+function replaceString(json: unknown, from: string, to: string): boolean {
+    let changed = false;
+    const visit = (v: unknown): unknown => {
+        if (v === from) {
+            changed = true;
+            return to;
+        }
+        if (Array.isArray(v)) for (let i = 0; i < v.length; i++) v[i] = visit(v[i]);
+        else if (v && typeof v === 'object') for (const k of Object.keys(v)) (v as Record<string, unknown>)[k] = visit((v as Record<string, unknown>)[k]);
+        return v;
+    };
+    visit(json);
+    return changed;
+}
+
+/** In a scene or prefab, how many entities have the string `s` somewhere in their components; elsewhere, whether it's there at all (0 or 1). */
+function countString(json: unknown, s: string): number {
+    const has = (v: unknown): boolean => v === s || (Array.isArray(v) ? v.some(has) : !!v && typeof v === 'object' && Object.values(v).some(has));
+    const entities = (json as { entities?: EntityDoc[] })?.entities;
+    if (Array.isArray(entities)) return entities.filter((e) => has(e.components)).length;
+    return has(json) ? 1 : 0;
 }
 
 /** Puts `child` at `index` among `parent`'s children. */

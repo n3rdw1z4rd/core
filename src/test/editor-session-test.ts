@@ -294,4 +294,133 @@ export const editorSessionTests: TestSuite = {
         await again.open(target);
         assert.equal(again.world.findByName('Cube')[0].userData.components.Mesh.color, '#654321');
     },
+
+    async 'files: scenes open, keep their unsaved changes, are made, renamed and deleted; Save writes and removes files'() {
+        const store = project();
+        (store as any).kind = 'browser'; // one that saves
+        const s = new EditorSession();
+        await s.open(store);
+        const cube = s.world.findByName('Cube')[0];
+        s.setTransform(cube.uuid, 'position', [4, 0, 0]);
+        assert.deepEqual(s.scenes(), ['scenes/main.scene.json']);
+
+        // a new scene: a camera and lights, open, with main's change kept
+        const level = await s.newScene('Level 2');
+        assert.equal(level, 'scenes/Level 2.scene.json');
+        assert.equal(s.project.get()!.scene, level);
+        assert.deepEqual(s.world.query().map((e) => e.name), ['Camera', 'Sun', 'Sky light']);
+        assert.equal(s.history.canUndo.get(), false); // Undo starts afresh
+        assert.ok(s.dirty.get());
+        assert.ok(s.checkSceneName('Level 2')!.includes('already'));
+        s.addFromTemplate('sphere');
+        await s.openScene('scenes/main.scene.json');
+        assert.deepEqual(s.world.findByName('Cube')[0].position.toArray(), [4, 0, 0]); // kept
+        await s.openScene(level);
+        assert.equal(s.world.findByName('Sphere').length, 1);
+
+        // rename: the open one, and the start scene (which isn't open)
+        const renamed = await s.renameScene(level, 'Boss');
+        assert.equal(s.project.get()!.scene, 'scenes/Boss.scene.json');
+        const start = await s.renameScene('scenes/main.scene.json', 'Start');
+        assert.equal(s.project.get()!.doc.startScene, start);
+        assert.deepEqual(await s.usesOf(start), ['the game starts in it']);
+
+        await s.save();
+        assert.ok(!s.dirty.get());
+        assert.deepEqual(Object.keys(store.files).filter((f) => f.startsWith('scenes/')).sort(), ['scenes/Boss.scene.json', 'scenes/Start.scene.json']);
+        assert.ok(store.files['scenes/Start.scene.json'].includes('"Cube"') && JSON.parse(store.files['scenes/Start.scene.json']).entities.some((e: any) => e.position?.[0] === 4));
+        assert.ok(store.files['scenes/Boss.scene.json'].includes('"Sphere"'));
+
+        // delete: not the open one; the start scene moves on
+        let refused = false;
+        try { s.deleteScene(renamed); } catch { refused = true; }
+        assert.ok(refused, 'not the open scene');
+        s.deleteScene(start);
+        assert.deepEqual(s.scenes(), [renamed]);
+        assert.equal(s.project.get()!.doc.startScene, renamed);
+        await s.save();
+        assert.equal('scenes/Start.scene.json' in store.files, false);
+    },
+
+    async 'files: renaming a component renames it on every entity, in every scene and prefab, and lists scripts that name it'() {
+        const store = project();
+        (store as any).kind = 'browser';
+        const doc = JSON.parse(store.files['project.json']);
+        doc.scenes.push('scenes/other.scene.json');
+        doc.components.push({ name: 'Boss', file: 'components/Boss.js' });
+        store.files['project.json'] = JSON.stringify(doc);
+        store.files['scenes/other.scene.json'] = JSON.stringify({ ...JSON.parse(store.files['scenes/main.scene.json']) });
+        store.files['components/Boss.js'] = `export function start(entity, self, ctx) { if (entity.userData.components.Rise) ctx.runtime.spawn('Crate'); }`;
+        const s = new EditorSession();
+        await s.open(store);
+        const cube = s.world.findByName('Cube')[0];
+        s.savePrefab(cube.uuid, 'Crate');
+
+        const { mentions } = await s.renameScript('Rise', 'Lift');
+        assert.deepEqual(mentions, ['Boss']);
+        assert.deepEqual(s.scripts(), ['Spin', 'Lift', 'Boss']);
+        const c = s.world.findByName('Cube')[0];
+        assert.deepEqual(Object.keys(c.userData.components), ['Mesh', 'Spin', 'Lift']); // in its place
+        assert.equal((c.userData.components as any).Lift.animate, false); // its values kept
+        assert.ok(s.runtime.kind('Lift') && !s.runtime.kind('Rise'));
+        assert.ok('Lift' in s.runtime.prefabs.get('Crate')!.entities[0].components);
+        assert.ok(s.checkScriptName('Lift'));
+        await s.save();
+        assert.ok(!('components/Rise.js' in store.files) && store.files['components/Lift.js'].includes('position.y += 1'));
+        assert.ok(store.files['scenes/other.scene.json'].includes('"Lift"') && !store.files['scenes/other.scene.json'].includes('"Rise"'));
+        assert.ok(store.files['prefabs/Crate.prefab.json'].includes('"Lift"'));
+
+        // what uses what
+        assert.deepEqual(await s.usesOf('components/Lift.js'), ['main (1 entity)', 'other (1 entity)', 'the prefab Crate']);
+        assert.deepEqual(await s.usesOf('prefabs/Crate.prefab.json'), ['the script Boss']);
+
+        // a prefab: renamed, its old file gone at Save, and the scripts that spawn it listed
+        const renamed = await s.renamePrefab('Crate', 'Box');
+        assert.deepEqual(renamed.mentions, ['Boss']);
+        assert.deepEqual(s.prefabs(), ['Box']);
+        assert.equal(s.runtime.prefabs.get('Box')!.name, 'Box');
+        await s.save();
+        assert.ok(!('prefabs/Crate.prefab.json' in store.files) && 'prefabs/Box.prefab.json' in store.files);
+        assert.ok(JSON.parse(store.files['project.json']).prefabs.includes('prefabs/Box.prefab.json'));
+    },
+
+    async 'files: renaming an asset changes its uses in scenes, prefabs and materials; deleting one says where it is used'() {
+        const store = project();
+        (store as any).kind = 'browser';
+        const doc = JSON.parse(store.files['project.json']);
+        doc.scenes.push('scenes/other.scene.json');
+        store.files['project.json'] = JSON.stringify(doc);
+        store.files['scenes/other.scene.json'] = JSON.stringify({ format: 'n3rdw1z4rd.scene', version: 1, entities: [
+            { uuid: 'a', name: 'Pic', parent: null, position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1], components: { Mesh: { texture: 'assets/tex/stone.png' } } },
+        ] });
+        const s = new EditorSession();
+        await s.open(store);
+        const png = new Uint8Array([137, 80, 78, 71]);
+        s.putAsset('assets/tex/stone.png', png);
+        s.putAsset('assets/stone.material.json', new TextEncoder().encode(JSON.stringify({ format: 'n3rdw1z4rd.material', version: 1, map: 'assets/tex/stone.png' })));
+        const cube = s.world.findByName('Cube')[0];
+        s.setField(cube.uuid, 'Mesh', 'texture', 'assets/tex/stone.png');
+        s.savePrefab(cube.uuid, 'Rock');
+        assert.deepEqual(await s.usesOf('assets/tex/stone.png'), ['main (1 entity)', 'other (1 entity)', 'the prefab Rock', 'the material stone.material.json']);
+
+        let refused = '';
+        try { await s.renameAsset('assets/tex/stone.png', 'stone.jpg2'); } catch (e) { refused = String(e); }
+        assert.ok(refused.includes('extension'), refused);
+        const to = await s.renameAsset('assets/tex/stone.png', 'rock.png');
+        assert.equal(to, 'assets/tex/rock.png');
+        assert.ok(s.assets().includes(to) && !s.assets().includes('assets/tex/stone.png'));
+        assert.equal((s.world.findByName('Cube')[0].userData.components as any).Mesh.texture, to);
+        assert.equal((s.runtime.prefabs.get('Rock')!.entities[0].components as any).Mesh.texture, to);
+        assert.ok(new TextDecoder().decode(s.runtime.assets.get('assets/stone.material.json')!.bytes).includes(to));
+        assert.equal(s.history.canUndo.get(), false); // the open scene was remade
+        await s.save();
+        assert.ok(store.files['scenes/other.scene.json'].includes(to));
+        assert.ok(!('assets/tex/stone.png' in store.bytes) && store.bytes[to]);
+        assert.deepEqual(await s.usesOf('assets/tex/stone.png'), []);
+
+        // deleting removes the file at Save
+        s.deleteAsset(to);
+        await s.save();
+        assert.ok(!(to in store.bytes));
+    },
 };
