@@ -119,6 +119,8 @@ export const assetsBrowserTests: TestSuite = {
             root.dispatchEvent(over);
             assert.ok(over.defaultPrevented, 'files can be dropped');
             root.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+            // a modal Loading box until the model shows in the scene
+            await wait(() => document.querySelector('dialog.smoke-busy') !== null);
 
             await wait(() => s.world.findByName('tri').length > 0);
             assert.deepEqual(s.assets(), ['assets/tri.glb']);
@@ -126,7 +128,8 @@ export const assetsBrowserTests: TestSuite = {
             const e = s.world.findByName('tri')[0];
             assert.equal(s.selection.get(), e.uuid);
             const model = e.userData.components.Model;
-            await wait(() => modelOf(model) !== null);
+            await wait(() => document.querySelector('dialog.smoke-busy') === null);
+            assert.ok(modelOf(model) !== null, 'the model has loaded once the box has gone');
             assert.ok(modelOf(model)!.getObjectByName('Tri'));
 
             // the inspector: the model field is a dropdown with the asset and Import…, the clip field lists Bob
