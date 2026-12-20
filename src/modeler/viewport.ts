@@ -19,6 +19,21 @@ import type { ModelDoc } from './model';
 export type Shading = 'material' | 'solid' | 'wireframe';
 
 /** The views of the View menu (and the numpad), as in Blender. @category Modeler */
+/**
+ * A modal tool (as Blender's G, R and S) has the pointer and the keys until it ends: the pointer
+ * moves it, a left click or Enter applies it, a right click or Escape cancels it.
+ *
+ * @category Modeler
+ */
+export interface ModalHandlers {
+    /** the pointer moved to (x, y), CSS px on the canvas */
+    move(x: number, y: number, e: PointerEvent): void;
+    /** a key, other than Enter and Escape */
+    key(e: KeyboardEvent): void;
+    confirm(): void;
+    cancel(): void;
+}
+
 export type ViewSide = 'front' | 'back' | 'right' | 'left' | 'top' | 'bottom';
 
 const SIDES: Record<ViewSide, [yaw: number, pitch: number]> = {
@@ -69,6 +84,8 @@ export class ModelViewport {
     private readonly held = new Set<string>();
     private doc: ModelDoc | null = null;
     private edit: EditView | null = null;
+    private modal: ModalHandlers | null = null;
+    private readonly pointer = { x: 0, y: 0, over: false };
     private readonly box: HTMLDivElement;
     private mixer: AnimationMixer | null = null;
     private action: AnimationAction | null = null;
@@ -135,6 +152,7 @@ export class ModelViewport {
      * Playback stops, so the mesh is in its rest pose.
      */
     setEdit(mesh: Mesh | null, edit?: EditMesh): void {
+        if (this.modal && this.edit && this.edit.mesh !== mesh) this.endModal(false);
         this.edit?.dispose();
         this.edit = null;
         if (!mesh || !edit) return;
@@ -147,6 +165,39 @@ export class ModelViewport {
     /** The mesh being edited, if any. */
     get editing(): Mesh | null {
         return this.edit?.mesh ?? null;
+    }
+
+    /** Shows these vertices of the edit mesh where the mesh has them now, after they moved. */
+    updateEditPositions(verts: Iterable<number>): void {
+        this.edit?.updatePositions(verts);
+    }
+
+    /** The view's size, CSS px. */
+    get size(): { width: number; height: number } {
+        return { width: this.width, height: this.height };
+    }
+
+    /** Where the pointer is on the canvas (CSS px), or its middle when it isn't over it. */
+    get pointerAt(): { x: number; y: number } {
+        return this.pointer.over ? { x: this.pointer.x, y: this.pointer.y } : { x: this.width / 2, y: this.height / 2 };
+    }
+
+    /** Hands the pointer and keys to a modal tool until it applies or cancels. */
+    beginModal(handlers: ModalHandlers): void {
+        this.modal?.cancel();
+        this.modal = handlers;
+        this.canvas.focus();
+    }
+
+    /** Whether a modal tool is running: other shortcuts wait. */
+    get modalActive(): boolean {
+        return this.modal !== null;
+    }
+
+    private endModal(apply: boolean): void {
+        const m = this.modal;
+        this.modal = null;
+        if (apply) m?.confirm(); else m?.cancel();
     }
 
     /** Draws the edit mesh's selection again, after it changed. */
@@ -341,6 +392,13 @@ export class ModelViewport {
 
         const onDown = (e: PointerEvent) => {
             c.focus();
+            if (this.modal && (e.button === 0 || e.button === 2)) {
+                // a left click applies the tool, a right click cancels it
+                e.preventDefault();
+                this.endModal(e.button === 0);
+                down = null;
+                return;
+            }
             down = { button: e.button, alt: e.altKey, x: e.offsetX, y: e.offsetY };
             moved = 0;
             boxing = false;
@@ -355,6 +413,13 @@ export class ModelViewport {
             }
         };
         const onMove = (e: PointerEvent) => {
+            this.pointer.x = e.offsetX;
+            this.pointer.y = e.offsetY;
+            this.pointer.over = true;
+            if (this.modal) {
+                this.modal.move(e.offsetX, e.offsetY, e);
+                if (!down) return;
+            }
             if (!down) return;
             moved += Math.abs(e.movementX) + Math.abs(e.movementY);
             const navigating = down.button === 1 || (down.button === 0 && down.alt);
@@ -397,6 +462,15 @@ export class ModelViewport {
             this.tween = null;
             this.view.zoomAt(e.offsetX, e.offsetY, e.deltaY < 0 ? 1.12 : 1 / 1.12);
         };
+        const onModalKey = (e: KeyboardEvent) => {
+            if (!this.modal) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.key === 'Enter') this.endModal(true);
+            else if (e.key === 'Escape') this.endModal(false);
+            else this.modal.key(e);
+        };
+        const onLeave = () => { this.pointer.over = false; };
         const onKeyDown = (e: KeyboardEvent) => {
             if (isTyping(e.target) || !this.looking) return;
             this.held.add(e.code);
@@ -407,6 +481,8 @@ export class ModelViewport {
         const noMenu = (e: Event) => e.preventDefault();
 
         c.addEventListener('pointerdown', onDown);
+        c.addEventListener('pointerleave', onLeave);
+        addEventListener('keydown', onModalKey, { capture: true });
         c.addEventListener('pointermove', onMove);
         c.addEventListener('pointerup', onUp);
         c.addEventListener('pointercancel', onUp);
@@ -417,6 +493,8 @@ export class ModelViewport {
         addEventListener('blur', onBlur);
         this.off.push(() => {
             c.removeEventListener('pointerdown', onDown);
+            c.removeEventListener('pointerleave', onLeave);
+            removeEventListener('keydown', onModalKey, { capture: true });
             c.removeEventListener('pointermove', onMove);
             c.removeEventListener('pointerup', onUp);
             c.removeEventListener('pointercancel', onUp);

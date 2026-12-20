@@ -19,6 +19,7 @@ import { saveFiles } from './save';
 import { MODELER_CSS } from './style';
 import { EditMode } from './edit-mode';
 import type { SelectMode } from './mesh';
+import type { TransformKind } from './transform';
 import { ModelViewport, type Shading, type ViewSide } from './viewport';
 
 /** Options for {@link createModeler}. @category Modeler */
@@ -294,6 +295,31 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     const editNone = () => editMode.change('Select none', (e) => e.clearSelection());
     const editInvert = () => editMode.change('Invert selection', (e) => e.invertSelection());
     const editLinked = () => editMode.change('Select linked', (e) => e.selectLinked());
+    const transform = (kind: TransformKind) => { const why = editMode.transform(kind); if (why) say(why); };
+    const what = (mode: SelectMode, n: number) => plural(n, mode === 'vertex' ? 'vertex' : mode, mode === 'vertex' ? 'vertices' : undefined);
+    const deleteSelected = (mode: SelectMode = editMode.selectMode.get()) => {
+        const edit = editMode.edit;
+        if (!edit) return;
+        const n = edit.selected(mode).size;
+        if (!n) return say(`No ${mode === 'vertex' ? 'vertices' : `${mode}s`} selected`);
+        editMode.modify(`Delete ${what(mode, n)}`, (e) => e.deleteSelected(mode) > 0);
+        say(`Deleted ${what(mode, n)} (Ctrl+Z undoes)`);
+    };
+    const mergeAtCenter = () => {
+        let n = 0;
+        if (!editMode.modify('Merge at center', (e) => (n = e.mergeAtCenter()) > 0)) return say('Select two vertices or more to merge');
+        say(`Merged ${plural(n + 1, 'vertex', 'vertices')} into one`);
+    };
+    const mergeByDistance = () => {
+        let n = 0;
+        editMode.modify('Merge by distance', (e) => (n = e.mergeByDistance(0.0001)) > 0);
+        say(n ? `Merged away ${plural(n, 'vertex', 'vertices')} (closer than 0.1 mm)` : 'No selected vertices closer than 0.1 mm');
+    };
+    const trisToQuads = () => {
+        let n = 0;
+        editMode.modify('Tris to quads', (e) => (n = e.trisToQuads()) > 0);
+        say(n ? `Joined ${plural(n * 2, 'triangle')} into ${plural(n, 'quad')}` : 'No selected triangles to join: select faces, flat pairs across an edge that is not a seam');
+    };
     editMode.onEnter = (mesh) => { if (selection.get().at(-1) !== mesh) selection.set([mesh]); };
     viewport.onEditPick = (element, add) => editMode.click(element, add);
     viewport.onBoxSelect = (rect, how) => editMode.box(rect, how);
@@ -319,6 +345,22 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         'separator',
         { label: 'About…', onSelect: guard(() => alertBox('Core Modeler', `A small model editor, from @n3rdw1z4rd/core.${options.version ? `\n\n${options.version}` : ''}`)) },
     ];
+    const meshMenu = (): MenuEntry[] => {
+        const off = !editing();
+        return [
+            { label: 'Move', shortcut: 'G', onSelect: () => transform('move'), disabled: off },
+            { label: 'Rotate', shortcut: 'R', onSelect: () => transform('rotate'), disabled: off },
+            { label: 'Scale', shortcut: 'S', onSelect: () => transform('scale'), disabled: off },
+            'separator',
+            { label: 'Delete vertices', shortcut: 'X in vertex mode', onSelect: () => deleteSelected('vertex'), disabled: off },
+            { label: 'Delete edges', shortcut: 'X in edge mode', onSelect: () => deleteSelected('edge'), disabled: off },
+            { label: 'Delete faces', shortcut: 'X in face mode', onSelect: () => deleteSelected('face'), disabled: off },
+            'separator',
+            { label: 'Merge at center', shortcut: 'M', onSelect: mergeAtCenter, disabled: off },
+            { label: 'Merge by distance', title: 'Joins selected vertices closer than 0.1 mm', onSelect: mergeByDistance, disabled: off },
+            { label: 'Tris to quads', shortcut: 'Alt+J', title: 'Joins pairs of selected triangles into quads', onSelect: trisToQuads, disabled: off },
+        ];
+    };
     const editMenu = (): MenuEntry[] => [
         { label: editMode.history.undoLabel ? `Undo ${editMode.history.undoLabel}` : 'Undo', shortcut: 'Ctrl+Z', onSelect: undo, disabled: !editMode.history.canUndo.get() },
         { label: editMode.history.redoLabel ? `Redo ${editMode.history.redoLabel}` : 'Redo', shortcut: 'Ctrl+Shift+Z', onSelect: redo, disabled: !editMode.history.canRedo.get() },
@@ -367,6 +409,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             <div className="modeler-toolbar-group">
                 <Menu label="File" items={fileMenu} />
                 <Menu label="Edit" items={editMenu} />
+                <Menu label="Mesh" items={meshMenu} />
                 <Menu label="View" items={viewMenu} />
                 <Menu label="Select" items={selectMenu} />
                 <span className="modeler-title">{title}</span>
@@ -592,7 +635,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             {options.version ? <span className="modeler-status-version" title="Core Modeler version">{options.version}</span> : null}
             <span className="modeler-status-message">{message}</span>
             <span className="modeler-status-hint">{Signal.computed(() => (editMode.mesh.get()
-                ? 'Click selects · drag a box (Shift adds, Ctrl takes away) · 1 2 3 vertex/edge/face · Alt+Z X-ray · Tab object mode'
+                ? 'G R S move/rotate/scale · X deletes · M merges · click/drag selects · 1 2 3 vertex/edge/face · Alt+Z X-ray · Tab object mode'
                 : 'Middle-drag orbit · Shift pans · wheel zooms · Alt+left-drag orbits · Numpad . frames · Tab edits'))}</span>
         </footer>
     ) as HTMLElement;
@@ -651,6 +694,8 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         }),
         offActive,
         editMode.changed.subscribe(refresh),
+        editMode.written.subscribe(bump),
+        editMode.status.subscribe((text) => { if (text) say(text, 0); else if (message.get().startsWith('Move') || message.get().startsWith('Rotate') || message.get().startsWith('Scale')) say(''); }),
         editMode.mesh.subscribe((m) => {
             modeChoice.set(m ? 'edit' : 'object');
             root.classList.toggle('modeler-editing', !!m);
@@ -707,9 +752,10 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     // Blender's keys, where they mean something here
     const cycle: Shading[] = ['material', 'solid', 'wireframe'];
     const onKey = (e: KeyboardEvent) => {
-        if (isTyping(e.target) || document.querySelector('.smoke-sheet-backdrop, dialog[open]') || viewport.flying) return;
+        if (isTyping(e.target) || document.querySelector('.smoke-sheet-backdrop, dialog[open]') || viewport.flying || viewport.modalActive) return;
         const run = (fn: () => unknown) => { e.preventDefault(); guard(fn)(); };
-        const k = e.key.toLowerCase();
+        // letters by the key pressed, not what it types: on a Mac, Alt+A types å
+        const k = /^Key[A-Z]$/.test(e.code) ? e.code.slice(3).toLowerCase() : e.key.toLowerCase();
         if (mod(e) && k === 'o') return run(openAction('open'));
         if (mod(e) && ((k === 'z' && e.shiftKey) || k === 'y')) return run(redo);
         if (mod(e) && k === 'z') return run(undo);
@@ -722,6 +768,10 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             if (mod(e) && k === 'l') return run(editLinked);
             if (!mod(e) && !e.altKey && /^Digit[123]$/.test(e.code)) return run(() => editMode.setSelectMode((['vertex', 'edge', 'face'] as const)[+e.code.slice(5) - 1]));
             if (!mod(e) && k === 'a') return run(e.altKey ? editNone : editAll);
+            if (!mod(e) && !e.altKey && (k === 'g' || k === 'r' || k === 's')) return run(() => transform(k === 'g' ? 'move' : k === 'r' ? 'rotate' : 'scale'));
+            if (!mod(e) && !e.altKey && (k === 'x' || e.key === 'Delete')) return run(() => deleteSelected());
+            if (!mod(e) && !e.altKey && k === 'm') return run(mergeAtCenter);
+            if (!mod(e) && e.altKey && k === 'j') return run(trisToQuads);
             if (!mod(e) && (k === 'h' || e.key === ' ' || e.key === 'Escape')) return;
         }
         if (mod(e) && k === 'i') return run(invert);

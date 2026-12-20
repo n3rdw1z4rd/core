@@ -1,5 +1,5 @@
 import {
-    Box3, BufferGeometry, Color, DoubleSide, Float32BufferAttribute, Group, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial,
+    Box3, BufferAttribute, BufferGeometry, Color, DoubleSide, Float32BufferAttribute, Group, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial,
     MeshDepthMaterial, PerspectiveCamera, Points, Raycaster, Vector2, PointsMaterial, RGBADepthPacking, Vector3, WebGLRenderTarget,
     type Camera, type Intersection, type Material, type OrthographicCamera, type WebGLRenderer,
 } from 'three';
@@ -37,6 +37,7 @@ export class EditView {
     private readonly lines: LineSegments;
     private readonly faces: Mesh;
     private readonly display: Float32Array;
+    private readonly displayAttribute: BufferAttribute;
     private readonly hide = new MeshBasicMaterial({ colorWrite: false, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
     private readonly depth = new MeshDepthMaterial({ depthPacking: RGBADepthPacking, side: DoubleSide });
     private xray = false;
@@ -50,14 +51,16 @@ export class EditView {
         this.display = new Float32Array(n * 3);
         const p = new Vector3();
         for (let v = 0; v < n; v++) {
-            const src = edit.source.vertex[v];
+            const src = edit.source.vertices[v]?.[0];
             if (src !== undefined && mesh.geometry.getAttribute('position')) mesh.getVertexPosition(src, p);
             else p.fromArray(edit.position(v));
             p.toArray(this.display, v * 3);
         }
 
+        // the points and the faces draw from one array of positions; the lines have their own
+        this.displayAttribute = new BufferAttribute(this.display, 3);
         const vertGeometry = new BufferGeometry();
-        vertGeometry.setAttribute('position', new Float32BufferAttribute(this.display, 3));
+        vertGeometry.setAttribute('position', this.displayAttribute);
         vertGeometry.setAttribute('color', new Float32BufferAttribute(new Float32Array(n * 3), 3));
         this.points = new Points(vertGeometry, new PointsMaterial({ size: 6, sizeAttenuation: false, vertexColors: true }));
 
@@ -68,12 +71,12 @@ export class EditView {
             linePos.set(this.display.subarray(b * 3, b * 3 + 3), i * 6 + 3);
         });
         const lineGeometry = new BufferGeometry();
-        lineGeometry.setAttribute('position', new Float32BufferAttribute(linePos, 3));
+        lineGeometry.setAttribute('position', new BufferAttribute(linePos, 3));
         lineGeometry.setAttribute('color', new Float32BufferAttribute(new Float32Array(e * 6), 3));
         this.lines = new LineSegments(lineGeometry, new LineBasicMaterial({ vertexColors: true }));
 
         const faceGeometry = new BufferGeometry();
-        faceGeometry.setAttribute('position', new Float32BufferAttribute(this.display, 3));
+        faceGeometry.setAttribute('position', this.displayAttribute);
         this.faces = new Mesh(faceGeometry, new MeshBasicMaterial({ color: SELECTED, transparent: true, opacity: 0.28, depthWrite: false, side: DoubleSide }));
 
         for (const o of [this.faces, this.lines, this.points]) {
@@ -82,6 +85,31 @@ export class EditView {
             this.group.add(o);
         }
         this.refresh();
+    }
+
+    /**
+     * Shows these vertices where the mesh has them now, after they moved (the mesh's geometry
+     * written, through {@link EditMesh.source}).
+     */
+    updatePositions(verts: Iterable<number>): void {
+        const { edit, mesh } = this;
+        const p = new Vector3();
+        const lines = this.lines.geometry.getAttribute('position') as BufferAttribute;
+        const edges = new Set<number>();
+        for (const v of verts) {
+            const src = edit.source.vertices[v]?.[0];
+            if (src !== undefined) mesh.getVertexPosition(src, p);
+            else p.fromArray(edit.position(v));
+            p.toArray(this.display, v * 3);
+            for (const e of edit.vertEdges[v]) edges.add(e);
+        }
+        for (const e of edges) {
+            const [a, b] = edit.edgeVerts[e];
+            lines.array.set(this.display.subarray(a * 3, a * 3 + 3), e * 6);
+            lines.array.set(this.display.subarray(b * 3, b * 3 + 3), e * 6 + 3);
+        }
+        this.displayAttribute.needsUpdate = true;
+        lines.needsUpdate = true;
     }
 
     /** Draws the selection as the edit mesh has it now (call after changing it). */

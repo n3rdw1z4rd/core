@@ -22,5 +22,6 @@ export * from './edit-view';
 export * from './mesh';
 export * from './model';
 export * from './save';
+export * from './transform';
 export * from './modeler';
 export * from './viewport';

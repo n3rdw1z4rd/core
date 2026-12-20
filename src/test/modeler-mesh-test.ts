@@ -180,4 +180,115 @@ export const modelerMeshTests: TestSuite = {
         assert.ok([...m.selectedVerts].every((v) => m.position(v)[0] < 1), 'only the first box');
         assert.equal(m.selectedFaces.size, 12);
     },
+
+    'edit mesh: tris to quads joins a box back into 6 quads, but not across a UV seam or between materials'() {
+        // a box's sides: two triangles each, a seam and a hard edge between sides
+        const m = EditMesh.fromGeometry(new BoxGeometry(2, 2, 2));
+        m.setMode('face');
+        m.selectAll();
+        assert.equal(m.trisToQuads(), 6);
+        assert.matchObject(m.counts(), { vertices: 8, faces: 6, edges: 12 });
+        assert.ok(m.faceLoops.every((l) => l.length === 4), 'all quads');
+        assert.equal(m.selectedFaces.size, 6);
+        // written out, it's the same box: 12 triangles, each side flat and facing out
+        const back = m.toGeometry();
+        assert.equal(back.index!.count, 36);
+        assert.equal(m.source.triangleFace.length, 12);
+        // only the selected triangles join
+        const n = EditMesh.fromGeometry(new BoxGeometry(2, 2, 2));
+        n.setMode('face');
+        n.select([0, 1]);
+        assert.equal(n.trisToQuads(), 1);
+        assert.equal(n.faceCount, 11);
+    },
+
+    'edit mesh: deleting vertices takes their faces; deleting faces leaves the rest, and loose vertices go'() {
+        const m = EditMesh.fromGeometry(new BoxGeometry(2, 2, 2));
+        const on = range(m.faceCount).filter((f) => m.faceVerts(f).includes(0)).length;
+        m.selectOnly([0]);
+        assert.equal(m.deleteSelected(), on);
+        assert.matchObject(m.counts(), { vertices: 7, faces: 12 - on });
+        assert.equal(m.selectedVerts.size, 0);
+        roundTrip(m.toGeometry(), 'after delete');
+        // a plane of 2 × 1 quads: delete one quad's two triangles, the other quad's 4 vertices stay
+        const p = EditMesh.fromGeometry(new PlaneGeometry(2, 1, 2, 1));
+        assert.equal(p.vertexCount, 6);
+        p.setMode('face');
+        p.select([0, 1]);
+        assert.equal(p.deleteSelected(), 2);
+        assert.matchObject(p.counts(), { vertices: 4, faces: 2, boundaryEdges: 4 });
+        // edges: an edge between two quads takes both
+        const q = EditMesh.fromGeometry(new PlaneGeometry(2, 1, 2, 1));
+        q.setMode('edge');
+        const middle = q.edgeVerts.findIndex(([a, b]) => q.position(a)[0] === 0 && q.position(b)[0] === 0);
+        q.select([middle]);
+        assert.equal(q.deleteSelected(), 2);
+        assert.equal(q.faceCount, 2);
+    },
+
+    'edit mesh: merging at the middle joins vertices and drops the faces it flattens; by distance joins close ones'() {
+        const p = EditMesh.fromGeometry(new PlaneGeometry(2, 1, 2, 1));
+        // the middle edge's two vertices into one: the two triangles on that edge go
+        const mid = range(p.vertexCount).filter((v) => p.position(v)[0] === 0);
+        p.selectOnly(mid);
+        assert.equal(p.mergeAtCenter(), 1);
+        assert.equal(p.vertexCount, 5);
+        assert.equal(p.faceCount, 2);
+        const merged = range(p.vertexCount).find((v) => p.position(v)[0] === 0)!;
+        assert.deepEqual(p.position(merged).map((x) => +x.toFixed(6)), [0, 0, 0]);
+        assert.ok(p.selectedVerts.has(merged), 'the merged vertex stays selected');
+        // two boxes touching at x = 1: by distance joins the 4 touching corners
+        const a = new BoxGeometry(2, 2, 2).toNonIndexed().translate(0, 0, 0);
+        const b = new BoxGeometry(2, 2, 2).toNonIndexed().translate(2, 0, 0);
+        a.deleteAttribute('uv'); a.deleteAttribute('normal'); b.deleteAttribute('uv'); b.deleteAttribute('normal');
+        const two = EditMesh.fromGeometry(mergeGeometries([a, b]));
+        assert.equal(two.vertexCount, 12); // already one where they touch: no data differs
+        const c = new BoxGeometry(2, 2, 2).toNonIndexed().translate(2.00001, 0, 0);
+        c.deleteAttribute('uv'); c.deleteAttribute('normal');
+        const apart = EditMesh.fromGeometry(mergeGeometries([a, c]));
+        assert.equal(apart.vertexCount, 16);
+        apart.selectAll();
+        assert.equal(apart.mergeByDistance(1e-3), 4);
+        assert.equal(apart.vertexCount, 12);
+        assert.equal(apart.faceCount, 24);
+    },
+
+    'edit mesh: moving a vertex works out its normals again, smooth where they were smooth, hard edges kept'() {
+        // a box: hard edges at every corner, so each corner's three sides keep their own normal
+        const m = EditMesh.fromGeometry(new BoxGeometry(2, 2, 2));
+        const v = range(m.vertexCount).find((i) => m.position(i).every((x) => x === 1))!;
+        m.positions[v * 3 + 1] += 1; // up: the top and two sides bend
+        m.recomputeNormals([v]);
+        const o = m.loopLayout.find((l) => l.name === 'normal')!.offset;
+        const normals = new Set(m.vertLoops(v).map((l) => m.loopData[l].slice(o, o + 3).map((x) => x.toFixed(3)).join(',')));
+        assert.equal(normals.size, 3);
+        // the bottom (not touching it) keeps its normal straight down
+        const bottom = range(m.loopCount).filter((l) => m.position(m.loopVert[l]).every((x, k) => k !== 1 || x === -1) && m.faceVerts(m.loopFace[l]).every((w) => m.position(w)[1] === -1));
+        assert.ok(bottom.length === 6 && bottom.every((l) => m.loopData[l][o + 1] === -1), 'the bottom stays down');
+        // a smooth sphere-like fan: one normal at the middle, still one after moving it
+        const plane = new PlaneGeometry(2, 2, 2, 2);
+        const n = EditMesh.fromGeometry(plane);
+        const centre = range(n.vertexCount).find((i) => n.position(i)[0] === 0 && n.position(i)[1] === 0)!;
+        n.positions[centre * 3 + 2] = 0.5;
+        n.recomputeNormals([centre]);
+        const at = new Set(n.vertLoops(centre).map((l) => n.loopData[l].slice(o, o + 3).map((x) => x.toFixed(4)).join(',')));
+        assert.equal(at.size, 1);
+        assert.deepEqual([...at][0].split(',').map(Number), [0, 0, 1]);
+    },
+
+    'edit mesh: clone and copyFrom keep everything, so undo can put it back'() {
+        const m = EditMesh.fromGeometry(new BoxGeometry(2, 2, 2));
+        m.selectOnly([3]);
+        const snap = m.clone();
+        m.deleteSelected();
+        assert.ok(m.vertexCount === 7, 'deleted');
+        m.copyFrom(snap);
+        assert.equal(m.vertexCount, 8);
+        assert.deepEqual([...m.selectedVerts], [3]);
+        assert.equal(m.findEdge(...m.edgeVerts[5]), 5);
+        roundTrip(m.toGeometry(), 'after undo');
+    },
 };
+
+const range = (n: number) => Array.from({ length: n }, (_, i) => i);
+

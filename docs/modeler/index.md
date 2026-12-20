@@ -55,9 +55,22 @@ Tab edits the selected mesh: its vertices, edges and faces are drawn over it, an
 | Frame the selection | numpad `.`, or F |
 | Undo, redo | Ctrl + Z, Ctrl + Shift + Z (or Ctrl + Y) |
 
-Without X-ray, only what you can see is selected: a box around a cube selects its front, not its back. The properties show how many vertices, edges and faces are selected, and whether the mesh is closed. Moving and changing the mesh comes next.
+To change the mesh (also in the **Mesh** menu):
 
-Quads in OBJ and FBX files arrive as two triangles each, so their diagonals show as edges.
+| | |
+|---|---|
+| Move, rotate, scale | G, R, S: then move the pointer, and click or press Enter to apply (Esc or right-click cancels) |
+| … along an axis | X, Y or Z while moving (again to free it); Shift + X, Y or Z: across that axis |
+| … by a number | type it while moving: metres, degrees or a factor (`-` flips it) |
+| … in steps | hold Ctrl: 0.1 m, 5°, 0.1 |
+| Delete | X or Delete: the selected vertices, edges or faces, as the select mode picks (with the faces on them) |
+| Merge at center | M: the selected vertices into one |
+| Merge by distance | Mesh → Merge by distance: selected vertices closer than 0.1 mm |
+| Tris to quads | Alt + J: joins selected triangles in pairs, where the pair is flat and not across a UV seam |
+
+Without X-ray, only what you can see is selected: a box around a cube selects its front, not its back. The properties show how many vertices, edges and faces are selected, and whether the mesh is closed. Each change is one step of undo, and exports have it.
+
+Quads in OBJ and FBX files arrive as two triangles each, so their diagonals show as edges: Alt + J joins them again.
 
 ## Exporting
 
