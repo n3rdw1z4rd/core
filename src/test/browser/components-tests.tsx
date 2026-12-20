@@ -1,7 +1,7 @@
 // smoke-ui components in a real DOM: the default theme, and controls bound to Signals.
 import { assert, type TestSuite } from '../assert';
 import { Signal } from '../../signal';
-import { Checkbox, Panel, Slider, setTheme } from '../../smoke-ui/components';
+import { Checkbox, Panel, Slider, pickFiles, setTheme } from '../../smoke-ui/components';
 
 const rootVar = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name);
 
@@ -41,5 +41,37 @@ export const componentsTests: TestSuite = {
         assert.equal(n.get(), 2);
         assert.equal(on.get(), false);
         panel.remove();
+    },
+
+    async 'components: pickFiles keeps its input in the page until the dialog closes'() {
+        const click = HTMLInputElement.prototype.click;
+        HTMLInputElement.prototype.click = function () {}; // no real dialog in a test
+        try {
+            const inputs = () => [...document.body.querySelectorAll<HTMLInputElement>('input[type=file]')];
+            const before = inputs().length;
+            const picked = pickFiles({ accept: ['.json', 'application/json'], multiple: true });
+            const input = inputs().at(-1)!;
+            assert.equal(inputs().length, before + 1);
+            assert.ok(input.hidden, 'the input is hidden');
+            assert.equal(input.accept, '.json,application/json');
+            assert.ok(input.multiple, 'multiple is passed on');
+            const dt = new DataTransfer();
+            dt.items.add(new File(['{}'], 'a.json', { type: 'application/json' }));
+            input.files = dt.files;
+            input.dispatchEvent(new Event('change'));
+            const files = await picked;
+            assert.deepEqual(files.map((f) => f.name), ['a.json']);
+            assert.equal(inputs().length, before);
+
+            const cancelled = pickFiles();
+            const second = inputs().at(-1)!;
+            assert.equal(second.accept, '');
+            assert.equal(second.multiple, false);
+            second.dispatchEvent(new Event('cancel'));
+            assert.deepEqual(await cancelled, []);
+            assert.equal(inputs().length, before);
+        } finally {
+            HTMLInputElement.prototype.click = click;
+        }
     },
 };

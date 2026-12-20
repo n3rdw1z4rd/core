@@ -2,8 +2,8 @@
  * smoke-ui components (formerly `@n3rdw1z4rd/smoke-ui-components`): themeable controls bound to
  * {@link Signal}s (`Panel`, `Row`, `Slider`, `Checkbox`, `Toggle`, `Choices`, `NumberField`,
  * `SeedField`, `Button`, `Stat`, `Section`, `Vec3Group`, `Tabs`, `visibleWhen`), dialogs (`Sheet`,
- * `ask`, `confirmBox`, `alertBox`), dockable windows (`DockHost`, `Dock`, `DockLayout`) and
- * scroll/drag on number fields (`scrubNumbers`). Every style is a `var(--smoke-*)` token; the
+ * `ask`, `confirmBox`, `alertBox`), a file dialog (`pickFiles`), dockable windows (`DockHost`,
+ * `Dock`, `DockLayout`) and scroll/drag on number fields (`scrubNumbers`). Every style is a `var(--smoke-*)` token; the
  * default theme is applied when the first component renders, and `setTheme()` changes it.
  *
  * To write them as JSX, set up JSX: see `@n3rdw1z4rd/core/smoke-ui`.
@@ -49,3 +49,4 @@ export { Menu, Select, type MenuEntry, type SelectOption } from "./Menu";
 export { SheetGrip, BottomSheet } from "./BottomSheet";
 export { touchMode, Stick, PadButton } from "./touch";
 export { FullscreenButton, PageConsole } from "./Fullscreen";
+export { pickFiles, type PickFilesOptions } from "./files";

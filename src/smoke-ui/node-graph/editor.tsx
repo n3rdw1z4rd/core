@@ -2,6 +2,7 @@ import { Signal } from '../../signal';
 import { addNode } from '../../graph';
 import { GraphCanvas, type CanvasOptions } from './canvas';
 import { openScriptPanel, setScriptAddHandler } from './script-panel';
+import { pickFiles } from '../components/files';
 import {
     boot, edit, exportGraph, importGraph, redo, registry, reset, resumeScripts, scriptsSuspended, scriptsTrusted, selection,
     status, trustScripts, undo,
@@ -58,15 +59,9 @@ export function createGraphEditor(options: GraphEditorOptions = {}): GraphEditor
         });
     });
 
-    const pickImport = () => {
-        const input = document.createElement('input');
-        input.type = 'file';
-        input.accept = '.json,application/json';
-        input.onchange = () => {
-            const f = input.files?.[0];
-            if (f) importGraph(f).then(settle, (err) => status.set(`import failed: ${(err as Error).message}`));
-        };
-        input.click();
+    const pickImport = async () => {
+        const [f] = await pickFiles({ accept: ['.json', 'application/json'] });
+        if (f) importGraph(f).then(settle, (err) => status.set(`import failed: ${(err as Error).message}`));
     };
 
     const brand = options.brand;
