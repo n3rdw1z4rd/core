@@ -72,6 +72,7 @@ export const MODELER_CSS = /* css */ `
     left: 8px; right: 8px; bottom: 8px; height: 26px; display: flex; align-items: center; gap: 12px; padding: 0 10px;
     font-size: var(--smoke-font-size-sm); color: var(--smoke-fg-muted); z-index: 2;
 }
+.modeler-status-version { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .modeler-status-message { flex: 1; min-width: 0; color: var(--smoke-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .modeler-status-hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .modeler-empty {

@@ -168,5 +168,25 @@ export const modelerBrowserTests: TestSuite = {
             done();
         }
     },
+
+    'modeler: the version is at the left of the status bar'() {
+        const host = document.createElement('div');
+        document.body.append(host);
+        const modeler = createModeler(host, { version: '9.9.9 · abc1234' });
+        modeler.viewport.stop();
+        try {
+            const first = host.querySelector('.modeler-status')!.firstElementChild!;
+            assert.equal(first.textContent, '9.9.9 · abc1234');
+        } finally {
+            modeler.dispose();
+            host.remove();
+        }
+        const { host: plain, done } = mount();
+        try {
+            assert.equal(plain.querySelector('.modeler-status-version'), null);
+        } finally {
+            done();
+        }
+    },
 };
 

@@ -21,7 +21,7 @@ import { ModelViewport, type Shading, type ViewSide } from './viewport';
 
 /** Options for {@link createModeler}. @category Modeler */
 export interface ModelerOptions {
-    /** shown in the About box, e.g. the app's version */
+    /** shown at the left of the status bar and in the About box, e.g. the app's version */
     version?: string;
 }
 
@@ -489,6 +489,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
 
     const status = (
         <footer className="modeler-status" role="status">
+            {options.version ? <span className="modeler-status-version" title="Core Modeler version">{options.version}</span> : null}
             <span className="modeler-status-message">{message}</span>
             <span className="modeler-status-hint">Middle-drag orbit · Shift pans · wheel zooms · Alt+left-drag orbits · Numpad . frames</span>
         </footer>
