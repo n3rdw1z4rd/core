@@ -288,7 +288,62 @@ export const modelerMeshTests: TestSuite = {
         assert.equal(m.findEdge(...m.edgeVerts[5]), 5);
         roundTrip(m.toGeometry(), 'after undo');
     },
+
+    'edit mesh: extruding a face copies it off with a wall of 4 quads; the copy is selected, and closed'() {
+        const m = EditMesh.fromGeometry(new BoxGeometry(2, 2, 2));
+        m.setMode('face');
+        m.selectAll();
+        m.trisToQuads();
+        // the top
+        const top = range(m.faceCount).find((f) => m.faceVerts(f).every((v) => m.position(v)[1] === 1))!;
+        m.selectOnly([top]);
+        const out = m.extrudeFaces()!;
+        assert.equal(out.verts.length, 4);
+        assert.deepEqual(out.normal.map((x) => +x.toFixed(6)), [0, 1, 0]);
+        assert.matchObject(m.counts(), { vertices: 12, faces: 10, boundaryEdges: 0, nonManifoldEdges: 0 });
+        assert.equal(m.selectedFaces.size, 1);
+        // moved up, worked out: the walls face out, flat
+        for (const v of out.verts) m.positions[v * 3 + 1] += 1;
+        m.recomputeNormals(out.verts);
+        const o = m.loopLayout.find((l) => l.name === 'normal')!.offset;
+        const walls = range(m.faceCount).filter((f) => m.faceVerts(f).some((v) => m.position(v)[1] === 2) && m.faceVerts(f).some((v) => m.position(v)[1] === 1));
+        assert.equal(walls.length, 4);
+        for (const f of walls) {
+            const n = m.faceNormal(f);
+            assert.ok(Math.abs(n[1]) < 1e-9, 'a wall is upright');
+            assert.ok(m.faceLoops[f].every((l) => [0, 1, 2].every((k) => Math.abs(m.loopData[l][o + k] - n[k]) < 1e-6)), 'its corners have its normal');
+            // facing out: away from the middle
+            const c = m.faceCenter(f);
+            assert.ok(n[0] * c[0] + n[2] * c[2] > 0, 'a wall faces out');
+        }
+        roundTrip(m.toGeometry(), 'after extrude');
+    },
+
+    'edit mesh: extruding an open edge makes a quad facing the same way; inset makes a rim, the region selected inside it'() {
+        const p = EditMesh.fromGeometry(new PlaneGeometry(2, 2, 1, 1));
+        p.setMode('edge');
+        const right = p.edgeVerts.findIndex(([a, b]) => p.position(a)[0] === 1 && p.position(b)[0] === 1);
+        p.select([right]);
+        const out = p.extrudeEdges()!;
+        assert.equal(out.verts.length, 2);
+        assert.matchObject(p.counts(), { vertices: 6, faces: 3, nonManifoldEdges: 0 });
+        for (const v of out.verts) p.positions[v * 3] += 1;
+        const strip = range(p.faceCount).find((f) => p.faceVerts(f).some((v) => p.position(v)[0] === 2))!;
+        assert.ok(p.faceNormal(strip)[2] > 0.99, 'facing +Z, as the plane');
+        assert.equal(p.selectedEdges.size, 1);
+        // inset the plane's quad by 0.25: an inner quad of 1.5, and 4 rim quads
+        const q = EditMesh.fromGeometry(new PlaneGeometry(2, 2, 1, 1));
+        q.setMode('face');
+        q.selectAll();
+        q.trisToQuads();
+        const inset = q.insetFaces()!;
+        assert.equal(inset.verts.length, 4);
+        inset.verts.forEach((v, i) => { for (let k = 0; k < 3; k++) q.positions[v * 3 + k] = inset.from[i][k] + inset.dirs[i][k] * 0.25; });
+        assert.deepEqual(inset.verts.map((v) => q.position(v).map((x) => +Math.abs(x).toFixed(6)).join()).sort(), ['0.75,0.75,0', '0.75,0.75,0', '0.75,0.75,0', '0.75,0.75,0']);
+        assert.matchObject(q.counts(), { vertices: 8, faces: 5, boundaryEdges: 4 });
+        assert.equal(q.selectedFaces.size, 1);
+        assert.ok(q.faceVerts([...q.selectedFaces][0]).every((v) => inset.verts.includes(v)), 'the inner face is selected');
+    },
 };
 
 const range = (n: number) => Array.from({ length: n }, (_, i) => i);
-

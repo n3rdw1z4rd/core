@@ -444,6 +444,50 @@ export const modelerBrowserTests: TestSuite = {
             done();
         }
     },
+
+    async 'modeler: E extrudes the top along its normal (typed), Esc takes the whole extrude back; I insets, one undo step each'() {
+        const { modeler, mesh, done } = await cube();
+        try {
+            key('Tab');
+            const edit = modeler.edit.edit!;
+            key('3', 'Digit3');
+            key('a');
+            key('j', 'KeyJ', { altKey: true });
+            const top = range(edit.faceCount).find((f) => edit.faceVerts(f).every((v) => edit.position(v)[1] === 2))!;
+            edit.selectOnly([top]);
+            // E, 1, Enter: a metre up, along the top's normal
+            key('e');
+            assert.equal(modeler.viewport.modalActive, true);
+            assert.equal(edit.faceCount, 10);
+            key('1', 'Digit1');
+            key('Enter', 'Enter');
+            assert.matchObject(edit.counts(), { vertices: 12, faces: 10, boundaryEdges: 0 });
+            assert.deepEqual(range(edit.vertexCount).map((v) => edit.position(v)[1]).filter((y) => y === 3).length, 4);
+            assert.equal(modeler.edit.history.undoLabel, 'Extrude');
+            assert.equal(mesh.geometry.index!.count, 10 * 6);
+            assert.ok(!modeler.root.querySelector('.modeler-status-message')!.textContent!.includes('Extrude'), 'the tool text goes when it ends');
+            // E then Esc: nothing changes, not even the extra faces
+            key('e');
+            key('Escape', 'Escape');
+            assert.equal(edit.faceCount, 10);
+            assert.equal(modeler.edit.history.undoLabel, 'Extrude');
+            // I, 0.25: a rim of 4 quads inside the new top
+            key('i');
+            for (const d of '0.25') key(d, d === '.' ? 'Period' : `Digit${d}`);
+            key('Enter', 'Enter');
+            assert.equal(edit.faceCount, 14);
+            const inner = [...edit.selectedFaces];
+            assert.equal(inner.length, 1);
+            assert.deepEqual(edit.faceVerts(inner[0]).map((v) => edit.position(v).map((x) => +Math.abs(x).toFixed(6)).join()), ['0.75,3,0.75', '0.75,3,0.75', '0.75,3,0.75', '0.75,3,0.75']);
+            assert.equal(modeler.edit.history.undoLabel, 'Inset');
+            key('z', 'KeyZ', { ctrlKey: true });
+            assert.equal(edit.faceCount, 10);
+            key('z', 'KeyZ', { ctrlKey: true });
+            assert.equal(edit.faceCount, 6);
+        } finally {
+            done();
+        }
+    },
 };
 
 const range = (n: number) => Array.from({ length: n }, (_, i) => i);
