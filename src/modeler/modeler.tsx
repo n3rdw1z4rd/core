@@ -298,6 +298,13 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     const transform = (kind: TransformKind) => { const why = editMode.transform(kind); if (why) say(why); };
     const extrude = () => { const why = editMode.extrude(); if (why) say(why); };
     const inset = () => { const why = editMode.inset(); if (why) say(why); };
+    const bevel = () => { const why = editMode.bevel(); if (why) say(why); };
+    const loopCut = () => { const why = editMode.loopCut(); if (why) say(why); };
+    const fill = () => {
+        let result: number | string = '';
+        editMode.modify('Fill', (e) => typeof (result = e.fill()) === 'number');
+        say(typeof result === 'string' ? result : 'Filled (Ctrl+Z undoes)');
+    };
     const what = (mode: SelectMode, n: number) => plural(n, mode === 'vertex' ? 'vertex' : mode, mode === 'vertex' ? 'vertices' : undefined);
     const deleteSelected = (mode: SelectMode = editMode.selectMode.get()) => {
         const edit = editMode.edit;
@@ -356,6 +363,9 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             'separator',
             { label: 'Extrude', shortcut: 'E', title: 'The selected faces (along their normal), or else the selected edges', onSelect: extrude, disabled: off },
             { label: 'Inset faces', shortcut: 'I', title: 'A rim inside the selected faces', onSelect: inset, disabled: off },
+            { label: 'Bevel edges', shortcut: 'Ctrl+B', title: 'A strip of face along each selected edge', onSelect: bevel, disabled: off },
+            { label: 'Loop cut', shortcut: 'Ctrl+R', title: 'Cuts a ring of quads: point at an edge across it', onSelect: loopCut, disabled: off },
+            { label: 'Fill', shortcut: 'F', title: 'A face across selected open edges round a hole, or through 3 or 4 vertices', onSelect: fill, disabled: off },
             'separator',
             { label: 'Delete vertices', shortcut: 'X in vertex mode', onSelect: () => deleteSelected('vertex'), disabled: off },
             { label: 'Delete edges', shortcut: 'X in edge mode', onSelect: () => deleteSelected('edge'), disabled: off },
@@ -640,7 +650,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             {options.version ? <span className="modeler-status-version" title="Core Modeler version">{options.version}</span> : null}
             <span className="modeler-status-message">{message}</span>
             <span className="modeler-status-hint">{Signal.computed(() => (editMode.mesh.get()
-                ? 'G R S move/rotate/scale · E extrudes · I insets · X deletes · M merges · click/drag selects · 1 2 3 vertex/edge/face · Alt+Z X-ray · Tab object mode'
+                ? 'G R S move/rotate/scale · E extrude · I inset · Ctrl+B bevel · Ctrl+R loop cut · F fill · X delete · M merge · click/drag selects · 1 2 3 vertex/edge/face · Alt+Z X-ray · Tab object mode'
                 : 'Middle-drag orbit · Shift pans · wheel zooms · Alt+left-drag orbits · Numpad . frames · Tab edits'))}</span>
         </footer>
     ) as HTMLElement;
@@ -774,6 +784,9 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         if (e.key === 'Tab' && inView && !mod(e) && !e.altKey) return run(toggleEdit);
         if (k === 'z' && e.altKey && !mod(e)) return run(() => viewport.xray.set(!viewport.xray.get()));
         if (editing()) {
+            if (mod(e) && !e.shiftKey && k === 'r') return run(loopCut);
+            if (mod(e) && !e.shiftKey && k === 'b') return run(bevel);
+            if (!mod(e) && !e.altKey && k === 'f') return run(fill);
             if (mod(e) && k === 'i') return run(editInvert);
             if (mod(e) && k === 'l') return run(editLinked);
             if (!mod(e) && !e.altKey && /^Digit[123]$/.test(e.code)) return run(() => editMode.setSelectMode((['vertex', 'edge', 'face'] as const)[+e.code.slice(5) - 1]));

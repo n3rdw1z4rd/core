@@ -10,7 +10,7 @@ app.
 
 This is the plan agreed before any code. Change this file when a decision changes.
 
-**Status:** milestones 1 (import, view and export) and 2 (the editable mesh, and edit mode's selection) are built. Milestone 3 is under way: move, rotate and scale, delete, merge, tris to quads, extrude and inset are built.
+**Status:** milestones 1 (import, view and export) and 2 (the editable mesh, and edit mode's selection) are built. Milestone 3 is under way: move, rotate and scale, delete, merge, tris to quads, extrude, inset, loop cut, bevel and fill are built.
 
 ## Ground rules
 
@@ -140,7 +140,20 @@ Milestone 3 comes in parts, one PR each:
    quads of one width all round. New faces' normals are worked out flat once they have a
    shape. Cancelling either takes the whole step back, unlike Blender, which leaves the
    extruded copy in place.
-3. **Loop cut, bevel and fill** (Ctrl+R, Ctrl+B, F).
+3. **Loop cut, bevel and fill (built):**
+   - **Loop cut** (Ctrl+R) previews the ring of quads across the edge under the pointer; the
+     wheel or a typed number sets the cuts. Faces where the ring ends get the new vertices in
+     their edge, so nothing opens. There's no edge slide after the cut yet (Blender's second
+     step); G moves the new loop.
+   - **Bevel** (Ctrl+B) is one segment: a strip along each edge, a face at a corner where
+     three or more bevelled edges meet or a strip ends among more than three faces, and a
+     strip's end runs through the vertex where the edges carry straight on. It stops at the
+     width where a new vertex would pass the middle of its edge. It needs edges between two
+     faces, ending at vertices with one fan of faces round them (not on an open edge). More
+     segments (rounded bevels) come later.
+   - **Fill** (F) makes a face across selected open edges going once round a hole, or through
+     3 or 4 selected vertices, facing the way of the faces around it. F frames in object mode
+     only; numpad . frames in both.
 4. **Normals and smoothing:** shade smooth and flat, recalculate outside, flip.
 5. **Primitives and the mirror modifier**, and transforming objects in object mode.
 

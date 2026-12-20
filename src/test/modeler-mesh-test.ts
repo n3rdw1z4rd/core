@@ -344,6 +344,111 @@ export const modelerMeshTests: TestSuite = {
         assert.equal(q.selectedFaces.size, 1);
         assert.ok(q.faceVerts([...q.selectedFaces][0]).every((v) => inset.verts.includes(v)), 'the inner face is selected');
     },
+
+    'edit mesh: loop cut goes round a box ring (1 or 2 cuts), and puts its points into a triangle where a ring ends'() {
+        const box = () => { const m = EditMesh.fromGeometry(new BoxGeometry(2, 2, 2)); m.setMode('face'); m.selectAll(); m.trisToQuads(); m.setMode('edge'); m.clearSelection(); return m; };
+        const m = box();
+        const upright = m.edgeVerts.findIndex(([a, b]) => m.position(a)[0] === m.position(b)[0] && m.position(a)[2] === m.position(b)[2]);
+        const ring = m.edgeRing(upright);
+        assert.equal(ring.closed, true);
+        assert.equal(ring.edges.length, 4);
+        const made = m.loopCut(upright, 1);
+        assert.equal(made.length, 4);
+        assert.matchObject(m.counts(), { vertices: 12, faces: 10, boundaryEdges: 0, nonManifoldEdges: 0 });
+        assert.ok(made.every((v) => Math.abs(m.position(v)[1]) < 1e-9), 'the cut is half way up');
+        assert.equal(m.selectedEdges.size, 4);
+        const two = box();
+        two.loopCut(upright, 2);
+        assert.matchObject(two.counts(), { vertices: 16, faces: 14, boundaryEdges: 0 });
+        // a plane: a quad, then two triangles; a ring from the quad's left edge stops at the triangles
+        const p = EditMesh.fromGeometry(new PlaneGeometry(2, 1, 2, 1));
+        p.setMode('face');
+        p.select([0, 1]);
+        p.trisToQuads();
+        const left = p.edgeVerts.findIndex(([a, b]) => p.position(a)[0] === -1 && p.position(b)[0] === -1);
+        const cut = p.loopCut(left, 1);
+        assert.equal(cut.length, 2);
+        // the left edge is on the ring too: cut, so the outline has 7 edges now
+        assert.matchObject(p.counts(), { vertices: 8, boundaryEdges: 7, nonManifoldEdges: 0 });
+        roundTrip(p.toGeometry(), 'after loop cut');
+    },
+
+    'edit mesh: bevelling one, two or all the edges of a box keeps it closed, with every face facing out'() {
+        const box = (segments = 1) => { const m = EditMesh.fromGeometry(new BoxGeometry(2, 2, 2, segments, segments, segments)); m.setMode('face'); m.selectAll(); m.trisToQuads(); m.setMode('edge'); m.clearSelection(); return m; };
+        const outward = (m: EditMesh) => range(m.faceCount).every((f) => { const n = m.faceNormal(f), c = m.faceCenter(f); return n[0] * c[0] + n[1] * c[1] + n[2] * c[2] > 0; });
+        const widen = (m: EditMesh, r: { verts: number[]; from: number[][]; dirs: number[][] }, w: number) =>
+            r.verts.forEach((v, i) => { for (let k = 0; k < 3; k++) m.positions[v * 3 + k] = r.from[i][k] + r.dirs[i][k] * w; });
+        const isTop = (m: EditMesh, e: number) => m.edgeVerts[e].every((v) => m.position(v)[1] === 1);
+        // one edge: its strip, and the end faces become five-sided
+        const one = box();
+        const e = one.edgeVerts.findIndex(([a, b]) => one.position(a)[1] === 1 && one.position(b)[1] === 1 && one.position(a)[2] === 1 && one.position(b)[2] === 1);
+        one.select([e]);
+        const r1 = one.bevelEdges();
+        assert.ok(typeof r1 !== 'string', String(r1));
+        if (typeof r1 === 'string') return;
+        assert.equal(r1.verts.length, 4);
+        assert.ok(Math.abs(r1.max - 1) < 1e-9, 'up to half the next edges');
+        widen(one, r1, 0.2);
+        assert.matchObject(one.counts(), { vertices: 10, faces: 7, boundaryEdges: 0, nonManifoldEdges: 0 });
+        assert.equal(one.faceLoops.filter((l) => l.length === 5).length, 2);
+        assert.ok(outward(one), 'facing out');
+        assert.equal(one.selectedEdges.size, 4); // the strip's
+        // two edges at a corner
+        const two = box();
+        two.select(range(two.edgeCount).filter((x) => isTop(two, x) && two.edgeVerts[x].some((v) => two.position(v).join() === '1,1,1')));
+        const r2 = two.bevelEdges();
+        if (typeof r2 === 'string') return assert.ok(false, r2);
+        widen(two, r2, 0.2);
+        assert.matchObject(two.counts(), { faces: 8, boundaryEdges: 0, nonManifoldEdges: 0 });
+        assert.ok(outward(two), 'facing out');
+        // all twelve: a strip each, a triangle at each corner
+        const all = box();
+        all.selectAll();
+        const r3 = all.bevelEdges();
+        if (typeof r3 === 'string') return assert.ok(false, r3);
+        widen(all, r3, 0.2);
+        assert.matchObject(all.counts(), { vertices: 24, faces: 26, boundaryEdges: 0, nonManifoldEdges: 0 });
+        assert.equal(all.faceLoops.filter((l) => l.length === 3).length, 8);
+        assert.ok(outward(all), 'facing out');
+        roundTrip(all.toGeometry(), 'after bevel');
+        // an edge ending where four faces meet (a box cut in two each way): a corner face fills the end
+        const grid = box(2);
+        const mid = grid.edgeVerts.findIndex(([a, b]) => [a, b].every((v) => grid.position(v)[1] === 1 && grid.position(v)[2] === 0) && [a, b].some((v) => grid.position(v)[0] === 0));
+        grid.select([mid]);
+        const r4 = grid.bevelEdges();
+        if (typeof r4 === 'string') return assert.ok(false, r4);
+        widen(grid, r4, 0.2);
+        assert.matchObject(grid.counts(), { boundaryEdges: 0, nonManifoldEdges: 0 });
+        assert.ok(outward(grid), 'facing out');
+    },
+
+    'edit mesh: fill closes a hole across its open edges, facing out; and makes a face through 3 vertices'() {
+        const m = EditMesh.fromGeometry(new BoxGeometry(2, 2, 2));
+        m.setMode('face');
+        m.selectAll();
+        m.trisToQuads();
+        const top = range(m.faceCount).find((f) => m.faceVerts(f).every((v) => m.position(v)[1] === 1))!;
+        m.selectOnly([top]);
+        m.deleteSelected();
+        assert.equal(m.counts().boundaryEdges, 4);
+        m.setMode('edge');
+        m.selectOnly(range(m.edgeCount).filter((e) => m.edgeLoops[e].length === 1));
+        const f = m.fill();
+        assert.ok(typeof f === 'number', String(f));
+        assert.matchObject(m.counts(), { faces: 6, boundaryEdges: 0 });
+        assert.ok(m.faceNormal(f as number)[1] > 0.99, 'facing up, out of the box');
+        assert.equal(m.fill(), 'There is a face there already');
+        // three vertices: one triangle there, a vertex beside it
+        const p = new EditMesh();
+        for (const [x, y] of [[0, 0], [1, 0], [1, 1], [0, 1]]) p.addVertex(x, y, 0);
+        p.addFace([0, 1, 2]);
+        p.selectOnly([0, 2, 3]);
+        const t = p.fill();
+        assert.ok(typeof t === 'number', String(t));
+        assert.equal(p.faceCount, 2);
+        assert.ok(p.faceNormal(t as number)[2] > 0.99, 'facing as the triangle beside it');
+        assert.equal(p.fill(), 'There is a face there already');
+    },
 };
 
 const range = (n: number) => Array.from({ length: n }, (_, i) => i);
