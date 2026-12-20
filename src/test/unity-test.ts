@@ -1,8 +1,8 @@
 import { Euler, Matrix4, Mesh, MeshStandardMaterial, Quaternion, Vector3 } from 'three';
 import { assert, type TestSuite } from './assert';
 import {
-    defineBuiltins, fbxUnitScale, importUnity, materialAsset, modelError, modelOf, parseUnityYaml, readUnityPackage, Runtime,
-    unityContents, unityMaterial, unityModelNames, unityModelScale, type MaterialDoc,
+    colliderFrame, colliderSize, defineBuiltins, fbxUnitScale, importUnity, materialAsset, modelError, modelOf, parseUnityYaml, readUnityPackage, Runtime,
+    unityContents, unityMaterial, unityModelNames, unityModelScale, type ColliderComponent, type MaterialDoc,
 } from '../engine';
 import { GUIDS, MATERIAL, PREFAB, fbxInCm, unityPackageBytes } from './unity-fixture';
 import { triangleFbx } from './gltf-fixture';
@@ -137,7 +137,7 @@ Material:
             'assets/PolygonTest/Models/SM_Prop_Crate_01.fbx',
             'assets/PolygonTest/Textures/Atlas_01.tga',
         ]);
-        assert.deepEqual(result.notes, ['BoxCollider components skipped (1)']);
+        assert.deepEqual(result.notes, []);
         const [prefab] = result.prefabs;
         assert.equal(prefab.name, 'SM_Prop_Crate_01');
         const [root, mesh, child] = prefab.entities;
@@ -153,6 +153,8 @@ Material:
         assert.equal(child.parent, root.uuid);
         assert.deepEqual(child.position, [1, 2, -3]);
         assert.equal(child.visible, false);
+        // its BoxCollider (it has no mesh, so in its own frame)
+        assert.deepEqual(child.components.Collider, { shape: 'box', size: { x: 1, y: 1, z: 1 }, center: { x: 0, y: 0, z: -0 }, sensor: false });
         assert.equal(mesh.name, 'SM_Prop_Crate_01 (mesh)');
         assert.equal(mesh.parent, root.uuid);
         assert.ok(close(mesh.rotation[1], Math.PI));
@@ -195,6 +197,89 @@ Material:
         assert.equal(mat, materialAsset(rt, 'assets/PolygonTest/Materials/Atlas_Mat.material.json'));
         assert.equal(mat.alphaTest, 0.4);
         rt.dispose();
+    },
+
+    async 'unity package: colliders and a Rigidbody, where Unity has them, folded mesh or not'() {
+        // the crate's root gets a Rigidbody, a box collider (off centre), a trigger sphere and a
+        // convex mesh collider
+        const physicsYaml = (text: string) => text
+            .replace("  - component: {fileID: 2300010000000001}\n", "  - component: {fileID: 2300010000000001}\n  - component: {fileID: 5400010000000001}\n  - component: {fileID: 6500010000000001}\n  - component: {fileID: 13500010000000001}\n  - component: {fileID: 6400010000000001}\n")
+            + `--- !u!54 &5400010000000001
+Rigidbody:
+  m_GameObject: {fileID: 1000010000000001}
+  serializedVersion: 2
+  m_Mass: 12
+  m_Drag: 0.5
+  m_AngularDrag: 0.1
+  m_UseGravity: 1
+  m_IsKinematic: 0
+  m_Constraints: 80
+  m_CollisionDetection: 1
+--- !u!65 &6500010000000001
+BoxCollider:
+  m_GameObject: {fileID: 1000010000000001}
+  m_IsTrigger: 0
+  m_Enabled: 1
+  serializedVersion: 2
+  m_Size: {x: 2, y: 3, z: 4}
+  m_Center: {x: 0.5, y: 1, z: 2}
+--- !u!135 &13500010000000001
+SphereCollider:
+  m_GameObject: {fileID: 1000010000000001}
+  m_IsTrigger: 1
+  m_Enabled: 1
+  m_Radius: 1.5
+  m_Center: {x: 0, y: 0, z: 0}
+--- !u!64 &6400010000000001
+MeshCollider:
+  m_GameObject: {fileID: 1000010000000001}
+  m_IsTrigger: 0
+  m_Enabled: 1
+  m_Convex: 1
+  m_Mesh: {fileID: 4300000, guid: ${GUIDS.model}, type: 3}
+`;
+        const load = async (leaf: boolean) => {
+            const pkg = await readUnityPackage(await unityPackageBytes());
+            const prefab = pkg.get(GUIDS.prefab)!;
+            let text = physicsYaml(new TextDecoder().decode(prefab.bytes!));
+            if (leaf) text = text.replace('  m_Children:\n  - {fileID: 4000010000000002}\n', '  m_Children: []\n');
+            prefab.bytes = new TextEncoder().encode(text);
+            return importUnity(pkg, { prefabs: [prefab.path] });
+        };
+        for (const leaf of [false, true]) {
+            const result = await load(leaf);
+            assert.deepEqual(result.notes, []);
+            const entities = result.prefabs[0].entities;
+            const root = entities[0];
+            assert.deepEqual(root.components.RigidBody, {
+                type: 'dynamic', mass: 12, linearDamping: 0.5, angularDamping: 0.1, gravityScale: 1,
+                lockRotationX: true, lockRotationY: false, lockRotationZ: true, ccd: true,
+            });
+            assert.equal(entities.filter((e) => (e.components.Collider as any)?.shape === 'hull').length, 1);
+
+            // in a runtime: the box's world centre and size are Unity's (Z mirrored). A prefab's root
+            // comes in at the origin, turned -90° around X and scaled by 2, so Unity puts the centre
+            // (0.5, 1, 2) at (1, 4, -2): (1, 4, 2) here
+            const rt = new Runtime();
+            defineBuiltins(rt);
+            const made: any[] = [];
+            for (const top of rt.world.instantiate(entities)) top.traverse((o) => o.userData.components && made.push(o));
+            rt.world.root.updateMatrixWorld(true);
+            const boxes = made.filter((e) => (e.userData.components.Collider as any)?.shape === 'box' && e.name !== 'Collider');
+            assert.equal(boxes.length, 1);
+            const c = boxes[0].userData.components.Collider as unknown as ColliderComponent;
+            const frame = colliderFrame(boxes[0], c);
+            const dims = colliderSize(c, frame.scale)!;
+            assert.ok(frame.position.distanceTo(new Vector3(1, 4, 2)) < 1e-6, `${leaf ? 'folded' : 'unfolded'}: centre ${frame.position.toArray()}`);
+            assert.ok(dims.size.distanceTo(new Vector3(4, 6, 8)) < 1e-6, `size ${dims.size.toArray()}`);
+            const sphere = made.find((e) => (e.userData.components.Collider as any)?.shape === 'sphere')!;
+            const sc = sphere.userData.components.Collider as unknown as ColliderComponent;
+            assert.ok(sc.sensor, 'a trigger is a sensor');
+            assert.ok(Math.abs(colliderSize(sc, colliderFrame(sphere, sc).scale)!.radius - 3) < 1e-6, 'radius 1.5, scaled by 2');
+            // the extra colliders are children named after their GameObject
+            assert.ok(made.some((e) => / \(collider \d\)$/.test(e.name)), made.map((e) => e.name).join());
+            rt.dispose();
+        }
     },
 
     async 'unity package: models on their own, and what can\'t be imported yet is noted'() {

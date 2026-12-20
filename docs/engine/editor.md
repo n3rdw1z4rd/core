@@ -26,7 +26,7 @@ npm run editor:desktop    # the desktop app, staged -> apps/editor/desktop/stage
 
 ## Edit and play
 
-While you edit, the game keeps running underneath: every component animates, unless you untick **Animate** on it in the inspector (do that for player control, AI and anything else that shouldn't act while you edit; see [the engine](/engine/)). **Play** (Ctrl+Enter) runs everything, starting each component afresh, and looks through the scene's camera. Physics only runs in play: a `RigidBody` stays where you put it while you edit, and falls when you press Play.
+While you edit, the game keeps running underneath: every component animates, unless you untick **Animate** on it in the inspector (do that for player control, AI and anything else that shouldn't act while you edit; see [the engine](/engine/)). **Play** (Ctrl+Enter) runs everything, starting each component afresh, and looks through the scene's camera. Physics only runs in play: a `RigidBody` stays where you put it while you edit, and falls when you press Play. Colliders are drawn as outlines, green, or yellow for sensors (**Show colliders** in Settings turns them off).
 
 **Stop** puts the game back as it was when you pressed Play, then makes again the edits you made while playing. So you can tune a value while the game runs and keep it; the project shows as unsaved (a • after its name).
 
@@ -78,7 +78,7 @@ Esc closes the script editor.
 - **Adding nodes:** double-click or right-click empty space, or press <kbd>A</kbd> while the graph has the focus. Drag from a pin to wire it. A node switched off (its power button, or <kbd>M</kbd>) is left out of the code.
 - **Keys:** the graph's own (Delete, undo, <kbd>F</kbd> to frame it) work while you're in it; elsewhere the editor's shortcuts work as usual.
 - **Kept graph:** a script made in the graph keeps its graph in a comment at its end (the code view doesn't show it), so switching back finds the nodes where you left them.
-- **Code by hand:** code written or edited by hand opens as a graph if the graph can show it: fields, the entity's position, rotation and scale, time, input, maths and `if`. If it uses more (a loop, a helper function, another hook such as `start`), the editor says what it can't show and keeps the code; if the script had a kept graph, you can go back to it instead, losing the code's changes since then.
+- **Code by hand:** code written or edited by hand opens as a graph if the graph can show it: fields, the entity's position, rotation and scale, time, input, maths, `if`, and physics (velocity, rays, touching, kicks). If it uses more (a loop, a helper function, another hook such as `start`), the editor says what it can't show and keeps the code; if the script had a kept graph, you can go back to it instead, losing the code's changes since then.
 
 The starter components (Spin, and **New component…**) are written so they open as graphs. Built-in components (Mesh, Light, Camera, Model, Audio) are part of the engine, not scripts, so they open in neither view.
 
@@ -100,7 +100,7 @@ Sounds only play in play mode, so the editor is quiet while you work.
 **Project → Assets → Import Unity package…**, or drop a `.unitypackage` on the editor, imports prefabs and models from one, such as an asset pack from the Unity Asset Store:
 
 - **Choosing:** a window lists the package's prefabs and models, with a search. Tick what you want: the textures and materials they use come with them, under the same folders as in Unity.
-- **Prefabs** become the project's prefabs, with Unity's objects as entities and their meshes as `Model` components. Things it can't bring across (colliders, lights, scripts, custom shaders) are listed after the import. One prefab imported is placed in the scene; more are in **Add → Prefab**.
+- **Prefabs** become the project's prefabs, with Unity's objects as entities and their meshes as `Model` components. Rigidbodies and colliders come across as `RigidBody` and `Collider`. Things it can't bring across (lights, scripts, custom shaders) are listed after the import. One prefab imported is placed in the scene; more are in **Add → Prefab**.
 - **Not yet:** nested prefabs and variants from Unity 2018.3 and later, scenes and animations.
 
 ## Prefabs
@@ -134,7 +134,7 @@ physics.js   Rapier, prebuilt: only in games with physics
 
 **Settings** (Ctrl+, or ⚙) has five tabs:
 
-- **Editor:** fly speed, look sensitivity, invert look, the grid, and clearing the Recent list. These are the editor's own, kept on this computer.
+- **Editor:** fly speed, look sensitivity, invert look, the grid, collider outlines, and clearing the Recent list. These are the editor's own, kept on this computer.
 - **Project:** the project's name and the scene it starts in.
 - **Rendering:** background colour, fog, shadows, and the highest pixel ratio the game draws at.
 - **Physics:** gravity, in metres per second² on each axis (default 9.81 down).

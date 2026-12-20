@@ -41,6 +41,87 @@ export interface FrameContext {
      * `new ctx.three.Vector3(0, 1, 0)`.
      */
     three: ScriptMath;
+    /** physics: raycasts, forces, velocities (see {@link ScriptPhysics}); null without it */
+    physics: ScriptPhysics | null;
+}
+
+/** A vector a physics call takes: a `Vector3`, or anything with x, y and z. @category Physics */
+export interface VectorLike {
+    x: number;
+    y: number;
+    z: number;
+}
+
+/**
+ * What a raycast hit.
+ *
+ * @category Physics
+ */
+export interface RaycastHit {
+    /** the body's entity, or the collider's own entity if it has no body */
+    entity: ThreeEntity;
+    /** the entity with the `Collider` that was hit */
+    collider: ThreeEntity;
+    /** where, in world space */
+    point: Vector3;
+    /** the surface's normal there, in world space */
+    normal: Vector3;
+    /** how far along the ray */
+    distance: number;
+}
+
+/**
+ * Physics for scripts, as `ctx.physics`. Its calls take entities: a body is the entity with the
+ * `RigidBody`. They do nothing (or return nothing) in edit mode, or for an entity without a body.
+ *
+ * ```js
+ * export function fixedUpdate(entity, self, ctx) {
+ *     if (ctx.input.isActionPressed('jump') && ctx.physics.raycast(entity.position, { x: 0, y: -1, z: 0 }, 0.6, { exclude: entity }))
+ *         ctx.physics.applyImpulse(entity, { x: 0, y: self.jump, z: 0 });
+ * }
+ * ```
+ *
+ * @category Physics
+ */
+export interface ScriptPhysics {
+    /**
+     * The first collider along a ray from `origin` in `direction` (any length), up to
+     * `maxDistance`. Sensors are skipped unless `options.sensors`; `options.exclude` skips an
+     * entity's body (or collider).
+     */
+    raycast(origin: VectorLike, direction: VectorLike, maxDistance?: number, options?: { exclude?: ThreeEntity; sensors?: boolean }): RaycastHit | null;
+    /** Pushes a body for this step (call it each `fixedUpdate` it should push), in newtons. */
+    applyForce(entity: ThreeEntity, force: VectorLike): void;
+    /** Kicks a body at once (kg·m/s): a jump, a hit. */
+    applyImpulse(entity: ThreeEntity, impulse: VectorLike): void;
+    /** Turns a body for this step, around each axis, in N·m. */
+    applyTorque(entity: ThreeEntity, torque: VectorLike): void;
+    /** Spins a body at once. */
+    applyTorqueImpulse(entity: ThreeEntity, impulse: VectorLike): void;
+    /** A body's velocity, metres per second (zero without a body). */
+    velocity(entity: ThreeEntity): Vector3;
+    setVelocity(entity: ThreeEntity, velocity: VectorLike): void;
+    /** A body's spin, radians per second around each axis. */
+    angularVelocity(entity: ThreeEntity): Vector3;
+    setAngularVelocity(entity: ThreeEntity, velocity: VectorLike): void;
+    /** The entities whose colliders touch this entity's (its body's, or its own collider). */
+    touching(entity: ThreeEntity): ThreeEntity[];
+}
+
+/**
+ * A collision starting or ending, as the `collisionStart` and `collisionEnd` hooks get it.
+ *
+ * @category Physics
+ */
+export interface CollisionEvent {
+    /** the other body's entity (or the other collider's, if it has no body) */
+    other: ThreeEntity;
+    /** this side's collider entity */
+    collider: ThreeEntity;
+    /** the other side's collider entity */
+    otherCollider: ThreeEntity;
+    /** true if either collider is a sensor: an overlap, not a collision */
+    sensor: boolean;
 }
 
 /**
@@ -77,6 +158,9 @@ export type ComponentHook<T = any> = (entity: ThreeEntity, self: T, ctx: FrameCo
  * - `changed`: a field was edited (through `World.changed`); `field` is undefined for the
  *   entity itself (transform, name) or "anything".
  * - `stop`: it stops running: removed, its entity removed, or the mode changed.
+ * - `collisionStart` and `collisionEnd`: in play mode, a collider of this entity (on it, or on its
+ *   body's entity) started or stopped touching another; a sensor's overlaps too. See
+ *   {@link CollisionEvent}.
  *
  * @category Engine
  */
@@ -86,6 +170,8 @@ export interface ComponentHooks<T = any> {
     fixedUpdate?: ComponentHook<T>;
     changed?: (entity: ThreeEntity, self: T, ctx: FrameContext, field: string | undefined) => void;
     stop?: ComponentHook<T>;
+    collisionStart?: (entity: ThreeEntity, self: T, ctx: FrameContext, event: CollisionEvent) => void;
+    collisionEnd?: (entity: ThreeEntity, self: T, ctx: FrameContext, event: CollisionEvent) => void;
 }
 
 /**

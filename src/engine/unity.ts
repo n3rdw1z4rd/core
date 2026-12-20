@@ -550,12 +550,68 @@ export interface UnityImport {
     notes: string[];
 }
 
+const COLLIDER_TYPES = ['BoxCollider', 'SphereCollider', 'CapsuleCollider', 'MeshCollider'];
+
+/** A Unity Rigidbody as a `RigidBody` component's fields. */
+function unityRigidBody(d: UnityMap): Record<string, unknown> {
+    // m_Constraints: 2, 4, 8 freeze position x, y, z; 16, 32, 64 freeze rotation x, y, z
+    const constraints = num(d.m_Constraints, 0);
+    return {
+        type: num(d.m_IsKinematic, 0) ? 'kinematic' : 'dynamic',
+        mass: num(d.m_Mass, 1),
+        linearDamping: num(d.m_Drag, 0),
+        angularDamping: num(d.m_AngularDrag, 0.05),
+        gravityScale: num(d.m_UseGravity, 1) ? 1 : 0,
+        lockRotationX: (constraints & 16) !== 0,
+        lockRotationY: (constraints & 32) !== 0,
+        lockRotationZ: (constraints & 64) !== 0,
+        ccd: num(d.m_CollisionDetection, 0) > 0,
+    };
+}
+
+/**
+ * A Unity box, sphere or capsule collider as a `Collider` component's fields, in its GameObject's
+ * frame: Z mirrored, as everywhere. `folded`: the GameObject's entity was turned half a turn and
+ * scaled by this, for its mesh, so the collider is turned back and scaled down to match.
+ */
+function unityCollider(c: UnityObject, folded: number | null): Record<string, unknown> | null {
+    const d = c.data;
+    let center = unityPosition(vec3(d.m_Center, [0, 0, 0]));
+    let k = 1;
+    if (folded) {
+        // in the turned entity's frame: x and z flip back (half a turn about Y), sizes shrink
+        center = [-center[0], center[1], -center[2]];
+        k = 1 / (folded || 1);
+    }
+    const common = {
+        center: { x: center[0] * k, y: center[1] * k, z: center[2] * k },
+        sensor: num(d.m_IsTrigger, 0) !== 0,
+    };
+    if (c.type === 'BoxCollider') {
+        const [x, y, z] = vec3(d.m_Size, [1, 1, 1]);
+        return { shape: 'box', size: { x: Math.abs(x) * k, y: Math.abs(y) * k, z: Math.abs(z) * k }, ...common };
+    }
+    if (c.type === 'SphereCollider') {
+        const r = num(d.m_Radius, 0.5) * k;
+        return { shape: 'sphere', size: { x: 2 * r, y: 2 * r, z: 2 * r }, ...common };
+    }
+    if (c.type === 'CapsuleCollider') {
+        const r = num(d.m_Radius, 0.5) * k;
+        const h = num(d.m_Height, 2) * k;
+        return { shape: 'capsule', size: { x: 2 * r, y: h, z: 2 * r }, axis: ['x', 'y', 'z'][num(d.m_Direction, 1)] ?? 'y', ...common };
+    }
+    return null;
+}
+
 /**
  * Imports prefabs and models from a Unity package. Each prefab named becomes a prefab, with the
  * models, materials and textures it uses; each model named comes as it is. A prefab's
  * GameObjects become entities, and a GameObject's mesh (MeshFilter and MeshRenderer) a `Model`
- * showing that mesh of its FBX, with its materials. Unity's other components (colliders, lights,
- * scripts…) are skipped, and listed in `notes`.
+ * showing that mesh of its FBX, with its materials. Its colliders become `Collider`s (box,
+ * sphere, capsule; a mesh collider takes the shape of its mesh: `hull` if convex, else `mesh`),
+ * and its Rigidbody a `RigidBody`. An entity has one `Collider`, so a GameObject's other colliders
+ * go on child entities of their own. Unity's other components (lights, scripts…) are skipped, and
+ * listed in `notes`.
  *
  * Prefabs made with Unity 2018.3 or later that are copies of a model or of another prefab
  * (nested prefabs and variants) aren't read yet: they're listed in `notes`.
@@ -655,6 +711,10 @@ export function importUnity(pkg: UnityPackage, choose: { prefabs?: string[]; mod
             if (num(goData.m_IsActive, 1) === 0) doc.visible = false;
             entities.push(doc);
 
+            // the entity with this GameObject's Model, and the model's scale if that's the
+            // GameObject's own entity (turned and scaled: see below)
+            let meshDoc: EntityDoc | null = null;
+            let folded: number | null = null;
             const filter = components.find((c) => c.type === 'MeshFilter');
             const renderer = components.find((c) => c.type === 'MeshRenderer');
             const children = asList(t.data.m_Children).map((c) => byId.get(ref(c).fileId)).filter((c): c is UnityObject => !!c);
@@ -675,18 +735,54 @@ export function importUnity(pkg: UnityPackage, choose: { prefabs?: string[]; mod
                         doc.rotation = eulerOf(rotation.clone().multiply(HALF_TURN_Y));
                         doc.scale = doc.scale.map((s) => s * model.scale) as Vec3;
                         doc.components.Model = component;
+                        meshDoc = doc;
+                        folded = model.scale;
                     } else {
                         // else in an entity of its own, so its children aren't turned and scaled
-                        entities.push({
+                        meshDoc = {
                             uuid: uuid(), name: `${doc.name} (mesh)`, parent: id, position: [0, 0, 0],
                             rotation: [0, Math.PI, 0], scale: [model.scale, model.scale, model.scale],
                             components: { Model: component },
-                        });
+                        };
+                        entities.push(meshDoc);
                     }
                 }
             }
+            // physics: the Rigidbody, then each collider (the first on the entity, others on
+            // children of their own, as an entity has one Collider)
+            const body = components.find((c) => c.type === 'Rigidbody');
+            if (body) doc.components.RigidBody = unityRigidBody(body.data);
+            let colliders = 0;
             for (const c of components) {
-                if (['Transform', 'RectTransform', 'MeshFilter', 'MeshRenderer'].includes(c.type)) continue;
+                if (!COLLIDER_TYPES.includes(c.type)) continue;
+                if (num(c.data.m_Enabled, 1) === 0) {
+                    skipped.set(`${c.type} (turned off)`, (skipped.get(`${c.type} (turned off)`) ?? 0) + 1);
+                    continue;
+                }
+                const mesh = c.type === 'MeshCollider';
+                // a mesh collider goes where the mesh is; others are in the GameObject's frame,
+                // which is the entity's own unless the mesh was folded into it
+                const target = mesh ? meshDoc : doc;
+                if (!target) {
+                    out.notes.push(`${a.path}: ${doc.name}'s MeshCollider has no mesh beside it; skipped`);
+                    continue;
+                }
+                const collider = mesh ? { shape: num(c.data.m_Convex, 0) ? 'hull' : 'mesh', sensor: num(c.data.m_IsTrigger, 0) !== 0 } : unityCollider(c, folded);
+                if (!collider) {
+                    skipped.set(c.type, (skipped.get(c.type) ?? 0) + 1);
+                    continue;
+                }
+                if (!('Collider' in target.components)) {
+                    target.components.Collider = collider;
+                } else {
+                    entities.push({
+                        uuid: uuid(), name: `${doc.name} (collider ${++colliders + 1})`, parent: target.uuid, position: [0, 0, 0],
+                        rotation: [0, 0, 0], scale: [1, 1, 1], components: { Collider: collider },
+                    });
+                }
+            }
+            for (const c of components) {
+                if (['Transform', 'RectTransform', 'MeshFilter', 'MeshRenderer', 'Rigidbody', ...COLLIDER_TYPES].includes(c.type)) continue;
                 skipped.set(c.type, (skipped.get(c.type) ?? 0) + 1);
             }
             for (const child of children) visit(child, id, false);

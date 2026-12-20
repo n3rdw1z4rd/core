@@ -31,10 +31,11 @@ export interface EditorPrefs {
     lookSensitivity: number;
     invertY: boolean;
     showGrid: boolean;
+    showColliders: boolean;
 }
 
 const PREFS_KEY = 'n3rdw1z4rd-editor-prefs';
-const DEFAULT_PREFS: EditorPrefs = { flySpeed: 6, lookSensitivity: 1, invertY: false, showGrid: true };
+const DEFAULT_PREFS: EditorPrefs = { flySpeed: 6, lookSensitivity: 1, invertY: false, showGrid: true, showColliders: true };
 
 /** The saved editor settings, with defaults for anything unset. @category Editor */
 export function loadPrefs(): EditorPrefs {
@@ -58,6 +59,7 @@ export function bindPrefs(viewport: Viewport): () => void {
         lookSensitivity: viewport.lookSensitivity,
         invertY: viewport.invertY,
         showGrid: viewport.showGrid,
+        showColliders: viewport.showColliders,
     } as const;
     for (const [k, s] of Object.entries(signals)) (s as Signal<unknown>).set(prefs[k as keyof EditorPrefs]);
     let queued = 0;
@@ -165,6 +167,7 @@ export function openSettings(session: EditorSession, viewport: Viewport, tab: Se
             </Section>
             <Section title="View">
                 <Toggle label="Show the grid" signal={viewport.showGrid} />
+                <Toggle label="Show colliders" signal={viewport.showColliders} />
             </Section>
             <Section title="Recent projects">
                 <button type="button" className="editor-button" onClick={() => options.clearRecent?.()}>Clear the list</button>
