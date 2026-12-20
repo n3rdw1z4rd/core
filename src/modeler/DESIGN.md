@@ -10,7 +10,7 @@ app.
 
 This is the plan agreed before any code. Change this file when a decision changes.
 
-**Status:** milestones 1 (import, view and export) and 2 (the editable mesh, and edit mode's selection) are built.
+**Status:** milestones 1 (import, view and export) and 2 (the editable mesh, and edit mode's selection) are built. Milestone 3 is under way: move, rotate and scale, delete, merge and tris to quads are built.
 
 ## Ground rules
 
@@ -125,6 +125,35 @@ As built (`src/modeler/mesh.ts`, `EditMesh`):
 - **Undo** is `src/editor/history.ts`'s `History`, imported (it depends only on `Signal`).
   Entering and leaving edit mode, the select mode and every change of selection are undoable.
   Object mode's selection isn't, yet.
+
+### Mesh tools (milestone 3)
+
+Milestone 3 comes in parts, one PR each:
+
+1. **Transform and cleanup (built):** G, R and S as Blender's (following the pointer, X/Y/Z
+   along a world axis, Shift+X/Y/Z across it, a typed number, Ctrl for steps, click or Enter
+   applies, Esc or right-click cancels), delete by select mode (X), merge at center (M) and by
+   distance, and tris to quads (Alt+J).
+2. **Extrude and inset** (E, I).
+3. **Loop cut, bevel and fill** (Ctrl+R, Ctrl+B, F).
+4. **Normals and smoothing:** shade smooth and flat, recalculate outside, flip.
+5. **Primitives and the mirror modifier**, and transforming objects in object mode.
+
+How the edits work (`EditMesh` and `EditMode.modify`):
+
+- **Changes of the elements build the mesh again** (`EditMesh.rebuild`) from a list of faces:
+  simple, and the indices stay packed. Fast enough: tens of milliseconds for a 24k-triangle mesh.
+- **Writing back:** after each change the edit mesh is written into the mesh's own geometry
+  (`BufferGeometry.copy`), so the view, the counts and exports have it, and meshes sharing the
+  geometry change together.
+- **While a transform runs**, only the moved vertices' positions are written, to each of their
+  split vertices in the geometry (`EditMesh.source`); the whole mesh is written once it applies.
+- **Normals after a move:** corners at a vertex that had the same normal get a new shared one
+  (the angle-weighted mean of their faces'), so smooth stays smooth and hard edges stay hard.
+  Tangents aren't worked out again.
+- **Undo** keeps a copy of the edit mesh before and after each change. Simple, and fine for the
+  sizes the modeler is for; a 24k-triangle mesh is a few MB a step.
+- **Skinned meshes** are edited in their rest pose: the vertices move in the mesh's own space.
 
 ## Milestone 1 in detail
 

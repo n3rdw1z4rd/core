@@ -354,5 +354,97 @@ export const modelerBrowserTests: TestSuite = {
             done();
         }
     },
+
+    async 'modeler: G moves the selection (typed, along an axis), Esc cancels, the geometry and undo follow; R and S too'() {
+        const { modeler, mesh, v, done } = await cube();
+        try {
+            key('Tab');
+            const edit = modeler.edit.edit!;
+            const corner = edit.positions.findIndex((_, i) => i % 3 === 0 && edit.position(i / 3).join() === '1,2,1') / 3;
+            edit.selectOnly([corner]);
+            // G, Z, 1, Enter: one metre up Z
+            key('g');
+            assert.equal(v.modalActive, true);
+            key('z');
+            key('1', 'Digit1');
+            key('Enter', 'Enter');
+            assert.equal(v.modalActive, false);
+            assert.deepEqual(edit.position(corner), [1, 2, 2]);
+            // the mesh's geometry has it, at each of its split vertices
+            const pos = mesh.geometry.getAttribute('position');
+            const at = edit.source.vertices[corner];
+            assert.ok(at.length > 0 && at.every((i) => pos.getZ(i) === 2), 'written to the geometry');
+            assert.equal(modeler.edit.history.undoLabel, 'Move');
+            // G, Shift+Z (across Z), typed: along X; then Esc puts it back
+            key('g');
+            key('2', 'Digit2');
+            key('Escape', 'Escape');
+            assert.deepEqual(edit.position(corner), [1, 2, 2]);
+            assert.ok(at.every((i) => pos.getZ(i) === 2), 'cancelled in the geometry too');
+            // undo the move
+            key('z', 'KeyZ', { ctrlKey: true });
+            assert.deepEqual(edit.position(corner), [1, 2, 1]);
+            assert.equal(mesh.geometry.getAttribute('position').getZ(edit.source.vertices[corner][0]), 1);
+            // R, Y, 90 on the top four corners: about their middle, a quarter turn
+            const top = range(8).filter((i) => edit.position(i)[1] === 2);
+            edit.selectOnly(top);
+            key('r');
+            key('y');
+            for (const d of '90') key(d, `Digit${d}`);
+            key('Enter', 'Enter');
+            const turned = top.map((i) => edit.position(i).map((x) => +x.toFixed(6)).join());
+            assert.deepEqual(turned.sort(), ['-1,2,-1', '-1,2,1', '1,2,-1', '1,2,1']);
+            // (1, 2, 1) turned a quarter about Y is at (1, 2, -1)
+            assert.deepEqual(edit.position(corner).map((x) => +x.toFixed(6)), [1, 2, -1]);
+            // S, 2: the top twice as wide, about its middle
+            key('s');
+            key('2', 'Digit2');
+            key('Enter', 'Enter');
+            const near = (a: number, b: number) => Math.abs(a - b) < 1e-6;
+            assert.ok(top.every((i) => near(Math.abs(edit.position(i)[0]), 2) && near(Math.abs(edit.position(i)[2]), 2) && near(edit.position(i)[1], 2)), 'scaled about its middle');
+            assert.equal(modeler.edit.history.undoLabel, 'Scale');
+        } finally {
+            done();
+        }
+    },
+
+    async 'modeler: X deletes, M merges, Alt+J joins triangles into quads; each one undo step, and the export has it'() {
+        const { modeler, mesh, done } = await cube();
+        try {
+            key('Tab');
+            const edit = modeler.edit.edit!;
+            key('3', 'Digit3');
+            key('a');
+            key('j', 'KeyJ', { altKey: true });
+            assert.equal(edit.faceCount, 6);
+            assert.equal(mesh.geometry.index!.count, 36);
+            // X in face mode: the selected faces go (all), and so does everything
+            key('1', 'Digit1');
+            key('a', 'KeyA', { altKey: true });
+            const top = range(8).filter((i) => edit.position(i)[1] === 2);
+            edit.selectOnly(top);
+            key('m');
+            assert.equal(edit.vertexCount, 5);
+            assert.equal(edit.faceCount, 5); // the top quad flattened into a point; the sides into triangles
+            assert.ok(edit.faceLoops.filter((l) => l.length === 3).length === 4, 'a pyramid');
+            key('x');
+            assert.equal(edit.faceCount, 1); // the tip's four sides went; the bottom stays
+            assert.equal(mesh.geometry.index!.count, 6);
+            key('z', 'KeyZ', { ctrlKey: true });
+            assert.equal(edit.faceCount, 5);
+            key('z', 'KeyZ', { ctrlKey: true });
+            assert.equal(edit.faceCount, 6);
+            assert.equal(edit.vertexCount, 8);
+            key('z', 'KeyZ', { ctrlKey: true, shiftKey: true });
+            const exported = await exportGlb(modeler.model.get()!);
+            const back = await new GLTFLoader().parseAsync(exported.buffer as ArrayBuffer, '');
+            const [m] = meshes(back.scene);
+            assert.equal(m.geometry.index!.count, 18); // the pyramid: 4 triangles and a quad (as 2)
+        } finally {
+            done();
+        }
+    },
 };
+
+const range = (n: number) => Array.from({ length: n }, (_, i) => i);
 

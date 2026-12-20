@@ -42,6 +42,21 @@ export interface MeshCounts {
     degenerate: number;
 }
 
+/** How an edit mesh's elements are found in a geometry: see {@link EditMesh.source}. @category Modeler */
+export interface MeshSource {
+    vertices: number[][];
+    triangleFace: number[];
+}
+
+/** A face to build: its vertices in order, each corner's loop data, its material. @category Modeler */
+export interface FaceSpec {
+    verts: number[];
+    data: number[][];
+    material: number;
+    /** selected in the mesh built */
+    selected?: boolean;
+}
+
 const VERTEX_ATTRIBUTES = new Set(['position', 'skinIndex', 'skinWeight']);
 
 /**
@@ -105,11 +120,12 @@ export class EditMesh {
     name = '';
     userData: Record<string, unknown> = {};
     /**
-     * Links back to the geometry the mesh was read from ({@link fromGeometry}): for each vertex,
-     * the first of the geometry's vertices welded into it, and for each of the geometry's
-     * triangles, its face (-1 for a degenerate one). Empty for a mesh built otherwise, or edited.
+     * Links to the geometry the mesh was last read from ({@link fromGeometry}) or written as
+     * ({@link toGeometry}): for each vertex, the geometry's vertices it is (one, or several where
+     * it's split), and for each of the geometry's triangles, its face (-1 for a degenerate one).
+     * Empty after an edit that changes the elements, until the mesh is written again.
      */
-    readonly source = { vertex: [] as number[], triangleFace: [] as number[] };
+    source: MeshSource = { vertices: [], triangleFace: [] };
 
     /** how picking works: by vertex, edge or face */
     mode: SelectMode = 'vertex';
@@ -228,8 +244,9 @@ export class EditMesh {
             if (v === undefined) {
                 v = m.addVertex(p[0], p[1], p[2], data);
                 welded.set(key, v);
-                m.source.vertex.push(i);
+                m.source.vertices.push([]);
             }
+            m.source.vertices[v].push(i);
             vertOf[i] = v;
         }
 
@@ -274,17 +291,18 @@ export class EditMesh {
             return i;
         };
         // triangles by material, each material's in the order made
-        const byMaterial = new Map<number, number[]>();
-        const add = (material: number, a: number, b: number, c: number) => {
+        const byMaterial = new Map<number, { index: number[]; faces: number[] }>();
+        const add = (material: number, face: number, a: number, b: number, c: number) => {
             let list = byMaterial.get(material);
-            if (!list) byMaterial.set(material, (list = []));
-            list.push(a, b, c);
+            if (!list) byMaterial.set(material, (list = { index: [], faces: [] }));
+            list.index.push(a, b, c);
+            list.faces.push(face);
         };
         this.faceLoops.forEach((loops, f) => {
             const at = (l: number) => corner(this.loopVert[l], this.loopData[l]);
-            for (let i = 1; i + 1 < loops.length; i++) add(this.faceMaterial[f], at(loops[0]), at(loops[i]), at(loops[i + 1]));
+            for (let i = 1; i + 1 < loops.length; i++) add(this.faceMaterial[f], f, at(loops[0]), at(loops[i]), at(loops[i + 1]));
         });
-        for (const d of this.degenerate) add(d.material, corner(d.verts[0], d.data[0]), corner(d.verts[1], d.data[1]), corner(d.verts[2], d.data[2]));
+        for (const d of this.degenerate) add(d.material, -1, corner(d.verts[0], d.data[0]), corner(d.verts[1], d.data[1]), corner(d.verts[2], d.data[2]));
 
         const geometry = new BufferGeometry();
         geometry.name = this.name;
@@ -311,11 +329,16 @@ export class EditMesh {
 
         const materials = [...byMaterial.keys()].sort((a, b) => (a < 0 ? 1 : b < 0 ? -1 : a - b));
         const indices: number[] = [];
+        const triangleFace: number[] = [];
         for (const material of materials) {
             const list = byMaterial.get(material)!;
-            if (material >= 0 && (this.grouped || materials.length > 1)) geometry.addGroup(indices.length, list.length, material);
-            indices.push(...list);
+            if (material >= 0 && (this.grouped || materials.length > 1)) geometry.addGroup(indices.length, list.index.length, material);
+            for (const i of list.index) indices.push(i);
+            for (const f of list.faces) triangleFace.push(f);
         }
+        const vertices: number[][] = Array.from({ length: this.vertexCount }, () => []);
+        out.forEach((c, i) => vertices[c.vert].push(i));
+        this.source = { vertices, triangleFace };
         geometry.setIndex(new BufferAttribute(out.length > 65535 ? new Uint32Array(indices) : new Uint16Array(indices), 1));
         geometry.computeBoundingBox();
         geometry.computeBoundingSphere();
@@ -362,6 +385,322 @@ export class EditMesh {
         const c: [number, number, number] = [0, 0, 0];
         for (const v of verts) for (let k = 0; k < 3; k++) c[k] += this.positions[v * 3 + k];
         return c.map((x) => x / verts.length) as [number, number, number];
+    }
+
+    /** A face's normal (Newell's method, so an n-gon that isn't flat gets a fair one), unit length or zero. */
+    faceNormal(f: number): [number, number, number] {
+        const verts = this.faceVerts(f);
+        const p = this.positions;
+        let x = 0, y = 0, z = 0;
+        for (let i = 0; i < verts.length; i++) {
+            const a = verts[i] * 3, b = verts[(i + 1) % verts.length] * 3;
+            x += (p[a + 1] - p[b + 1]) * (p[a + 2] + p[b + 2]);
+            y += (p[a + 2] - p[b + 2]) * (p[a] + p[b]);
+            z += (p[a] - p[b]) * (p[a + 1] + p[b + 1]);
+        }
+        const len = Math.hypot(x, y, z);
+        return len ? [x / len, y / len, z / len] : [0, 0, 0];
+    }
+
+    /** The loops at a vertex: one per corner of a face on it. */
+    vertLoops(v: number): number[] {
+        const out: number[] = [];
+        for (const e of this.vertEdges[v]) for (const l of this.edgeLoops[e]) if (this.loopVert[l] === v) out.push(l);
+        return out;
+    }
+
+    /* ── editing ──────────────────────────────────────────────── */
+
+    /** A copy: its elements, data, layouts, selection and links. */
+    clone(): EditMesh {
+        const m = new EditMesh();
+        m.copyFrom(this);
+        return m;
+    }
+
+    /** Becomes a copy of another edit mesh (for undo, and for edits that build a new one). */
+    copyFrom(o: EditMesh): void {
+        const flat = <T>(to: T[], from: readonly T[]) => { to.length = 0; for (const x of from) to.push(x); };
+        const deep = <T>(to: T[][], from: readonly T[][]) => { to.length = 0; for (const x of from) to.push([...x]); };
+        flat(this.positions, o.positions);
+        deep(this.vertData, o.vertData);
+        deep(this.vertEdges, o.vertEdges);
+        this.edgeVerts.length = 0;
+        for (const [a, b] of o.edgeVerts) this.edgeVerts.push([a, b]);
+        deep(this.edgeLoops, o.edgeLoops);
+        deep(this.faceLoops, o.faceLoops);
+        flat(this.faceMaterial, o.faceMaterial);
+        flat(this.loopVert, o.loopVert);
+        flat(this.loopEdge, o.loopEdge);
+        flat(this.loopFace, o.loopFace);
+        deep(this.loopData, o.loopData);
+        this.vertexLayout = o.vertexLayout.map((l) => ({ ...l }));
+        this.loopLayout = o.loopLayout.map((l) => ({ ...l }));
+        this.morphRelative = o.morphRelative;
+        this.grouped = o.grouped;
+        this.degenerate.length = 0;
+        for (const d of o.degenerate) this.degenerate.push({ verts: [...d.verts], data: d.data.map((x) => [...x]), material: d.material });
+        this.positionArray = o.positionArray;
+        this.positionNormalized = o.positionNormalized;
+        this.name = o.name;
+        this.userData = structuredClone(o.userData);
+        this.source = { vertices: o.source.vertices.map((x) => [...x]), triangleFace: [...o.source.triangleFace] };
+        this.setSelection(o.selection());
+        this.edgeIndex.clear();
+        this.edgeVerts.forEach(([a, b], e) => this.edgeIndex.set(`${a},${b}`, e));
+    }
+
+    /**
+     * Builds the mesh again from a list of faces over its vertices (as they are numbered now).
+     * Vertices no face (and no degenerate triangle) uses go, the others keep their position, data
+     * and selection; a face's repeated corners are joined, and a face left with fewer than three
+     * corners (or one through a vertex twice) goes. The selection is kept, as the mode has it.
+     */
+    rebuild(faces: FaceSpec[], degenerate = this.degenerate): void {
+        const n = new EditMesh();
+        n.vertexLayout = this.vertexLayout;
+        n.loopLayout = this.loopLayout;
+        n.morphRelative = this.morphRelative;
+        n.grouped = this.grouped;
+        n.positionArray = this.positionArray;
+        n.positionNormalized = this.positionNormalized;
+        n.name = this.name;
+        n.userData = this.userData;
+        n.mode = this.mode;
+        const map = new Map<number, number>();
+        const vert = (v: number) => {
+            let to = map.get(v);
+            if (to === undefined) {
+                const [x, y, z] = this.position(v);
+                to = n.addVertex(x, y, z, [...this.vertData[v]]);
+                map.set(v, to);
+                if (this.selectedVerts.has(v)) n.selectedVerts.add(to);
+            }
+            return to;
+        };
+        const selectedFaces: number[] = [];
+        for (const face of faces) {
+            // join repeated corners (next to each other, around the face)
+            const verts: number[] = [];
+            const data: number[][] = [];
+            face.verts.forEach((v, i) => {
+                if (verts.length && verts[verts.length - 1] === v) return;
+                verts.push(v);
+                data.push(face.data[i] ?? []);
+            });
+            while (verts.length > 1 && verts[0] === verts[verts.length - 1]) { verts.pop(); data.pop(); }
+            if (verts.length < 3 || new Set(verts).size !== verts.length) continue;
+            const f = n.addFace(verts.map(vert), data, face.material);
+            if (face.selected) selectedFaces.push(f);
+        }
+        for (const d of degenerate) {
+            if (d.verts.some((v) => v >= this.vertexCount)) continue;
+            n.degenerate.push({ verts: d.verts.map(vert) as [number, number, number], data: d.data, material: d.material });
+        }
+        // the selection, as the mode has it
+        const edges = [...this.selectedEdges].map((e) => this.edgeVerts[e]);
+        this.copyFrom(n);
+        this.source = { vertices: [], triangleFace: [] };
+        this.mode = n.mode;
+        if (this.mode === 'face') {
+            this.clearSelection();
+            this.select(selectedFaces, true, 'face');
+        } else if (this.mode === 'edge') {
+            const keep = edges.map(([a, b]) => map.has(a) && map.has(b) ? this.findEdge(map.get(a)!, map.get(b)!) : undefined).filter((e): e is number => e !== undefined);
+            this.clearSelection();
+            this.select(keep, true, 'edge');
+        } else {
+            this.select([...this.selectedVerts], true, 'vertex');
+        }
+    }
+
+    /** Each face as a {@link FaceSpec}, with its selection. */
+    faceSpecs(): FaceSpec[] {
+        return this.faceLoops.map((loops, f) => ({
+            verts: loops.map((l) => this.loopVert[l]),
+            data: loops.map((l) => [...this.loopData[l]]),
+            material: this.faceMaterial[f],
+            selected: this.selectedFaces.has(f),
+        }));
+    }
+
+    /**
+     * Deletes what's selected, as the mode picks: selected vertices (and the faces on them),
+     * edges (and their faces) or faces. Vertices and edges no face is left on go too. Returns how
+     * many faces went.
+     */
+    deleteSelected(mode: SelectMode = this.mode): number {
+        const gone = new Set<number>();
+        for (let f = 0; f < this.faceCount; f++) {
+            const hit = mode === 'face' ? this.selectedFaces.has(f)
+                : mode === 'edge' ? this.faceEdges(f).some((e) => this.selectedEdges.has(e))
+                : this.faceVerts(f).some((v) => this.selectedVerts.has(v));
+            if (hit) gone.add(f);
+        }
+        const degenerate = mode === 'vertex' ? this.degenerate.filter((d) => !d.verts.some((v) => this.selectedVerts.has(v))) : this.degenerate;
+        this.clearSelection();
+        this.rebuild(this.faceSpecs().filter((_, f) => !gone.has(f)), degenerate);
+        return gone.size;
+    }
+
+    /**
+     * Joins vertices: each one in `into` becomes the vertex it maps to. Faces lose the corners
+     * that end up on one vertex; faces left with fewer than three go.
+     */
+    mergeVerts(into: Map<number, number>): void {
+        const to = (v: number) => into.get(v) ?? v;
+        const specs = this.faceSpecs().map((s) => ({ ...s, verts: s.verts.map(to) }));
+        const degenerate = this.degenerate.map((d) => ({ ...d, verts: d.verts.map(to) as [number, number, number] }));
+        for (const [from, target] of into) if (this.selectedVerts.has(from)) this.selectedVerts.add(target);
+        this.rebuild(specs, degenerate);
+    }
+
+    /** Joins the selected vertices into one, at their middle. Returns how many went. */
+    mergeAtCenter(): number {
+        const verts = [...this.selectedVerts];
+        if (verts.length < 2) return 0;
+        const c = [0, 0, 0];
+        for (const v of verts) for (let k = 0; k < 3; k++) c[k] += this.positions[v * 3 + k] / verts.length;
+        const [target] = verts;
+        for (let k = 0; k < 3; k++) this.positions[target * 3 + k] = c[k];
+        this.mergeVerts(new Map(verts.slice(1).map((v) => [v, target])));
+        return verts.length - 1;
+    }
+
+    /** Joins the selected vertices closer than `distance` to each other. Returns how many went. */
+    mergeByDistance(distance = 1e-4): number {
+        const verts = [...this.selectedVerts];
+        const cell = Math.max(distance, 1e-9);
+        const grid = new Map<string, number[]>();
+        const into = new Map<number, number>();
+        const keyOf = (x: number, y: number, z: number) => `${Math.floor(x / cell)},${Math.floor(y / cell)},${Math.floor(z / cell)}`;
+        for (const v of verts) {
+            const [x, y, z] = this.position(v);
+            let found: number | undefined;
+            for (let dx = -1; dx <= 1 && found === undefined; dx++) for (let dy = -1; dy <= 1 && found === undefined; dy++) for (let dz = -1; dz <= 1 && found === undefined; dz++) {
+                for (const w of grid.get(keyOf(x + dx * cell, y + dy * cell, z + dz * cell)) ?? []) {
+                    const [a, b, c] = this.position(w);
+                    if (Math.hypot(a - x, b - y, c - z) <= distance) { found = w; break; }
+                }
+            }
+            if (found !== undefined) { into.set(v, found); continue; }
+            const k = keyOf(x, y, z);
+            (grid.get(k) ?? grid.set(k, []).get(k)!).push(v);
+        }
+        if (into.size) this.mergeVerts(into);
+        return into.size;
+    }
+
+    /**
+     * Joins pairs of selected triangles into quads, as Blender's Tris to Quads: across an edge
+     * that isn't a seam (the corners on it are the same on both sides), the two of one material,
+     * nearly flat (under `maxAngle` degrees between them) and making a convex quad. The pairs
+     * closest to a flat square go first. Returns how many quads were made.
+     */
+    trisToQuads(maxAngle = 40): number {
+        const cos = Math.cos((maxAngle * Math.PI) / 180);
+        const tri = (f: number) => this.faceLoops[f].length === 3 && this.selectedFaces.has(f);
+        const same = (a: number[], b: number[]) => a.length === b.length && a.every((x, i) => Math.abs(x - b[i]) < 1e-6);
+        const candidates: { score: number; a: number; b: number; quad: FaceSpec }[] = [];
+        this.edgeLoops.forEach((loops, e) => {
+            if (loops.length !== 2) return;
+            const [la, lb] = loops;
+            const fa = this.loopFace[la], fb = this.loopFace[lb];
+            if (fa === fb || !tri(fa) || !tri(fb) || this.faceMaterial[fa] !== this.faceMaterial[fb]) return;
+            // la runs v0 → v1 in fa; lb runs v1 → v0 in fb (else the faces face opposite ways)
+            const v0 = this.loopVert[la];
+            if (this.loopVert[lb] === v0) return;
+            const next = (l: number) => { const ls = this.faceLoops[this.loopFace[l]]; return ls[(ls.indexOf(l) + 1) % ls.length]; };
+            const la1 = next(la), la2 = next(la1); // v1, c in fa
+            const lb1 = next(lb), lb2 = next(lb1); // v0, d in fb
+            if (!same(this.loopData[la], this.loopData[lb1]) || !same(this.loopData[la1], this.loopData[lb])) return;
+            const na = this.faceNormal(fa), nb = this.faceNormal(fb);
+            const dot = na[0] * nb[0] + na[1] * nb[1] + na[2] * nb[2];
+            if (dot < cos) return;
+            // the quad v0, d, v1, c: convex if its diagonals cross
+            const quadLoops = [la, lb2, la1, la2];
+            const p = quadLoops.map((l) => this.position(this.loopVert[l]));
+            const n = [na[0] + nb[0], na[1] + nb[1], na[2] + nb[2]];
+            const turn = (i: number) => {
+                const a = p[i], b = p[(i + 1) % 4], c = p[(i + 2) % 4];
+                const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], w = [c[0] - b[0], c[1] - b[1], c[2] - b[2]];
+                return (u[1] * w[2] - u[2] * w[1]) * n[0] + (u[2] * w[0] - u[0] * w[2]) * n[1] + (u[0] * w[1] - u[1] * w[0]) * n[2];
+            };
+            if (![0, 1, 2, 3].every((i) => turn(i) > 0)) return;
+            // how far from a flat square: its bend, and its corners' distance from right angles
+            let corners = 0;
+            for (let i = 0; i < 4; i++) {
+                const a = p[(i + 3) % 4], b = p[i], c = p[(i + 1) % 4];
+                const u = [a[0] - b[0], a[1] - b[1], a[2] - b[2]], w = [c[0] - b[0], c[1] - b[1], c[2] - b[2]];
+                corners += Math.abs((u[0] * w[0] + u[1] * w[1] + u[2] * w[2]) / (Math.hypot(...u) * Math.hypot(...w) || 1));
+            }
+            candidates.push({
+                score: (1 - dot) + corners / 4, a: fa, b: fb,
+                quad: { verts: quadLoops.map((l) => this.loopVert[l]), data: quadLoops.map((l) => [...this.loopData[l]]), material: this.faceMaterial[fa], selected: true },
+            });
+        });
+        candidates.sort((x, y) => x.score - y.score);
+        const used = new Set<number>();
+        const quads: FaceSpec[] = [];
+        for (const c of candidates) {
+            if (used.has(c.a) || used.has(c.b)) continue;
+            used.add(c.a).add(c.b);
+            quads.push(c.quad);
+        }
+        if (!quads.length) return 0;
+        const specs = this.faceSpecs().filter((_, f) => !used.has(f));
+        // the quads where their first triangle was, so the faces stay in about the same order
+        this.rebuild([...specs, ...quads]);
+        return quads.length;
+    }
+
+    /**
+     * Works out the normals again at these vertices (after moving them), keeping which corners
+     * are smooth together: corners at a vertex that had the same normal share the new one, the
+     * mean of their faces' normals by their angle at the vertex. Corners with other normals (a
+     * hard edge) keep apart. Nothing happens without a `normal` attribute.
+     */
+    recomputeNormals(verts: Iterable<number>): void {
+        const layout = this.loopLayout.find((l) => l.name === 'normal' && l.itemSize === 3);
+        if (!layout) return;
+        const o = layout.offset;
+        const faceNormals = new Map<number, [number, number, number]>();
+        const normalOf = (f: number) => faceNormals.get(f) ?? faceNormals.set(f, this.faceNormal(f)).get(f)!;
+        // the vertices whose corners' faces changed: the moved ones and those around them
+        const touched = new Set<number>();
+        for (const v of verts) {
+            touched.add(v);
+            for (const e of this.vertEdges[v]) { touched.add(this.edgeVerts[e][0]); touched.add(this.edgeVerts[e][1]); }
+        }
+        const updates: [number, number[]][] = [];
+        for (const v of touched) {
+            const loops = this.vertLoops(v);
+            const groups: number[][] = [];
+            for (const l of loops) {
+                const n = this.loopData[l].slice(o, o + 3);
+                const g = groups.find((g) => this.loopData[g[0]].slice(o, o + 3).every((x, i) => Math.abs(x - n[i]) < 1e-4));
+                if (g) g.push(l); else groups.push([l]);
+            }
+            for (const g of groups) {
+                const sum = [0, 0, 0];
+                for (const l of g) {
+                    const f = this.loopFace[l];
+                    const ls = this.faceLoops[f];
+                    const i = ls.indexOf(l);
+                    const prev = this.position(this.loopVert[ls[(i + ls.length - 1) % ls.length]]);
+                    const next = this.position(this.loopVert[ls[(i + 1) % ls.length]]);
+                    const at = this.position(v);
+                    const u = [prev[0] - at[0], prev[1] - at[1], prev[2] - at[2]], w = [next[0] - at[0], next[1] - at[1], next[2] - at[2]];
+                    const angle = Math.acos(Math.max(-1, Math.min(1, (u[0] * w[0] + u[1] * w[1] + u[2] * w[2]) / (Math.hypot(...u) * Math.hypot(...w) || 1))));
+                    const n = normalOf(f);
+                    for (let k = 0; k < 3; k++) sum[k] += n[k] * angle;
+                }
+                const len = Math.hypot(...sum);
+                if (!len) continue;
+                for (const l of g) updates.push([l, sum.map((x) => x / len)]);
+            }
+        }
+        for (const [l, n] of updates) for (let k = 0; k < 3; k++) this.loopData[l][o + k] = n[k];
     }
 
     /* ── selection ────────────────────────────────────────────── */
