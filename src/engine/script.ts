@@ -15,7 +15,8 @@ import type { Runtime } from './runtime';
  * export function update(entity, self, ctx) {
  *     entity.rotation[self.axis] += self.speed * ctx.dt;
  * }
- * // also: start, fixedUpdate, changed(entity, self, ctx, field), stop
+ * // also: start, fixedUpdate, changed(entity, self, ctx, field), stop, and in play mode
+ * // collisionStart(entity, self, ctx, event) and collisionEnd (see CollisionEvent)
  * ```
  *
  * Every component also gets an `animate` field from the runtime (a field of that name is
@@ -29,7 +30,7 @@ import type { Runtime } from './runtime';
  */
 
 const FIELD_TYPES: readonly FieldType[] = ['number', 'boolean', 'string', 'color', 'vec2', 'vec3', 'enum', 'entity', 'asset'];
-const HOOKS = ['start', 'update', 'fixedUpdate', 'changed', 'stop'] as const;
+const HOOKS = ['start', 'update', 'fixedUpdate', 'changed', 'stop', 'collisionStart', 'collisionEnd'] as const;
 
 /**
  * A script that couldn't be compiled: a syntax error, a bad export, or a module that threw.
@@ -105,7 +106,7 @@ export const fields = {
 };
 
 // entity: the three.js object (position, rotation, scale...); self: this component's fields;
-// ctx: dt, time, input, world, three (Vector3, Quaternion, Color...)
+// ctx: dt, time, input, world, physics, three (Vector3, Quaternion, Color...)
 export function update(entity, self, ctx) {
     entity.rotation.y += self.speed * ctx.dt;
 }
@@ -114,4 +115,7 @@ export function update(entity, self, ctx) {
 // export function fixedUpdate(entity, self, ctx) {}
 // export function changed(entity, self, ctx, field) {}
 // export function stop(entity, self, ctx) {}
+// with a RigidBody or Collider, in play mode: event.other is what it hit
+// export function collisionStart(entity, self, ctx, event) {}
+// export function collisionEnd(entity, self, ctx, event) {}
 `;

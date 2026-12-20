@@ -163,7 +163,8 @@ What importing one does:
   (`_MainTex`, `_BaseMap` or `_BaseColorMap`) by GUID, and its colour.
 - **Prefabs** (`.prefab`, YAML) become prefabs: their GameObjects and Transforms become entities,
   and each MeshFilter and MeshRenderer becomes a `Model` showing that mesh with its material's
-  texture. Unity's other components (colliders, scripts, lights…) are skipped and listed.
+  texture. Rigidbodies and colliders become `RigidBody` and `Collider`. Unity's other
+  components (scripts, lights…) are skipped and listed.
 - **Units and axes:** Unity is left-handed and Y-up; three.js is right-handed and Y-up, so
   positions and rotations are mirrored on Z. FBX files are often in centimetres, so Unity's import
   scale (from the model's `.meta`) is applied.
@@ -207,10 +208,10 @@ JavaScript: the editor, exported games and other Vite projects need no wasm plug
 **M7, in three PRs:**
 
 1. **3D bodies and colliders** (done): the above.
-2. **Scripts and the editor:** `ctx.physics` (raycasts, forces and impulses, contact and sensor
-   events, collision layers), the graph view's nodes for them, collider outlines in the editor,
-   mesh and convex hull colliders from a `Mesh` or `Model`, and Unity's colliders and rigid bodies
-   in the import.
+2. **Scripts and the editor** (done): `ctx.physics` (raycasts, forces and impulses, velocity,
+   contacts), the `collisionStart`/`collisionEnd` hooks, the graph view's nodes for them, collider
+   outlines in the editor, mesh and convex hull colliders from the entity's `Mesh` or `Model`, and
+   Unity's colliders and rigid bodies in the import. Collision layers are still to come.
 3. **2D:** Rapier 2D on the X–Y plane behind the same components, chosen in project settings.
 
 Joints come after.

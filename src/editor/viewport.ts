@@ -9,6 +9,7 @@ import type { ThreeEntity } from '../three/ecs';
 import { EditorCamera, type ViewInsets } from '../three/editor-camera';
 import { pickEntity } from '../three/picking';
 import type { Vec3 } from '../three/world';
+import { ColliderOutlines } from './collider-outlines';
 import type { EditorSession, TransformKey } from './session';
 
 /** What the gizmo does to the selection. @category Editor */
@@ -47,10 +48,13 @@ export class Viewport {
     readonly invertY = new Signal(false);
     /** show the ground grid */
     readonly showGrid = new Signal(true);
+    /** show colliders' outlines */
+    readonly showColliders = new Signal(true);
     /** screen edges covered by panels, CSS px: framing keeps clear of them */
     insets: ViewInsets = { l: 0, r: 0, t: 0, b: 0 };
 
     private readonly grid = new Scene();
+    private readonly colliders: ColliderOutlines;
     private readonly overlay = new Scene();
     private readonly gizmo: TransformControls;
     private readonly outline = new BoxHelper(new Object3D(), 0xff8c42);
@@ -77,6 +81,8 @@ export class Viewport {
         this.canvas.className = 'editor-canvas';
         this.canvas.tabIndex = 0;
         container.append(this.canvas);
+
+        this.colliders = new ColliderOutlines(() => session.runtime);
 
         this.view.target.set(0, 0.5, 0);
         this.view.yaw = 0.6;
@@ -158,6 +164,10 @@ export class Viewport {
         r.render(this.session.world.root, cam);
         if (!editing) return;
         if (this.showGrid.get()) r.render(this.grid, cam);
+        if (this.showColliders.get()) {
+            this.colliders.sync();
+            r.render(this.colliders.scene, cam);
+        }
         r.clearDepth();
         this.syncOverlay();
         r.render(this.overlay, cam);
@@ -384,6 +394,7 @@ export class Viewport {
         for (const off of this.off) off();
         this.gizmo.detach();
         this.gizmo.dispose();
+        this.colliders.dispose();
         this.renderer.dispose();
         this.canvas.remove();
     }

@@ -58,20 +58,18 @@ export const assetsBrowserTests: TestSuite = {
             assert.ok(!importButton.disabled);
             importButton.click();
 
-            // the notes (the skipped collider) show once it's imported
+            // it's imported, with nothing to note (its collider comes across too)
             await wait(() => s.prefabs().includes('SM_Prop_Crate_01'));
             assert.deepEqual([...s.assets()].sort(), [
                 'assets/PolygonTest/Materials/Atlas_Mat.material.json',
                 'assets/PolygonTest/Models/SM_Prop_Crate_01.fbx',
                 'assets/PolygonTest/Textures/Atlas_01.tga',
             ]);
-            await wait(() => !!document.querySelector('dialog.smoke-ask[open]'));
-            const notes = document.querySelector('dialog.smoke-ask[open]')!;
-            assert.ok(notes.textContent!.includes('BoxCollider components skipped (1)'), notes.textContent!);
-            notes.querySelector('button')!.click();
             // the one prefab is placed, and its mesh shows
             await wait(() => s.world.findByName('SM_Prop_Crate_01').length > 0);
+            assert.equal(document.querySelector('dialog.smoke-ask[open]'), null);
             const copy = s.world.findByName('SM_Prop_Crate_01')[0];
+            assert.equal((copy.children.find((c) => c.name === 'Collider') as typeof copy).userData.components.Collider.shape, 'box');
             const meshEntity = copy.children.find((c) => c.name === 'SM_Prop_Crate_01 (mesh)')!;
             const model = (meshEntity as typeof copy).userData.components.Model;
             await wait(() => modelOf(model) !== null);

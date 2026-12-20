@@ -6,7 +6,7 @@ import type { ThreeEntity } from '../three/ecs';
 import { ComponentRegistry, componentToJson, type ComponentType, type FieldDef } from '../three/schema';
 import { World } from '../three/world';
 import { compileScript } from './script';
-import type { ComponentKind, FrameContext, RunMode, RuntimeSystem, ScriptMath } from './kinds';
+import type { CollisionEvent, ComponentKind, FrameContext, RunMode, RuntimeSystem, ScriptMath, ScriptPhysics } from './kinds';
 
 const SCRIPT_MATH: ScriptMath = Object.freeze({ Vector2, Vector3, Quaternion, Euler, Color, MathUtils });
 
@@ -53,7 +53,7 @@ function addAnimate(type: ComponentType): ComponentType {
 export interface RuntimeError {
     /** the component type's name, or `'system'` */
     kind: string;
-    hook: 'start' | 'update' | 'fixedUpdate' | 'changed' | 'stop';
+    hook: 'start' | 'update' | 'fixedUpdate' | 'changed' | 'stop' | 'collisionStart' | 'collisionEnd';
     /** undefined for a system */
     entity?: ThreeEntity;
     error: unknown;
@@ -120,6 +120,8 @@ export class Runtime {
     timeScale = 1;
     /** true: {@link update} does nothing (input is still read) */
     paused = false;
+    /** physics for hooks, as `ctx.physics` (set by `definePhysics`) */
+    physics: ScriptPhysics | null = null;
 
     private _mode: RunMode = 'edit';
     private _time = 0;
@@ -225,7 +227,28 @@ export class Runtime {
 
     /** A frame context for `dt`, e.g. to call a hook from outside an update. */
     context(dt = 0): FrameContext {
-        return { dt, time: this._time, frame: this._frame, mode: this._mode, runtime: this, world: this.world, input: this.input, three: SCRIPT_MATH };
+        return { dt, time: this._time, frame: this._frame, mode: this._mode, runtime: this, world: this.world, input: this.input, three: SCRIPT_MATH, physics: this.physics };
+    }
+
+    /**
+     * Calls a collision hook on every running component of `entity` that has it (physics does,
+     * after each step).
+     */
+    notify(entity: ThreeEntity, hook: 'collisionStart' | 'collisionEnd', event: CollisionEvent): void {
+        const ctx = this.context(this.fixedStep);
+        for (const name of this.world.componentNames(entity)) {
+            const kind = this.kinds.get(name);
+            const fn = kind?.[hook];
+            const component = this.running.get(name)?.get(entity);
+            if (!fn || component === undefined) continue;
+            const key = this.failKey(name, entity);
+            if (this.failed.has(key)) continue;
+            try {
+                fn(entity, component, ctx, event);
+            } catch (error) {
+                this.fail(key, { kind: name, hook, entity, error });
+            }
+        }
     }
 
     /* ── kinds ─────────────────────────────────────────────────── */

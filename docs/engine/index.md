@@ -111,7 +111,7 @@ const { graph: again, edited } = graphOfScript(script); // the kept graph, unles
 Physics uses [Rapier](https://rapier.rs). Two built-in components make a scene physical:
 
 - **`RigidBody`:** makes its entity a body. **Dynamic** bodies are moved by physics: gravity, collisions, forces. **Kinematic** bodies are moved by their entity (a script, an animation) and push dynamic ones out of the way. **Fixed** bodies never move. A dynamic body has a mass (kg), damping, a gravity scale (0 floats), locks for each rotation axis, and continuous collision for fast things.
-- **`Collider`:** a shape: box, sphere, capsule, cylinder or cone. Its sizes follow `Mesh`'s, so a collider with a mesh's shape and size fits it, and the entity's scale scales it. It also has a centre, friction, bounciness and a sensor switch (a sensor detects overlaps but doesn't collide). A collider belongs to the body on its entity, or on the nearest parent entity with one, so several colliders on child entities make one body. A collider with no body anywhere above it is fixed.
+- **`Collider`:** a shape: box, sphere, capsule, cylinder or cone, or the shape of the entity's own mesh or model: **hull** (its convex hull, for dynamic bodies) or **mesh** (its triangles, exact but for fixed and kinematic bodies only). Primitive sizes follow `Mesh`'s, so a collider with a mesh's shape and size fits it, and the entity's scale scales it; capsules, cylinders and cones can lie along X, Y or Z. It also has a centre, friction, bounciness and a sensor switch (a sensor detects overlaps but doesn't collide). A collider belongs to the body on its entity, or on the nearest parent entity with one, so several colliders on child entities make one body. A collider with no body anywhere above it is fixed.
 
 ```ts
 const crate = runtime.world.create("crate");
@@ -128,7 +128,29 @@ runtime.setMode("play");                          // it falls
 - **Gravity** is a project setting (`settings.physics.gravity`, default 9.81 m/s² down).
 - **Rapier** is an optional peer dependency, `@dimforge/rapier3d-compat`. Install it to use physics: `npm install @dimforge/rapier3d-compat`. It's loaded the first time a scene has a body or collider, so a game without physics never loads it. `physicsOf(runtime)` is the runtime's physics: `bodyOf(entity)` and `colliderOf(entity)` give the Rapier objects while the game runs, and `world` the Rapier world.
 
-Still to come: physics for scripts (`ctx.physics`: raycasts, forces, contact and sensor events), mesh and convex hull colliders, collider outlines in the editor, Unity colliders in the import, joints, and 2D physics.
+### Physics in scripts
+
+`ctx.physics` is the scene's physics. It acts only in play mode: while editing, raycasts hit nothing, velocities are zero and forces do nothing.
+
+```js
+export function fixedUpdate(entity, self, ctx) {
+    const ground = ctx.physics.raycast(entity.position, { x: 0, y: -1, z: 0 }, 1.1, { exclude: entity });
+    if (ground && ctx.input?.isActionJustPressed("jump")) ctx.physics.applyImpulse(entity, { x: 0, y: 5, z: 0 });
+}
+
+export function collisionStart(entity, self, ctx, event) {
+    if (event.sensor) ctx.runtime.world.remove(entity);   // walked into a pickup's trigger
+}
+```
+
+- **Raycasts:** `raycast(origin, direction, maxDistance?, { exclude?, sensors? })` gives the first hit, `{ entity, collider, point, normal, distance }`, or `null`. Sensors are skipped unless `sensors: true`.
+- **Forces:** `applyForce` and `applyTorque` push for one step (call them in `fixedUpdate`); `applyImpulse` and `applyTorqueImpulse` kick once. All take the entity and a vector, in world space.
+- **Velocity:** `velocity`, `setVelocity`, `angularVelocity` and `setAngularVelocity`.
+- **Contacts:** `touching(entity)` lists the entities touching its colliders now. The hooks `collisionStart` and `collisionEnd` (`(entity, self, ctx, event)`) run when contact starts and ends, on the collider's entity and on its body's; `event` has `other` (the entity touched), `collider`, `otherCollider` and `sensor` (true when either is a sensor).
+
+The graph view has nodes for these: **Get velocity**, **Ray** (hit and how far, in one of six directions), **Touching** and **Push** (a kick, or setting the velocity).
+
+Still to come: collision layers, joints, and 2D physics.
 
 ## Projects
 
@@ -172,7 +194,7 @@ With `"slots": ["a.material.json", "b.material.json"]` it's several materials, o
 
 - **Paths:** Unity's are kept: `Assets/Pack/Models/A.fbx` is `assets/Pack/Models/A.fbx`.
 - **Materials:** a `.mat` becomes a material asset. Unity's Standard and URP Lit shaders are read; other shaders keep their main texture and colour.
-- **Prefabs:** each GameObject becomes an entity, and its mesh a `Model` showing that mesh of its FBX (`part`) with its materials. Unity's axes (left-handed) and each model's import scale (from its `.meta` and the FBX's units) are converted. Colliders, lights and scripts are skipped, and listed in the result's `notes`.
+- **Prefabs:** each GameObject becomes an entity, and its mesh a `Model` showing that mesh of its FBX (`part`) with its materials. Unity's axes (left-handed) and each model's import scale (from its `.meta` and the FBX's units) are converted. Rigidbodies become `RigidBody`, and box, sphere, capsule and mesh colliders become `Collider` (a convex mesh collider as **hull**); a GameObject's second and later colliders go on child entities. Lights and scripts are skipped, and listed in the result's `notes`, as are colliders switched off.
 - **Not yet:** prefabs saved by Unity 2018.3 or later as copies of a model or another prefab (nested prefabs and variants), scenes, and animations.
 
 ### Prefabs

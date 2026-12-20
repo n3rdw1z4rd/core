@@ -167,4 +167,53 @@ export const visualTests: TestSuite = {
         const once = graphToCode(codeToGraph(source));
         assert.equal(graphToCode(codeToGraph(once)), once);
     },
+
+    async 'graph view: physics nodes (velocity, ray, touching, push) make code that runs and reads back'() {
+        const reg = visualRegistry(['jump']);
+        const g = createGraph();
+        const jump = addNode(g, reg.get('game/input')!, [0, 0], { action: 'jump' });
+        const ray = addNode(g, reg.get('game/ray')!, [0, 100], { direction: 'down', distance: 0.6 });
+        const both = addNode(g, reg.get('logic/and-or')!, [200, 0], { op: 'and' });
+        const push = addNode(g, reg.get('do/push')!, [400, 0], { y: 5 });
+        connect(g, reg, { node: jump.id, port: 'pressed' }, { node: both.id, port: 'a' });
+        connect(g, reg, { node: ray.id, port: 'hit' }, { node: both.id, port: 'b' });
+        connect(g, reg, { node: both.id, port: 'result' }, { node: push.id, port: 'when' });
+        const vel = addNode(g, reg.get('game/velocity')!, [0, 200]);
+        const touching = addNode(g, reg.get('game/touching')!, [0, 300]);
+        const speed = addNode(g, reg.get('field/number')!, [0, 400], { name: 'fall', default: 0 });
+        const setFall = addNode(g, reg.get('do/field')!, [400, 200], { name: 'fall', mode: 'set to' });
+        connect(g, reg, { node: vel.id, port: 'y' }, { node: setFall.id, port: 'value' });
+        const far = addNode(g, reg.get('do/field')!, [400, 300], { name: 'fall', mode: 'add' });
+        connect(g, reg, { node: ray.id, port: 'how far' }, { node: far.id, port: 'value' });
+        connect(g, reg, { node: touching.id, port: 'touching' }, { node: far.id, port: 'when' });
+        void speed;
+
+        const code = graphToCode(g);
+        assert.ok(code.includes("if (!!ctx.input?.isActionJustPressed('jump') && !!ctx.physics.raycast(entity.position, { x: 0, y: -1, z: 0 }, 0.6, { exclude: entity })) ctx.physics.applyImpulse(entity, { x: 0, y: 5, z: 0 });"), code);
+        assert.ok(code.includes('self.fall = ctx.physics.velocity(entity).y;'), code);
+        assert.ok(code.includes('if (!!ctx.physics.touching(entity).length) self.fall += ('), code);
+
+        // it runs (in edit mode physics does nothing: no hit, velocity 0)
+        const rt = new Runtime();
+        const { defineBuiltins } = await import('../engine');
+        defineBuiltins(rt);
+        await rt.defineScript('Jumper', code);
+        const e = rt.world.create('e');
+        rt.world.addComponent(e, 'Jumper');
+        rt.update(1 / 60);
+        assert.equal((e.userData.components.Jumper as any).fall, 0);
+        rt.dispose();
+
+        // and reads back as the same graph's code
+        const back = codeToGraph(code, ['jump']);
+        assert.equal(graphToCode(back), code);
+        assert.deepEqual(types(back).filter((t) => t.startsWith('game/') || t === 'do/push'), ['do/push', 'game/input', 'game/ray', 'game/ray', 'game/touching', 'game/velocity']);
+        // what physics can't show
+        let refused = '';
+        try { codeToGraph('export function update(entity, self, ctx) { ctx.physics.applyForce(entity, { x: 1 }); }'); } catch (e) { refused = (e as Error).message; }
+        assert.ok(refused.includes('applyForce'), refused);
+        refused = '';
+        try { codeToGraph('export function update(entity, self, ctx) { if (ctx.physics.raycast(entity.position, { x: 1, y: 1, z: 0 }, 2)) entity.position.y = 0; }'); } catch (e) { refused = (e as Error).message; }
+        assert.ok(refused.includes('direction'), refused);
+    },
 };

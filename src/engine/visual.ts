@@ -6,8 +6,9 @@ import { addNode, connect, createGraph, getNode, linkInto, NodeRegistry, normali
  * - {@link graphToScript} turns a graph into a script module (what runs, and what the code view
  *   shows), with the graph kept in a comment at its end, so the graph opens again exactly.
  * - {@link scriptToGraph} turns code into a graph, when the code only does what the nodes can:
- *   fields; reading time, input, the transform and fields; maths, comparisons and `if`; setting
- *   the transform and fields. Anything else is refused with what it couldn't show.
+ *   fields; reading time, input, the transform and fields; physics (velocity, a ray, touching);
+ *   maths, comparisons and `if`; setting the transform and fields, and pushing a body. Anything
+ *   else is refused with what it couldn't show.
  * - {@link graphOfScript} picks: the kept graph if the code is still what it made, else the code
  *   turned into a graph.
  *
@@ -25,6 +26,12 @@ const COMPARE_OPS = ['<', '>', '≤', '≥', '=', '≠'] as const;
 const PARTS = ['position', 'rotation', 'scale'] as const;
 const AXES = ['x', 'y', 'z'] as const;
 const MODES = ['set to', 'add', 'subtract', 'multiply by'] as const;
+/** the Ray node's directions, in world space */
+const RAY_DIRECTIONS: Record<string, [number, number, number]> = {
+    down: [0, -1, 0], up: [0, 1, 0], '+x': [1, 0, 0], '−x': [-1, 0, 0], '+z': [0, 0, 1], '−z': [0, 0, -1],
+};
+const PUSHES = ['kick (impulse)', 'set velocity'] as const;
+const vecCode = (x: string, y: string, z: string) => `{ x: ${x}, y: ${y}, z: ${z} }`;
 
 const noRun = () => ({});
 
@@ -74,6 +81,20 @@ export function visualNodes(actions: readonly string[] = []): NodeSpec[] {
         },
         // ── maths
         {
+            type: 'game/velocity', title: 'Get velocity', category: 'game', description: 'How fast the entity\'s RigidBody is moving, in metres per second along each axis (0 without one, and while editing).',
+            outputs: { x: 'number', y: 'number', z: 'number' }, run: noRun,
+        },
+        {
+            type: 'game/ray', title: 'Ray', category: 'game',
+            description: 'Whether something with a Collider is within a distance of the entity in one direction (down: standing on the ground), and how far it is. The entity\'s own body is skipped.',
+            inputs: { distance: { type: 'number', default: 1 } }, params: { direction: { type: 'enum', options: Object.keys(RAY_DIRECTIONS), default: 'down' } },
+            outputs: { hit: 'boolean', 'how far': 'number' }, run: noRun,
+        },
+        {
+            type: 'game/touching', title: 'Touching', category: 'game', description: 'Whether the entity\'s colliders touch anything right now (in play mode).',
+            outputs: { touching: 'boolean' }, run: noRun,
+        },
+        {
             type: 'math/math', title: 'Math', category: 'math', description: 'Two numbers combined.',
             inputs: { a: { type: 'number', default: 0 }, b: { type: 'number', default: 1 } }, params: { op: { type: 'enum', options: [...MATH_OPS], default: '×' } },
             outputs: { result: 'number' }, run: noRun,
@@ -121,6 +142,13 @@ export function visualNodes(actions: readonly string[] = []): NodeSpec[] {
             description: 'Sets, adds to, subtracts from or multiplies one of the component\'s fields. Runs every frame while "when" is yes.',
             inputs: { value: { type: 'any' }, when: { type: 'boolean', default: true } },
             params: { name: { type: 'string', default: 'speed' }, mode: { type: 'enum', options: [...MODES], default: 'set to' } },
+            output: true, run: noRun,
+        },
+        {
+            type: 'do/push', title: 'Push', category: 'do',
+            description: 'Kicks the entity\'s RigidBody (an impulse, e.g. a jump: wire "when" to an input\'s "pressed"), or sets its velocity. Runs every frame while "when" is yes.',
+            inputs: { x: { type: 'number', default: 0 }, y: { type: 'number', default: 0 }, z: { type: 'number', default: 0 }, when: { type: 'boolean', default: true } },
+            params: { how: { type: 'enum', options: [...PUSHES], default: 'kick (impulse)' } },
             output: true, run: noRun,
         },
     ];
@@ -297,6 +325,14 @@ export function graphToCode(graph: GraphDoc): string {
                 if (port === 'amount') return { code: `(ctx.input?.getActionStrength(${action}) ?? 0)`, prec: PREC.atom };
                 return { code: `!!ctx.input?.${port === 'pressed' ? 'isActionJustPressed' : port === 'released' ? 'isActionJustReleased' : 'isActionPressed'}(${action})`, prec: PREC.unary };
             case 'game/transform': return { code: `entity.${PARTS.includes(v.part as any) ? v.part : 'position'}.${AXES.includes(port as any) ? port : 'x'}`, prec: PREC.call };
+            case 'game/velocity': return { code: `ctx.physics.velocity(entity).${AXES.includes(port as any) ? port : 'x'}`, prec: PREC.call };
+            case 'game/ray': {
+                const d = RAY_DIRECTIONS[String(v.direction)] ?? RAY_DIRECTIONS.down;
+                const call = `ctx.physics.raycast(entity.position, ${vecCode(num(d[0]), num(d[1]), num(d[2]))}, ${value(node, 'distance').code}, { exclude: entity })`;
+                if (port === 'how far') return { code: `(${call}?.distance ?? Infinity)`, prec: PREC.atom };
+                return { code: `!!${call}`, prec: PREC.unary };
+            }
+            case 'game/touching': return { code: '!!ctx.physics.touching(entity).length', prec: PREC.unary };
             case 'math/math': {
                 const a = value(node, 'a');
                 const b = value(node, 'b');
@@ -340,6 +376,13 @@ export function graphToCode(graph: GraphDoc): string {
     const statements: string[] = [];
     for (const n of [...nodes].filter((x) => x.type.startsWith('do/') && !x.disabled).sort(byPlace)) {
         let target: string;
+        if (n.type === 'do/push') {
+            const call = n.values.how === 'set velocity' ? 'setVelocity' : 'applyImpulse';
+            const line = `ctx.physics.${call}(entity, ${vecCode(value(n, 'x').code, value(n, 'y').code, value(n, 'z').code)});`;
+            const when = value(n, 'when');
+            statements.push(when.code === 'true' ? `    ${line}` : `    if (${when.code}) ${line}`);
+            continue;
+        }
         if (n.type === 'do/transform') {
             target = `entity.${PARTS.includes(n.values.part as any) ? n.values.part : 'rotation'}.${AXES.includes(n.values.axis as any) ? n.values.axis : 'y'}`;
         } else {
@@ -557,6 +600,89 @@ export function codeToGraph(source: string, actions: readonly string[] = []): Gr
     const inputNode = (action: string) => sharedNode(`input:${action}`, () => ({ node: make('game/input', { action }).id, port: '' }));
     const transformNode = (part: string) => sharedNode(`transform:${part}`, () => ({ node: make('game/transform', { part }).id, port: '' }));
 
+    const entityArg = () => {
+        const e = next();
+        if (e.v !== entityName) fail(`physics in the graph is about the component's own entity (${entityName})`, e);
+    };
+    /** `{ x: …, y: …, z: … }` (axes in any order; a missing one is 0) */
+    const vector = (): Record<'x' | 'y' | 'z', Val> => {
+        eat('{');
+        const out: Record<'x' | 'y' | 'z', Val> = { x: { lit: 0 }, y: { lit: 0 }, z: { lit: 0 } };
+        while (!is('}')) {
+            const k = next();
+            if (!AXES.includes(k.v as any)) fail(`expected x, y or z, found "${k.v}"`, k);
+            eat(':');
+            out[k.v as 'x' | 'y' | 'z'] = expr();
+            if (!is('}')) eat(',');
+        }
+        eat('}');
+        return out;
+    };
+    const literalNumber = (v: Val, t: Tok): number => {
+        if (!('lit' in v) || typeof v.lit !== 'number') fail('the ray\'s direction has to be written out, e.g. { x: 0, y: -1, z: 0 }', t);
+        return (v as { lit: number }).lit;
+    };
+    /** ctx.physics.velocity(entity).x, .raycast(…), .touching(entity).length (after "ctx.physics") */
+    const physicsValue = (at: Tok): Val => {
+        eat('.');
+        const m = next();
+        if (m.v === 'velocity') {
+            eat('(');
+            entityArg();
+            eat(')');
+            eat('.');
+            const axis = next();
+            if (!AXES.includes(axis.v as any)) fail(`${ctxName}.physics.velocity(…).${axis.v} has no node`, axis);
+            return { ...sharedNode('velocity', () => ({ node: make('game/velocity').id, port: '' })), port: axis.v };
+        }
+        if (m.v === 'touching') {
+            eat('(');
+            entityArg();
+            eat(')');
+            eat('.');
+            const l = next();
+            if (l.v !== 'length') fail(`use !!${ctxName}.physics.touching(${entityName}).length`, l);
+            return { ...sharedNode('touching', () => ({ node: make('game/touching').id, port: '' })), port: 'touching' };
+        }
+        if (m.v === 'raycast') {
+            eat('(');
+            const from = next();
+            if (from.v !== entityName) fail(`a ray in the graph starts at the entity: ${entityName}.position`, from);
+            eat('.');
+            const pos = next();
+            if (pos.v !== 'position') fail(`a ray in the graph starts at ${entityName}.position`, pos);
+            eat(',');
+            const t = peek();
+            const d = vector();
+            const dir = [literalNumber(d.x, t), literalNumber(d.y, t), literalNumber(d.z, t)];
+            const name = Object.entries(RAY_DIRECTIONS).find(([, v]) => v.every((x, i) => x === dir[i]))?.[0];
+            if (!name) fail('the ray\'s direction has no node: the graph has down, up, +x, −x, +z and −z', t);
+            eat(',');
+            const distance = expr();
+            if (is(',')) {
+                next();
+                eat('{');
+                const k = next();
+                if (k.v !== 'exclude') fail('a ray in the graph skips the entity: { exclude: entity }', k);
+                eat(':');
+                entityArg();
+                eat('}');
+            }
+            eat(')');
+            const node = make('game/ray', { direction: name });
+            wire(distance, node, 'distance');
+            if (is('?.')) {
+                next();
+                const d2 = next();
+                if (d2.v !== 'distance') fail(`a ray's ?.${d2.v} has no node (?.distance has)`, d2);
+                if (is('??')) { next(); next(); }
+                return { node: node.id, port: 'how far' };
+            }
+            return { node: node.id, port: 'hit' };
+        }
+        return fail(`${ctxName}.physics.${m.v} has no node (velocity, raycast and touching do)`, at);
+    };
+
     const asNode = (v: Val): { node: string; port: string } => {
         if ('node' in v) return v;
         const c = typeof v.lit === 'number' ? make('value/number', { value: v.lit }) : typeof v.lit === 'boolean' ? make('value/yes-no', { value: v.lit }) : make('value/text', { text: v.lit });
@@ -573,8 +699,9 @@ export function codeToGraph(source: string, actions: readonly string[] = []): Gr
         if (locals.has(t.v)) return locals.get(t.v)!;
         if (t.v === selfName) { eat('.'); const n = next(); return fieldValue(n.v, n); }
         if (t.v === ctxName) {
-            if (is('.')) next(); else fail(`only ${ctxName}.dt, ${ctxName}.time and ${ctxName}.input have nodes`);
+            if (is('.')) next(); else fail(`only ${ctxName}.dt, ${ctxName}.time, ${ctxName}.input and ${ctxName}.physics have nodes`);
             const n = next();
+            if (n.v === 'physics') return physicsValue(n);
             if (n.v === 'dt') return { ...timeNode(), port: 'frame time' };
             if (n.v === 'time') return { ...timeNode(), port: 'time' };
             if (n.v === 'input') {
@@ -699,6 +826,25 @@ export function codeToGraph(source: string, actions: readonly string[] = []): Gr
                 const not = 'lit' in c ? { lit: !c.lit } : op('logic/not', {}, { value: c });
                 statement([...conds, not]);
             }
+            return;
+        }
+        if (t.t === 'id' && t.v === ctxName && is('.', 1) && peek(2).v === 'physics') {
+            next(); next(); next();
+            eat('.');
+            const m = next();
+            const how = m.v === 'applyImpulse' ? 'kick (impulse)' : m.v === 'setVelocity' ? 'set velocity' : null;
+            if (!how) fail(`${ctxName}.physics.${m.v} can't be shown in the graph (applyImpulse and setVelocity can, as Push)`, m);
+            eat('(');
+            entityArg();
+            eat(',');
+            const node = make('do/push', { how });
+            const xyz = vector();
+            for (const axis of AXES) wire(xyz[axis], node, axis);
+            eat(')');
+            const when = andAll(conds);
+            if (when) wire(when, node, 'when');
+            if (is(';')) next();
+            actions_.push(node);
             return;
         }
         if (t.t === 'id' && (t.v === entityName || t.v === selfName)) {

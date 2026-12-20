@@ -148,6 +148,14 @@ export const editorTests: TestSuite = {
             s.stop();
             assert.equal(s.world.findByName('Cube')[0].position.y, 3);
             assert.equal(physics.world, null);
+
+            // the colliders are outlined
+            const outlines = (editor.viewport as any).colliders;
+            editor.viewport.step(0);
+            assert.equal(outlines.size, 2);
+            s.removeComponent(floor.uuid, 'Collider');
+            editor.viewport.step(0);
+            assert.equal(outlines.size, 1);
         } finally {
             done();
         }
