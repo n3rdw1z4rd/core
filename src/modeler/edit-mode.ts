@@ -1,4 +1,4 @@
-import type { BufferGeometry, Mesh } from 'three';
+import { Vector3, type BufferGeometry, type Mesh } from 'three';
 import { History } from '../editor/history';
 import { Signal } from '../signal';
 import type { ScreenRect } from './edit-view';
@@ -152,8 +152,12 @@ export class EditMode {
      * Starts moving, rotating or scaling the selected vertices (G, R, S), following the pointer
      * until a click or Enter applies it (one undo step) or Escape or a right click cancels it.
      * Returns why it can't start, or null.
+     *
+     * With `options`, it finishes another tool (extrude): `before` is the mesh before that tool,
+     * so the undo step and cancelling cover both, `label` names the step, `normal` (world) is the
+     * axis "N" constrains to, and starts constrained to.
      */
-    transform(kind: TransformKind): string | null {
+    transform(kind: TransformKind, options: { before?: EditMesh; label?: string; normal?: Vector3; free?: boolean } = {}): string | null {
         const mesh = this.mesh.get();
         const edit = this.edit;
         if (!mesh || !edit) return 'Edit a mesh first (Tab)';
@@ -161,23 +165,133 @@ export class EditMode {
         if (!verts.length) return 'Select something to transform';
         const v = this.viewport;
         mesh.updateWorldMatrix(true, false);
+        const before = options.before ?? edit.clone();
+        const moved = edit.clone();
+        const tool = new PointTransform(kind, verts.map((i) => edit.position(i)), mesh.matrixWorld, v.view.camera, v.size.width, v.size.height, v.pointerAt, options.normal);
+        const input: TransformInput = { axis: options.normal && !options.free ? 'normal' : null, plane: false, typed: '', snap: false };
+        const label = options.label ?? (kind === 'move' ? 'Move' : kind === 'rotate' ? 'Rotate' : 'Scale');
+        this.runModal(input, {
+            update: (at) => {
+                const points = tool.apply(at, input);
+                verts.forEach((i, k) => { for (let c = 0; c < 3; c++) edit.positions[i * 3 + c] = points[k][c]; });
+                writePositions(mesh, edit, verts);
+                v.updateEditPositions(verts);
+                return (options.label ? `${options.label}: ` : '') + tool.describe(input);
+            },
+            confirm: () => {
+                edit.recomputeNormals(verts);
+                const after = edit.clone();
+                const still = verts.every((i) => [0, 1, 2].every((c) => after.positions[i * 3 + c] === moved.positions[i * 3 + c]));
+                if (still && !options.before) {
+                    edit.copyFrom(before);
+                    return;
+                }
+                this.record(label, mesh, edit, before, after);
+            },
+            cancel: () => {
+                edit.copyFrom(before);
+                if (options.before) this.write(mesh, edit);
+                else {
+                    writePositions(mesh, edit, verts);
+                    v.updateEditPositions(verts);
+                }
+            },
+        });
+        return null;
+    }
+
+    /**
+     * Extrudes (E): the selected faces as a region, moving along its normal, or else the
+     * selected edges, moving freely. One undo step with the move; cancelling takes it all back.
+     * Returns why it can't, or null.
+     */
+    extrude(): string | null {
+        const mesh = this.mesh.get();
+        const edit = this.edit;
+        if (!mesh || !edit) return 'Edit a mesh first (Tab)';
         const before = edit.clone();
-        const tool = new PointTransform(kind, verts.map((i) => edit.position(i)), mesh.matrixWorld, v.view.camera, v.size.width, v.size.height, v.pointerAt);
+        const faces = edit.extrudeFaces();
+        const edges = faces ? null : edit.extrudeEdges();
+        if (!faces && !edges) return 'Select faces or edges to extrude';
+        this.write(mesh, edit);
+        mesh.updateWorldMatrix(true, false);
+        const normal = faces ? new Vector3(...faces.normal).transformDirection(mesh.matrixWorld) : undefined;
+        return this.transform('move', { before, label: 'Extrude', normal });
+    }
+
+    /**
+     * Insets the selected faces (I): a rim inside their region's edge, as wide as the pointer
+     * says (moving it towards the region's middle), or a typed width in metres; Ctrl for steps of
+     * 1 cm. One undo step; cancelling takes it back. Returns why it can't, or null.
+     */
+    inset(): string | null {
+        const mesh = this.mesh.get();
+        const edit = this.edit;
+        if (!mesh || !edit) return 'Edit a mesh first (Tab)';
+        const before = edit.clone();
+        const made = edit.insetFaces();
+        if (!made) return edit.selectedFaces.size ? 'The selected faces have no edge to inset from: they close the mesh' : 'Select faces to inset';
+        this.write(mesh, edit);
+        const v = this.viewport;
+        mesh.updateWorldMatrix(true, false);
+        // measured on screen from the region's middle, in metres there
+        const centre = new Vector3();
+        for (const p of made.from) centre.add(new Vector3(...p));
+        centre.divideScalar(made.from.length).applyMatrix4(mesh.matrixWorld);
+        const cam = v.view.camera;
+        const toScreen = (p: Vector3) => { const q = p.clone().project(cam); return { x: (q.x + 1) / 2 * v.size.width, y: (1 - q.y) / 2 * v.size.height }; };
+        const c = toScreen(centre);
+        const right = new Vector3().setFromMatrixColumn(cam.matrixWorld, 0).normalize();
+        const r = toScreen(centre.clone().add(right));
+        const pxPerMetre = Math.max(1e-6, Math.hypot(r.x - c.x, r.y - c.y));
+        // the scale of the mesh's own space, so a width in metres is one in the world
+        const scale = new Vector3().setFromMatrixScale(mesh.matrixWorld);
+        const local = 1 / Math.max(1e-9, (Math.abs(scale.x) + Math.abs(scale.y) + Math.abs(scale.z)) / 3);
+        const start = v.pointerAt;
+        const d0 = Math.hypot(start.x - c.x, start.y - c.y);
         const input: TransformInput = { axis: null, plane: false, typed: '', snap: false };
+        let width = 0;
+        this.runModal(input, {
+            axes: false,
+            update: (at) => {
+                const typed = input.typed === '' || input.typed === '-' ? null : Number(input.typed);
+                if (typed !== null) width = typed;
+                else {
+                    const d = Math.hypot(at.x - c.x, at.y - c.y);
+                    width = Math.max(0, d0 - d) / pxPerMetre;
+                    if (input.snap) width = Math.round(width * 100) / 100;
+                }
+                made.verts.forEach((i, k) => { for (let a = 0; a < 3; a++) edit.positions[i * 3 + a] = made.from[k][a] + made.dirs[k][a] * width * local; });
+                writePositions(mesh, edit, made.verts);
+                v.updateEditPositions(made.verts);
+                return `Inset: ${+width.toFixed(4)} m  ·  move towards the middle, or type a width; click or Enter applies, Esc cancels`;
+            },
+            confirm: () => {
+                edit.recomputeNormals(made.verts);
+                this.record('Inset', mesh, edit, before, edit.clone());
+            },
+            cancel: () => {
+                edit.copyFrom(before);
+                this.write(mesh, edit);
+            },
+        });
+        return null;
+    }
+
+    /**
+     * Runs a modal tool: the pointer and keys go to it (X/Y/Z and Shift+X/Y/Z set an axis unless
+     * `axes` is false, N the normal, numbers are typed, Ctrl steps) until it applies or cancels.
+     */
+    private runModal(input: TransformInput, tool: { update(at: { x: number; y: number }): string; confirm(): void; cancel(): void; axes?: boolean }): void {
+        const v = this.viewport;
         let at = v.pointerAt;
-        const update = () => {
-            const points = tool.apply(at, input);
-            verts.forEach((i, k) => { for (let c = 0; c < 3; c++) edit.positions[i * 3 + c] = points[k][c]; });
-            writePositions(mesh, edit, verts);
-            v.updateEditPositions(verts);
-            this.status.set(tool.describe(input));
-        };
+        const update = () => this.status.set(tool.update(at));
         v.beginModal({
             move: (x, y, e) => { at = { x, y }; input.snap = e.ctrlKey || e.metaKey; update(); },
             key: (e) => {
                 const k = /^Key[A-Z]$/.test(e.code) ? e.code.slice(3).toLowerCase() : e.key.toLowerCase();
-                if (k === 'x' || k === 'y' || k === 'z') {
-                    const axis = k as Axis;
+                if (tool.axes !== false && (k === 'x' || k === 'y' || k === 'z' || k === 'n')) {
+                    const axis = k === 'n' ? 'normal' : (k as Axis);
                     const same = input.axis === axis && input.plane === e.shiftKey;
                     input.axis = same ? null : axis;
                     input.plane = !same && e.shiftKey;
@@ -188,25 +302,10 @@ export class EditMode {
                 else return;
                 update();
             },
-            confirm: () => {
-                this.status.set('');
-                edit.recomputeNormals(verts);
-                const after = edit.clone();
-                if (verts.every((i) => [0, 1, 2].every((c) => after.positions[i * 3 + c] === before.positions[i * 3 + c]))) {
-                    edit.copyFrom(before);
-                    return;
-                }
-                this.record(kind === 'move' ? 'Move' : kind === 'rotate' ? 'Rotate' : 'Scale', mesh, edit, before, after);
-            },
-            cancel: () => {
-                this.status.set('');
-                edit.copyFrom(before);
-                writePositions(mesh, edit, verts);
-                v.updateEditPositions(verts);
-            },
+            confirm: () => { this.status.set(''); tool.confirm(); },
+            cancel: () => { this.status.set(''); tool.cancel(); },
         });
         update();
-        return null;
     }
 
     /** an undo step for a change of the mesh: from one copy of it to another */

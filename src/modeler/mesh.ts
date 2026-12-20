@@ -455,8 +455,9 @@ export class EditMesh {
      * Vertices no face (and no degenerate triangle) uses go, the others keep their position, data
      * and selection; a face's repeated corners are joined, and a face left with fewer than three
      * corners (or one through a vertex twice) goes. The selection is kept, as the mode has it.
+     * Returns where each vertex kept is now.
      */
-    rebuild(faces: FaceSpec[], degenerate = this.degenerate): void {
+    rebuild(faces: FaceSpec[], degenerate = this.degenerate): Map<number, number> {
         const n = new EditMesh();
         n.vertexLayout = this.vertexLayout;
         n.loopLayout = this.loopLayout;
@@ -512,6 +513,7 @@ export class EditMesh {
         } else {
             this.select([...this.selectedVerts], true, 'vertex');
         }
+        return map;
     }
 
     /** Each face as a {@link FaceSpec}, with its selection. */
@@ -655,6 +657,175 @@ export class EditMesh {
     }
 
     /**
+     * The edges around the selected faces' region: each as the loop running along it in the
+     * region's face (so its direction is the face's), where the edge has no other selected face.
+     */
+    private regionBoundary(faces: Set<number>): number[] {
+        const out: number[] = [];
+        for (const f of faces) for (const l of this.faceLoops[f]) {
+            const inRegion = this.edgeLoops[this.loopEdge[l]].filter((x) => faces.has(this.loopFace[x])).length;
+            if (inRegion === 1) out.push(l);
+        }
+        return out;
+    }
+
+    /** the vertex at the end of a loop's edge (the next corner's) */
+    private loopNext(l: number): number {
+        const ls = this.faceLoops[this.loopFace[l]];
+        return this.loopVert[ls[(ls.indexOf(l) + 1) % ls.length]];
+    }
+
+    /** a loop's data with its normal cleared (a new face's corner: worked out once it has a shape) */
+    private flatData(l: number): number[] {
+        const d = [...this.loopData[l]];
+        const n = this.loopLayout.find((x) => x.name === 'normal' && x.itemSize === 3);
+        if (n) d.fill(0, n.offset, n.offset + 3);
+        return d;
+    }
+
+    /**
+     * Copies the selected faces' region off the mesh and joins it back with a wall along its
+     * edge, as Blender's extrude: the copy is where the region was (move it after). Returns the
+     * copy's vertices (selected now) and the region's normal, or null with no faces selected.
+     */
+    extrudeFaces(): { verts: number[]; normal: [number, number, number] } | null {
+        const faces = new Set(this.selectedFaces);
+        if (!faces.size) return null;
+        const normal = [0, 0, 0];
+        for (const f of faces) this.faceNormal(f).forEach((x, k) => (normal[k] += x));
+        const len = Math.hypot(...normal) || 1;
+        const boundary = this.regionBoundary(faces);
+        const copy = new Map<number, number>();
+        const dup = (v: number) => {
+            let c = copy.get(v);
+            if (c === undefined) {
+                const [x, y, z] = this.position(v);
+                copy.set(v, (c = this.addVertex(x, y, z, [...this.vertData[v]])));
+            }
+            return c;
+        };
+        const specs = this.faceSpecs().map((s, f) => (faces.has(f) ? { ...s, verts: s.verts.map(dup) } : { ...s, selected: false }));
+        for (const l of boundary) {
+            const a = this.loopVert[l], b = this.loopNext(l);
+            const ls = this.faceLoops[this.loopFace[l]];
+            const lb = ls[(ls.indexOf(l) + 1) % ls.length];
+            specs.push({ verts: [a, b, dup(b), dup(a)], data: [this.flatData(l), this.flatData(lb), this.flatData(lb), this.flatData(l)], material: this.faceMaterial[this.loopFace[l]], selected: false });
+        }
+        const made = [...copy.values()];
+        const map = this.rebuild(specs);
+        const verts = made.map((v) => map.get(v)!).filter((v) => v !== undefined);
+        this.selectRegion(verts);
+        return { verts, normal: normal.map((x) => x / len) as [number, number, number] };
+    }
+
+    /**
+     * Extrudes the selected edges (those on no selected face) into a strip of quads, as Blender
+     * does: the new edges are where the old ones were (move them after). Returns the new
+     * vertices (selected now), or null with no edges selected.
+     */
+    extrudeEdges(): { verts: number[] } | null {
+        const edges = [...this.selectedEdges];
+        if (!edges.length) return null;
+        const copy = new Map<number, number>();
+        const dup = (v: number) => {
+            let c = copy.get(v);
+            if (c === undefined) {
+                const [x, y, z] = this.position(v);
+                copy.set(v, (c = this.addVertex(x, y, z, [...this.vertData[v]])));
+            }
+            return c;
+        };
+        const specs = this.faceSpecs().map((s) => ({ ...s, selected: false }));
+        for (const e of edges) {
+            // the strip runs against a face on the edge, so it faces the same way
+            const l = this.edgeLoops[e][0];
+            if (l === undefined) continue;
+            const a = this.loopVert[l], b = this.loopNext(l);
+            const ls = this.faceLoops[this.loopFace[l]];
+            const lb = ls[(ls.indexOf(l) + 1) % ls.length];
+            specs.push({ verts: [b, a, dup(a), dup(b)], data: [this.flatData(lb), this.flatData(l), this.flatData(l), this.flatData(lb)], material: this.faceMaterial[this.loopFace[l]], selected: false });
+        }
+        const made = [...copy.values()];
+        const map = this.rebuild(specs);
+        const verts = made.map((v) => map.get(v)!).filter((v) => v !== undefined);
+        this.selectRegion(verts);
+        return { verts };
+    }
+
+    /**
+     * Insets the selected faces' region, as Blender's inset: a rim of quads inside its edge, the
+     * region's corners on that edge made again inside it. Starts with no thickness: returns the
+     * new corners (selected now, with the region) with which way each moves in, per metre, so
+     * that the rim is the same width all round.
+     */
+    insetFaces(): { verts: number[]; from: [number, number, number][]; dirs: [number, number, number][] } | null {
+        const faces = new Set(this.selectedFaces);
+        if (!faces.size) return null;
+        const boundary = this.regionBoundary(faces);
+        if (!boundary.length) return null;
+        // which way is in, at each corner on the edge: the mean of its two edges' inward sides
+        const inward = new Map<number, number[][]>();
+        for (const l of boundary) {
+            const a = this.loopVert[l], b = this.loopNext(l);
+            const n = this.faceNormal(this.loopFace[l]);
+            const pa = this.position(a), pb = this.position(b);
+            const d = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
+            const len = Math.hypot(...d) || 1;
+            // n × d: the face's inside, to the left of its edge
+            const i = [(n[1] * d[2] - n[2] * d[1]) / len, (n[2] * d[0] - n[0] * d[2]) / len, (n[0] * d[1] - n[1] * d[0]) / len];
+            for (const v of [a, b]) (inward.get(v) ?? inward.set(v, []).get(v)!).push(i);
+        }
+        const copy = new Map<number, number>();
+        for (const v of inward.keys()) {
+            const [x, y, z] = this.position(v);
+            copy.set(v, this.addVertex(x, y, z, [...this.vertData[v]]));
+        }
+        const dup = (v: number) => copy.get(v) ?? v;
+        const specs = this.faceSpecs().map((s, f) => (faces.has(f) ? { ...s, verts: s.verts.map(dup) } : { ...s, selected: false }));
+        for (const l of boundary) {
+            const a = this.loopVert[l], b = this.loopNext(l);
+            const ls = this.faceLoops[this.loopFace[l]];
+            const lb = ls[(ls.indexOf(l) + 1) % ls.length];
+            specs.push({ verts: [a, b, dup(b), dup(a)], data: [this.flatData(l), this.flatData(lb), this.flatData(lb), this.flatData(l)], material: this.faceMaterial[this.loopFace[l]], selected: false });
+        }
+        const order = [...copy.entries()];
+        const regionVerts = new Set<number>();
+        for (const f of faces) for (const v of this.faceVerts(f)) regionVerts.add(dup(v));
+        const map = this.rebuild(specs);
+        const verts: number[] = [], from: [number, number, number][] = [], dirs: [number, number, number][] = [];
+        for (const [orig, made] of order) {
+            const v = map.get(made);
+            if (v === undefined) continue;
+            const sides = inward.get(orig)!;
+            const sum = [0, 0, 0];
+            for (const i of sides) for (let k = 0; k < 3; k++) sum[k] += i[k];
+            const len = Math.hypot(...sum) || 1;
+            const dir = sum.map((x) => x / len);
+            // farther at a corner, so each side's rim is as wide: 1 / cos of half the turn
+            const along = Math.max(0.2, sides[0][0] * dir[0] + sides[0][1] * dir[1] + sides[0][2] * dir[2]);
+            verts.push(v);
+            from.push(this.position(v));
+            dirs.push(dir.map((x) => x / along) as [number, number, number]);
+        }
+        // the region (now inside the rim) stays selected
+        this.selectRegion([...regionVerts].map((v) => map.get(v)!).filter((v) => v !== undefined));
+        return { verts, from, dirs };
+    }
+
+    /** selects these vertices (and what they close), as the mode shows it */
+    private selectRegion(verts: number[]): void {
+        const mode = this.mode;
+        this.clearSelection();
+        this.select(verts, true, 'vertex');
+        if (mode !== 'vertex') {
+            // keep only what the mode would pick, flushed from it
+            const picked = [...this.selected(mode)];
+            this.clearSelection();
+            this.select(picked, true, mode);
+        }
+    }
+
+    /**
      * Works out the normals again at these vertices (after moving them), keeping which corners
      * are smooth together: corners at a vertex that had the same normal share the new one, the
      * mean of their faces' normals by their angle at the vertex. Corners with other normals (a
@@ -678,6 +849,8 @@ export class EditMesh {
             const groups: number[][] = [];
             for (const l of loops) {
                 const n = this.loopData[l].slice(o, o + 3);
+                // a corner with no normal yet (a face just made) is flat: on its own
+                if (n.every((x) => x === 0)) { groups.push([l]); continue; }
                 const g = groups.find((g) => this.loopData[g[0]].slice(o, o + 3).every((x, i) => Math.abs(x - n[i]) < 1e-4));
                 if (g) g.push(l); else groups.push([l]);
             }

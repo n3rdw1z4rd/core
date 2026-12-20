@@ -10,7 +10,7 @@ app.
 
 This is the plan agreed before any code. Change this file when a decision changes.
 
-**Status:** milestones 1 (import, view and export) and 2 (the editable mesh, and edit mode's selection) are built. Milestone 3 is under way: move, rotate and scale, delete, merge and tris to quads are built.
+**Status:** milestones 1 (import, view and export) and 2 (the editable mesh, and edit mode's selection) are built. Milestone 3 is under way: move, rotate and scale, delete, merge, tris to quads, extrude and inset are built.
 
 ## Ground rules
 
@@ -134,7 +134,12 @@ Milestone 3 comes in parts, one PR each:
    along a world axis, Shift+X/Y/Z across it, a typed number, Ctrl for steps, click or Enter
    applies, Esc or right-click cancels), delete by select mode (X), merge at center (M) and by
    distance, and tris to quads (Alt+J).
-2. **Extrude and inset** (E, I).
+2. **Extrude and inset (built):** E extrudes the selected faces as one region (a wall of quads
+   round it) and moves it along its normal (N constrains to it, X/Y/Z as G does), or else the
+   selected edges into a strip, moving freely. I insets the selected faces' region: a rim of
+   quads of one width all round. New faces' normals are worked out flat once they have a
+   shape. Cancelling either takes the whole step back, unlike Blender, which leaves the
+   extruded copy in place.
 3. **Loop cut, bevel and fill** (Ctrl+R, Ctrl+B, F).
 4. **Normals and smoothing:** shade smooth and flat, recalculate outside, flip.
 5. **Primitives and the mirror modifier**, and transforming objects in object mode.

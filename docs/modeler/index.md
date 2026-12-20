@@ -63,6 +63,8 @@ To change the mesh (also in the **Mesh** menu):
 | … along an axis | X, Y or Z while moving (again to free it); Shift + X, Y or Z: across that axis |
 | … by a number | type it while moving: metres, degrees or a factor (`-` flips it) |
 | … in steps | hold Ctrl: 0.1 m, 5°, 0.1 |
+| Extrude | E: the selected faces, moving along their normal (N, X, Y, Z constrain), or else the selected edges; Esc takes it back |
+| Inset faces | I: a rim inside the selected faces; move towards their middle, or type a width in metres |
 | Delete | X or Delete: the selected vertices, edges or faces, as the select mode picks (with the faces on them) |
 | Merge at center | M: the selected vertices into one |
 | Merge by distance | Mesh → Merge by distance: selected vertices closer than 0.1 mm |

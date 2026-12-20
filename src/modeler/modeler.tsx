@@ -296,6 +296,8 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     const editInvert = () => editMode.change('Invert selection', (e) => e.invertSelection());
     const editLinked = () => editMode.change('Select linked', (e) => e.selectLinked());
     const transform = (kind: TransformKind) => { const why = editMode.transform(kind); if (why) say(why); };
+    const extrude = () => { const why = editMode.extrude(); if (why) say(why); };
+    const inset = () => { const why = editMode.inset(); if (why) say(why); };
     const what = (mode: SelectMode, n: number) => plural(n, mode === 'vertex' ? 'vertex' : mode, mode === 'vertex' ? 'vertices' : undefined);
     const deleteSelected = (mode: SelectMode = editMode.selectMode.get()) => {
         const edit = editMode.edit;
@@ -351,6 +353,9 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             { label: 'Move', shortcut: 'G', onSelect: () => transform('move'), disabled: off },
             { label: 'Rotate', shortcut: 'R', onSelect: () => transform('rotate'), disabled: off },
             { label: 'Scale', shortcut: 'S', onSelect: () => transform('scale'), disabled: off },
+            'separator',
+            { label: 'Extrude', shortcut: 'E', title: 'The selected faces (along their normal), or else the selected edges', onSelect: extrude, disabled: off },
+            { label: 'Inset faces', shortcut: 'I', title: 'A rim inside the selected faces', onSelect: inset, disabled: off },
             'separator',
             { label: 'Delete vertices', shortcut: 'X in vertex mode', onSelect: () => deleteSelected('vertex'), disabled: off },
             { label: 'Delete edges', shortcut: 'X in edge mode', onSelect: () => deleteSelected('edge'), disabled: off },
@@ -635,7 +640,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             {options.version ? <span className="modeler-status-version" title="Core Modeler version">{options.version}</span> : null}
             <span className="modeler-status-message">{message}</span>
             <span className="modeler-status-hint">{Signal.computed(() => (editMode.mesh.get()
-                ? 'G R S move/rotate/scale · X deletes · M merges · click/drag selects · 1 2 3 vertex/edge/face · Alt+Z X-ray · Tab object mode'
+                ? 'G R S move/rotate/scale · E extrudes · I insets · X deletes · M merges · click/drag selects · 1 2 3 vertex/edge/face · Alt+Z X-ray · Tab object mode'
                 : 'Middle-drag orbit · Shift pans · wheel zooms · Alt+left-drag orbits · Numpad . frames · Tab edits'))}</span>
         </footer>
     ) as HTMLElement;
@@ -672,6 +677,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             layout();
         });
     };
+    let toolText = '';
     const offs = [
         version.subscribe(refresh),
         model.subscribe(refresh),
@@ -695,7 +701,11 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         offActive,
         editMode.changed.subscribe(refresh),
         editMode.written.subscribe(bump),
-        editMode.status.subscribe((text) => { if (text) say(text, 0); else if (message.get().startsWith('Move') || message.get().startsWith('Rotate') || message.get().startsWith('Scale')) say(''); }),
+        editMode.status.subscribe((text) => {
+            // a running tool's text, until it ends (unless something else was said since)
+            if (text) say((toolText = text), 0);
+            else if (message.get() === toolText) say('');
+        }),
         editMode.mesh.subscribe((m) => {
             modeChoice.set(m ? 'edit' : 'object');
             root.classList.toggle('modeler-editing', !!m);
@@ -770,6 +780,8 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             if (!mod(e) && k === 'a') return run(e.altKey ? editNone : editAll);
             if (!mod(e) && !e.altKey && (k === 'g' || k === 'r' || k === 's')) return run(() => transform(k === 'g' ? 'move' : k === 'r' ? 'rotate' : 'scale'));
             if (!mod(e) && !e.altKey && (k === 'x' || e.key === 'Delete')) return run(() => deleteSelected());
+            if (!mod(e) && !e.altKey && k === 'e') return run(extrude);
+            if (!mod(e) && !e.altKey && k === 'i') return run(inset);
             if (!mod(e) && !e.altKey && k === 'm') return run(mergeAtCenter);
             if (!mod(e) && e.altKey && k === 'j') return run(trisToQuads);
             if (!mod(e) && (k === 'h' || e.key === ' ' || e.key === 'Escape')) return;

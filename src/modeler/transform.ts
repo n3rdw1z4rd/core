@@ -10,8 +10,8 @@ const AXES: Record<Axis, Vector3> = { x: new Vector3(1, 0, 0), y: new Vector3(0,
 
 /** How a transform is constrained and what was typed: see {@link PointTransform}. @category Modeler */
 export interface TransformInput {
-    /** along (or, with `plane`, across) one world axis, or free */
-    axis: Axis | null;
+    /** along (or, with `plane`, across) one world axis or the normal given, or free */
+    axis: Axis | 'normal' | null;
     /** with `axis`: in the plane across it (Shift+X), not along it */
     plane: boolean;
     /** a number typed, as Blender takes one: metres, degrees or a factor; '' when none */
@@ -55,6 +55,8 @@ export class PointTransform {
         private readonly width: number,
         private readonly height: number,
         start: ScreenPoint,
+        /** the direction N constrains to (world): a face's normal, for extrude */
+        private readonly normal?: Vector3,
     ) {
         this.inverse = matrix.clone().invert();
         this.world = original.map((p) => new Vector3(...p).applyMatrix4(matrix));
@@ -76,19 +78,20 @@ export class PointTransform {
     /** What the transform is now, for the status line: "Move X 0.25 m". */
     describe(input: TransformInput): string {
         const what = this.kind === 'move' ? 'Move' : this.kind === 'rotate' ? 'Rotate' : 'Scale';
-        const along = input.axis ? ` ${input.plane ? `across ${input.axis.toUpperCase()}` : input.axis.toUpperCase()}` : '';
+        const name = input.axis === 'normal' ? 'the normal' : input.axis?.toUpperCase();
+        const along = input.axis ? ` ${input.plane ? `across ${name}` : input.axis === 'normal' ? 'along the normal' : name}` : '';
         const fmt = (x: number) => String(+x.toFixed(4));
         const amount = input.typed !== '' ? `${input.typed}${this.kind === 'rotate' ? '°' : ''}`
             : this.kind === 'move' ? (input.axis && !input.plane ? `${fmt(this.value)} m` : `${fmt(this.delta.x)}, ${fmt(this.delta.y)}, ${fmt(this.delta.z)} m`)
             : this.kind === 'rotate' ? `${fmt(this.value)}°` : `× ${fmt(this.value)}`;
-        return `${what}${along}: ${amount}  ·  X Y Z constrain (Shift+: across), type a number, click or Enter to apply, Esc or right-click to cancel`;
+        return `${what}${along}: ${amount}  ·  X Y Z${this.normal ? ' N' : ''} constrain (Shift+: across), type a number, click or Enter to apply, Esc or right-click to cancel`;
     }
 
     /* ── the three kinds ───────────────────────────────────────── */
 
     private move(at: ScreenPoint, input: TransformInput, typed: number | null): Matrix4 {
         const d = this.delta.set(0, 0, 0);
-        const axis = input.axis ? AXES[input.axis] : null;
+        const axis = this.axisOf(input);
         if (typed !== null) {
             // a number: so far along the axis (along X when free)
             d.copy(axis && !input.plane ? axis : AXES.x).multiplyScalar(typed);
@@ -113,7 +116,7 @@ export class PointTransform {
     private rotate(at: ScreenPoint, input: TransformInput, typed: number | null): Matrix4 {
         // about the axis, or the line of sight
         const toViewer = this.viewDirection().negate();
-        const axis = input.axis ? AXES[input.axis].clone() : toViewer.clone();
+        const axis = this.axisOf(input)?.clone() ?? toViewer.clone();
         let degrees: number;
         if (typed !== null) degrees = typed;
         else {
@@ -139,9 +142,23 @@ export class PointTransform {
             if (input.snap) f = Math.round(f * 10) / 10;
         }
         this.value = f;
-        if (!input.axis) return new Matrix4().makeScale(f, f, f);
-        const s = (k: Axis) => ((k === input.axis) !== input.plane ? f : 1);
-        return new Matrix4().makeScale(s('x'), s('y'), s('z'));
+        const axis = this.axisOf(input);
+        if (!axis) return new Matrix4().makeScale(f, f, f);
+        // along the axis: I + (f - 1)·a·aᵀ; across it: f·I + (1 - f)·a·aᵀ
+        const [k, base] = input.plane ? [1 - f, f] : [f - 1, 1];
+        const { x, y, z } = axis;
+        return new Matrix4().set(
+            base + k * x * x, k * x * y, k * x * z, 0,
+            k * y * x, base + k * y * y, k * y * z, 0,
+            k * z * x, k * z * y, base + k * z * z, 0,
+            0, 0, 0, 1,
+        );
+    }
+
+    /** the constraint's direction, if any (the normal falls back to free when there's none) */
+    private axisOf(input: TransformInput): Vector3 | null {
+        if (input.axis === 'normal') return this.normal?.clone().normalize() ?? null;
+        return input.axis ? AXES[input.axis] : null;
     }
 
     /* ── the view ──────────────────────────────────────────────── */
