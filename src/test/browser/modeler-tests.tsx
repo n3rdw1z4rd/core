@@ -1,0 +1,192 @@
+// The modeler in a real page: opening a Unity package and one of its prefabs, picking in the
+// outliner and the view, hiding, and exporting glTF (which needs a browser) that reads back.
+import type { Mesh, MeshStandardMaterial, Object3D } from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { assert, type TestSuite } from '../assert';
+import { createModeler, exportGlb, exportGltf, exportObj } from '../../modeler';
+import { triangleGlb } from '../gltf-fixture';
+import { unityPackageBytes } from '../unity-fixture';
+
+const frame = () => new Promise((r) => requestAnimationFrame(() => r(undefined)));
+const wait = async (until: () => boolean, ms = 4000) => {
+    const end = Date.now() + ms;
+    while (!until()) {
+        if (Date.now() > end) throw new Error('timed out');
+        await frame();
+    }
+};
+const meshes = (o: Object3D) => { const out: Mesh[] = []; o.traverse((x) => { if ((x as Mesh).isMesh) out.push(x as Mesh); }); return out; };
+
+function mount() {
+    const host = document.createElement('div');
+    host.style.cssText = 'position:fixed;inset:0;width:1100px;height:700px';
+    document.body.append(host);
+    const modeler = createModeler(host);
+    modeler.viewport.stop();
+    return { modeler, host, done: () => { modeler.dispose(); host.remove(); } };
+}
+
+function drop(target: Element, files: File[]): void {
+    const dt = new DataTransfer();
+    for (const f of files) dt.items.add(f);
+    target.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true }));
+    target.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+}
+
+const row = (root: Element, id: string) => root.querySelector<HTMLElement>(`.smoke-tree-row[data-id="${id}"]`);
+
+export const modelerBrowserTests: TestSuite = {
+    async 'modeler: a dropped .unitypackage lists its prefabs and models; a double-click opens one, with its material'() {
+        const { modeler, host, done } = mount();
+        try {
+            assert.ok(!host.querySelector<HTMLElement>('.modeler-empty')!.hidden, 'the empty view asks for a file');
+            drop(modeler.root, [new File([await unityPackageBytes() as Uint8Array<ArrayBuffer>], 'PolygonTest.unitypackage')]);
+            await wait(() => !!modeler.package.get() && !!host.querySelector('.modeler-package .smoke-tree-row'));
+            const pane = host.querySelector('.modeler-package')!;
+            assert.ok(!(pane as HTMLElement).hidden, 'the package panel shows');
+            const prefab = row(pane, 'Assets/PolygonTest/Prefabs/SM_Prop_Crate_01.prefab');
+            assert.ok(prefab, pane.textContent!);
+            assert.ok(row(pane, 'Assets/PolygonTest/Models/SM_Prop_Crate_01.fbx'), 'and the model');
+
+            prefab!.click();
+            prefab!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+            await wait(() => modeler.model.get()?.name === 'SM_Prop_Crate_01');
+            await wait(() => !!host.querySelector('.modeler-outliner .smoke-tree-row'));
+            assert.ok(host.querySelector<HTMLElement>('.modeler-empty')!.hidden, 'the empty view goes');
+            const doc = modeler.model.get()!;
+            const [mesh] = meshes(doc.root);
+            assert.equal((mesh.material as MeshStandardMaterial).name, 'Atlas_Mat');
+
+            // picking it in the outliner selects it, and the properties show it
+            row(host.querySelector('.modeler-outliner')!, mesh.uuid)!.click();
+            assert.deepEqual(modeler.selection.get(), [mesh]);
+            await wait(() => host.querySelector('.modeler-props')!.textContent!.includes('Materials (selected)'));
+            const props = host.querySelector('.modeler-props')!.textContent!;
+            assert.ok(props.includes('Tri') && props.includes('Atlas_Mat'), props);
+
+            // H hides what's selected, Alt+H shows it again
+            dispatchEvent(new KeyboardEvent('keydown', { key: 'h' }));
+            assert.equal(mesh.visible, false);
+            assert.deepEqual(modeler.selection.get(), []);
+            dispatchEvent(new KeyboardEvent('keydown', { key: 'h', altKey: true }));
+            assert.equal(mesh.visible, true);
+            // A selects all; Alt+A none
+            dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
+            assert.ok(modeler.selection.get().includes(mesh), 'A selects the mesh');
+            dispatchEvent(new KeyboardEvent('keydown', { key: 'a', altKey: true }));
+            assert.deepEqual(modeler.selection.get(), []);
+        } finally {
+            done();
+        }
+    },
+
+    async 'modeler: a click in the view selects the mesh under it; Shift+click takes it away again'() {
+        const { modeler, done } = mount();
+        try {
+            await modeler.openFiles([{ name: 'tri.glb', bytes: triangleGlb() }]);
+            const doc = modeler.model.get()!;
+            const [mesh] = meshes(doc.root);
+            const v = modeler.viewport;
+            v.step(0);
+            v.viewFrom('front');
+            v.frame(undefined, false);
+            v.step(0);
+            // the middle of the triangle, on screen
+            mesh.geometry.computeBoundingBox();
+            const c = mesh.geometry.boundingBox!.getCenter(mesh.position.clone()).applyMatrix4(mesh.matrixWorld);
+            const at = v.view.worldToScreen(c);
+            assert.equal(v.pick(at.x, at.y), mesh);
+            v.onPick!(v.pick(at.x, at.y), false);
+            assert.deepEqual(modeler.selection.get(), [mesh]);
+            v.onPick!(mesh, true);
+            assert.deepEqual(modeler.selection.get(), []);
+            v.onPick!(null, false);
+            assert.deepEqual(modeler.selection.get(), []);
+        } finally {
+            done();
+        }
+    },
+
+    async 'modeler: glb and gltf exports read back with the same mesh, material and texture; OBJ brings its texture'() {
+        const { modeler, done } = mount();
+        try {
+            const opened = await modeler.library.readPackage({ name: 'PolygonTest.unitypackage', bytes: await unityPackageBytes() });
+            modeler.package.set(opened);
+            await modeler.openFromPackage({ prefabs: ['Assets/PolygonTest/Prefabs/SM_Prop_Crate_01.prefab'] });
+            const doc = modeler.model.get()!;
+            const [mesh] = meshes(doc.root);
+
+            const glb = await exportGlb(doc);
+            const back = await new GLTFLoader().parseAsync(glb.buffer.slice(glb.byteOffset, glb.byteOffset + glb.byteLength) as ArrayBuffer, '');
+            const [read] = meshes(back.scene);
+            assert.ok(read, 'a mesh');
+            assert.equal(read.geometry.attributes.position.count, mesh.geometry.attributes.position.count);
+            const m = read.material as MeshStandardMaterial;
+            assert.equal(m.name, 'Atlas_Mat');
+            assert.ok(m.map !== null, 'with its texture');
+            assert.equal(m.alphaTest, 0.4);
+
+            const files = await exportGltf(doc);
+            const names = Object.keys(files).sort();
+            assert.deepEqual(names, ['SM_Prop_Crate_01.bin', 'SM_Prop_Crate_01.gltf', 'SM_Prop_Crate_01_0.png']);
+            const json = JSON.parse(String(files['SM_Prop_Crate_01.gltf']));
+            assert.equal(json.buffers[0].uri, 'SM_Prop_Crate_01.bin');
+            assert.equal(json.images[0].uri, 'SM_Prop_Crate_01_0.png');
+
+            const obj = await exportObj(doc);
+            assert.deepEqual(Object.keys(obj).sort(), ['Atlas_01.png', 'SM_Prop_Crate_01.mtl', 'SM_Prop_Crate_01.obj']);
+            assert.ok(String(obj['SM_Prop_Crate_01.mtl']).includes('map_Kd Atlas_01.png'), String(obj['SM_Prop_Crate_01.mtl']));
+        } finally {
+            done();
+        }
+    },
+
+    async 'modeler: File → Open… uses an in-page file input and opens the picked model'() {
+        const { modeler, host, done } = mount();
+        const click = HTMLInputElement.prototype.click;
+        HTMLInputElement.prototype.click = function () {}; // no real dialog in a test
+        try {
+            const item = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('.smoke-menu-item')].find((x) => x.textContent?.includes(label));
+            for (const button of host.querySelectorAll<HTMLButtonElement>('.smoke-menu-button')) {
+                button.click();
+                if (item('Open…')) break;
+                button.click();
+            }
+            item('Open…')!.click();
+            await wait(() => document.querySelector('input[type=file]') !== null);
+            const input = document.querySelector<HTMLInputElement>('input[type=file]')!;
+            assert.ok(input.multiple, 'several files can be picked');
+            assert.ok(input.accept.split(',').includes('.glb'), `models are offered: ${input.accept}`);
+            const dt = new DataTransfer();
+            dt.items.add(new File([triangleGlb() as Uint8Array<ArrayBuffer>], 'tri.glb', { type: 'model/gltf-binary' }));
+            input.files = dt.files;
+            input.dispatchEvent(new Event('change'));
+            await wait(() => modeler.model.get()?.root.getObjectByName('Tri') !== undefined);
+            assert.equal(document.querySelector('input[type=file]'), null);
+        } finally {
+            HTMLInputElement.prototype.click = click;
+            done();
+        }
+    },
+
+    'modeler: the version is at the left of the status bar'() {
+        const host = document.createElement('div');
+        document.body.append(host);
+        const modeler = createModeler(host, { version: '9.9.9 · abc1234' });
+        modeler.viewport.stop();
+        try {
+            const first = host.querySelector('.modeler-status')!.firstElementChild!;
+            assert.equal(first.textContent, '9.9.9 · abc1234');
+        } finally {
+            modeler.dispose();
+            host.remove();
+        }
+        const { host: plain, done } = mount();
+        try {
+            assert.equal(plain.querySelector('.modeler-status-version'), null);
+        } finally {
+            done();
+        }
+    },
+};
+

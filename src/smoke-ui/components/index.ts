@@ -2,9 +2,9 @@
  * smoke-ui components (formerly `@n3rdw1z4rd/smoke-ui-components`): themeable controls bound to
  * {@link Signal}s (`Panel`, `Row`, `Slider`, `Checkbox`, `Toggle`, `Choices`, `NumberField`,
  * `SeedField`, `Button`, `Stat`, `Section`, `Vec3Group`, `Tabs`, `visibleWhen`), dialogs (`Sheet`,
- * `ask`, `confirmBox`, `alertBox`), a file dialog (`pickFiles`), dockable windows (`DockHost`,
- * `Dock`, `DockLayout`) and scroll/drag on number fields (`scrubNumbers`). Every style is a `var(--smoke-*)` token; the
- * default theme is applied when the first component renders, and `setTheme()` changes it.
+ * `ask`, `confirmBox`, `alertBox`, `busyBox`), a file dialog (`pickFiles`), dockable windows
+ * (`DockHost`, `Dock`, `DockLayout`) and scroll/drag on number fields (`scrubNumbers`). Every
+ * style is a `var(--smoke-*)` token; the default theme is applied when the first component renders, and `setTheme()` changes it.
  *
  * To write them as JSX, set up JSX: see `@n3rdw1z4rd/core/smoke-ui`.
  *
@@ -15,7 +15,7 @@ import type { Signal } from "../../signal";
 
 export { scrubNumbers, stepValue, wheelPixels, type ScrubOptions, type NumberLimits } from "./numbers";
 export { Tabs, type TabPage } from "./Tabs";
-export { Sheet, ask, confirmBox, alertBox, type DialogButton } from "./Sheet";
+export { Sheet, ask, confirmBox, alertBox, busyBox, type DialogButton } from "./Sheet";
 export * from "./tokens";
 export * from "./theme";
 export { Panel } from "./Panel";

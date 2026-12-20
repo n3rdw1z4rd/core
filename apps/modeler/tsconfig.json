@@ -1,0 +1,19 @@
+{
+    // type-checks the modeler app (the page and the desktop main process): npx tsc -p apps/modeler
+    "extends": "../../tsconfig.json",
+    "compilerOptions": {
+        "noEmit": true,
+        "allowImportingTsExtensions": true,
+        "rootDir": "../..",
+        "types": ["vite/client", "node"],
+        "paths": {
+            "@n3rdw1z4rd/core": ["../../src/index.ts"],
+            "@n3rdw1z4rd/core/modeler": ["../../src/modeler/index.ts"],
+            "@n3rdw1z4rd/core/electron": ["../../src/electron/index.ts"],
+            "@n3rdw1z4rd/core/jsx-runtime": ["../../src/smoke-ui/jsx-runtime.ts"],
+            "@n3rdw1z4rd/core/jsx-dev-runtime": ["../../src/smoke-ui/jsx-dev-runtime.ts"]
+        }
+    },
+    "include": ["main.ts", "desktop/main.ts", "vite.config.ts", "../../src"],
+    "exclude": ["dist", "desktop/stage", "desktop/out"]
+}
