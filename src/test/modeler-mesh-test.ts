@@ -449,6 +449,59 @@ export const modelerMeshTests: TestSuite = {
         assert.ok(p.faceNormal(t as number)[2] > 0.99, 'facing as the triangle beside it');
         assert.equal(p.fill(), 'There is a face there already');
     },
+
+    'edit mesh: shade smooth gives each vertex one normal; auto smooth keeps sharp edges; flat gives each face its own'() {
+        const m = EditMesh.fromGeometry(new BoxGeometry(2, 2, 2));
+        const o = m.loopLayout.find((l) => l.name === 'normal')!.offset;
+        const at = (v: number) => new Set(m.vertLoops(v).map((l) => m.loopData[l].slice(o, o + 3).map((x) => x.toFixed(4)).join()));
+        m.shadeSmooth(range(m.faceCount));
+        const k = (1 / Math.sqrt(3)).toFixed(4);
+        for (let v = 0; v < m.vertexCount; v++) {
+            const normals = at(v);
+            assert.equal(normals.size, 1);
+            assert.ok([...normals][0].split(',').every((x) => x.replace('-', '') === k), 'a corner normal');
+        }
+        // a box's edges bend 90°: over 30°, they stay sharp
+        m.shadeSmooth(range(m.faceCount), 30);
+        for (let v = 0; v < m.vertexCount; v++) assert.equal(at(v).size, 3);
+        // only the top's corners smooth; then flat again
+        m.shadeSmooth(range(m.faceCount));
+        m.shadeFlat(range(m.faceCount).filter((f) => m.faceVerts(f).every((v) => m.position(v)[1] === 1)));
+        const top = range(m.vertexCount).find((v) => m.position(v).join() === '1,1,1')!;
+        assert.equal(at(top).size, 2); // the top's own, and the sides' shared one
+        roundTrip(m.toGeometry(), 'after shading');
+        // a mesh with no normals gets them
+        const g = new BoxGeometry(2, 2, 2);
+        g.deleteAttribute('normal');
+        const bare = EditMesh.fromGeometry(g);
+        bare.shadeFlat(range(bare.faceCount));
+        assert.ok(bare.toGeometry().getAttribute('normal') !== undefined, 'normals added');
+    },
+
+    'edit mesh: flip turns faces over; recalculate outside turns them back, on a closed box and an open one'() {
+        const box = () => { const m = EditMesh.fromGeometry(new BoxGeometry(2, 2, 2)); m.setMode('face'); return m; };
+        const outward = (m: EditMesh) => range(m.faceCount).every((f) => { const n = m.faceNormal(f), c = m.faceCenter(f); return n[0] * c[0] + n[1] * c[1] + n[2] * c[2] > 0; });
+        const m = box();
+        const o = m.loopLayout.find((l) => l.name === 'normal')!.offset;
+        assert.equal(m.flipFaces([0, 1, 5]), 3);
+        assert.ok(!outward(m), 'some face in');
+        assert.ok(m.faceNormal(0).every((x, k) => Math.abs(x - m.loopData[m.faceLoops[0][0]][o + k]) < 1e-6), 'the normals turned with the face');
+        assert.equal(m.recalculateOutside(range(m.faceCount)), 3);
+        assert.ok(outward(m), 'all out again');
+        assert.equal(m.recalculateOutside(range(m.faceCount)), 0);
+        // all of it turned in: it turns out again as one
+        const inside = box();
+        inside.flipFaces(range(inside.faceCount));
+        assert.equal(inside.recalculateOutside(range(inside.faceCount)), 12);
+        assert.ok(outward(inside), 'out');
+        // an open box, all turned in
+        const open = box();
+        open.select(range(open.faceCount).filter((f) => open.faceVerts(f).every((v) => open.position(v)[1] === 1)));
+        open.deleteSelected();
+        open.flipFaces(range(open.faceCount));
+        assert.equal(open.recalculateOutside(range(open.faceCount)), 10);
+        assert.ok(outward(open), 'the open box faces out');
+    },
 };
 
 const range = (n: number) => Array.from({ length: n }, (_, i) => i);

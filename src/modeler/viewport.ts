@@ -71,6 +71,8 @@ export class ModelViewport {
     onPick: ((object: Object3D | null, add: boolean) => void) | null = null;
     /** X-ray, in edit mode: elements behind the mesh show through and are picked */
     readonly xray = new Signal(false);
+    /** in edit mode, each face's normal drawn as a short line */
+    readonly showNormals = new Signal(false);
     /** in edit mode, a click picked an element of the edit mesh's mode (null: nothing), Shift held or not */
     onEditPick: ((element: number | null, add: boolean) => void) | null = null;
     /** in edit mode, a box was dragged: Shift adds to the selection, Ctrl takes away */
@@ -139,6 +141,7 @@ export class ModelViewport {
             this.scene.overrideMaterial = s === 'solid' ? this.solid : s === 'wireframe' ? this.wire : null;
         }));
         this.off.push(this.xray.subscribe((on) => this.edit?.setXray(on)));
+        this.off.push(this.showNormals.subscribe((on) => this.edit?.showNormals(on)));
         this.box = document.createElement('div');
         this.box.className = 'modeler-box-select';
         this.box.hidden = true;
@@ -162,6 +165,7 @@ export class ModelViewport {
         this.doc?.root.updateMatrixWorld(true);
         this.edit = new EditView(mesh, edit);
         this.edit.setXray(this.xray.get());
+        this.edit.showNormals(this.showNormals.get());
     }
 
     /** The mesh being edited, if any. */

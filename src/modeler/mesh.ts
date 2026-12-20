@@ -1197,6 +1197,170 @@ export class EditMesh {
         return { verts, from, dirs, max: Number.isFinite(max) ? max : 1 };
     }
 
+    /* ── normals ──────────────────────────────────────────────── */
+
+    /** Where the loops' normals are in their data, adding a `normal` attribute if there's none. */
+    ensureNormals(): number {
+        let layout = this.loopLayout.find((l) => l.name === 'normal' && l.itemSize === 3);
+        if (!layout) {
+            const offset = this.loopLayout.reduce((n, l) => n + l.itemSize, 0);
+            layout = { name: 'normal', itemSize: 3, normalized: false, array: 'Float32Array', offset };
+            this.loopLayout = [...this.loopLayout, layout];
+            for (const d of this.loopData) d.push(0, 0, 0);
+        }
+        return layout.offset;
+    }
+
+    /**
+     * Shades faces smooth (as Blender's Shade Smooth): at each vertex, their corners share one
+     * normal, the mean of the faces' by their angle there. With `maxAngle` (degrees, as Blender's
+     * auto smooth), only across edges where the faces bend less than that: sharper edges stay
+     * hard. Other faces keep their normals. Default: the selected faces.
+     */
+    shadeSmooth(faces: Iterable<number> = this.selectedFaces, maxAngle?: number): void {
+        const o = this.ensureNormals();
+        const chosen = new Set(faces);
+        const normal = new Map<number, [number, number, number]>();
+        const n = (f: number) => normal.get(f) ?? normal.set(f, this.faceNormal(f)).get(f)!;
+        const cos = maxAngle === undefined ? -2 : Math.cos((maxAngle * Math.PI) / 180);
+        const verts = new Set<number>();
+        for (const f of chosen) for (const v of this.faceVerts(f)) verts.add(v);
+        for (const v of verts) {
+            const loops = this.vertLoops(v).filter((l) => chosen.has(this.loopFace[l]));
+            // corners joined across smooth edges at the vertex
+            const group = new Map(loops.map((l) => [l, l]));
+            const root = (l: number): number => { while (group.get(l) !== l) l = group.get(l)!; return l; };
+            for (const e of this.vertEdges[v]) {
+                const around = this.edgeLoops[e].map((l) => this.loopFace[l]).filter((f) => chosen.has(f));
+                if (around.length !== 2) continue;
+                const [a, b] = around.map(n);
+                if (a[0] * b[0] + a[1] * b[1] + a[2] * b[2] < cos) continue;
+                const [la, lb] = around.map((f) => loops.find((l) => this.loopFace[l] === f)!);
+                if (la !== undefined && lb !== undefined) group.set(root(la), root(lb));
+            }
+            const sums = new Map<number, number[]>();
+            for (const l of loops) {
+                const s = sums.get(root(l)) ?? sums.set(root(l), [0, 0, 0]).get(root(l))!;
+                const w = this.cornerAngle(l);
+                const fn = n(this.loopFace[l]);
+                for (let k = 0; k < 3; k++) s[k] += fn[k] * w;
+            }
+            for (const l of loops) {
+                const s = sums.get(root(l))!;
+                const len = Math.hypot(...s);
+                const fn = n(this.loopFace[l]);
+                for (let k = 0; k < 3; k++) this.loopData[l][o + k] = len ? s[k] / len : fn[k];
+            }
+        }
+    }
+
+    /** Shades faces flat (as Blender's Shade Flat): each corner has its face's normal. Default: the selected faces. */
+    shadeFlat(faces: Iterable<number> = this.selectedFaces): void {
+        const o = this.ensureNormals();
+        for (const f of faces) {
+            const n = this.faceNormal(f);
+            for (const l of this.faceLoops[f]) for (let k = 0; k < 3; k++) this.loopData[l][o + k] = n[k];
+        }
+    }
+
+    /** the angle of a face's corner, radians */
+    private cornerAngle(l: number): number {
+        const ls = this.faceLoops[this.loopFace[l]];
+        const i = ls.indexOf(l);
+        const at = this.position(this.loopVert[l]);
+        const prev = this.position(this.loopVert[ls[(i + ls.length - 1) % ls.length]]);
+        const next = this.position(this.loopVert[ls[(i + 1) % ls.length]]);
+        const u = [prev[0] - at[0], prev[1] - at[1], prev[2] - at[2]], w = [next[0] - at[0], next[1] - at[1], next[2] - at[2]];
+        return Math.acos(Math.max(-1, Math.min(1, (u[0] * w[0] + u[1] * w[1] + u[2] * w[2]) / (Math.hypot(...u) * Math.hypot(...w) || 1))));
+    }
+
+    /**
+     * Turns faces over (Blender's Flip): their corners run the other way round and their normals
+     * point the other way. Default: the selected faces. Returns how many.
+     */
+    flipFaces(faces: Iterable<number> = this.selectedFaces): number {
+        const flip = new Set(faces);
+        if (!flip.size) return 0;
+        const n = this.loopLayout.find((l) => l.name === 'normal' && l.itemSize === 3);
+        const specs = this.faceSpecs().map((s, f) => {
+            if (!flip.has(f)) return s;
+            const order = [0, ...range(s.verts.length - 1).map((i) => s.verts.length - 1 - i)];
+            const data = order.map((i) => {
+                const d = [...s.data[i]];
+                if (n) for (let k = 0; k < 3; k++) d[n.offset + k] = -d[n.offset + k];
+                return d;
+            });
+            return { ...s, verts: order.map((i) => s.verts[i]), data };
+        });
+        this.rebuild(specs);
+        return flip.size;
+    }
+
+    /**
+     * Makes faces face outwards (Blender's Recalculate Outside): each connected part of them is
+     * turned to agree with itself across its edges, then the whole part turned over if it faces
+     * in, by its volume when it's closed, else by its face farthest from its middle. Default:
+     * the selected faces. Returns how many faces were turned.
+     */
+    recalculateOutside(faces: Iterable<number> = this.selectedFaces): number {
+        const chosen = new Set(faces);
+        const flip = new Set<number>();
+        const seen = new Set<number>();
+        for (const start of chosen) {
+            if (seen.has(start)) continue;
+            // a part: faces joined by edges with two faces of it, turned to agree as they're reached
+            const part: number[] = [];
+            const turned = new Map<number, boolean>([[start, false]]);
+            const queue = [start];
+            seen.add(start);
+            let closed = true;
+            while (queue.length) {
+                const f = queue.shift()!;
+                part.push(f);
+                for (const l of this.faceLoops[f]) {
+                    const others = this.edgeLoops[this.loopEdge[l]].filter((x) => x !== l && chosen.has(this.loopFace[x]));
+                    if (others.length !== 1) { closed = false; continue; }
+                    const g = this.loopFace[others[0]];
+                    // the same way along the edge: they disagree
+                    const same = this.loopVert[others[0]] === this.loopVert[l];
+                    const want = same !== turned.get(f)!;
+                    if (seen.has(g)) continue;
+                    seen.add(g);
+                    turned.set(g, want);
+                    queue.push(g);
+                }
+            }
+            // which way it faces, as turned
+            const verts = (f: number) => (turned.get(f) ? [...this.faceVerts(f)].reverse() : this.faceVerts(f));
+            let inward: boolean;
+            if (closed) {
+                let volume = 0;
+                for (const f of part) {
+                    const p = verts(f).map((v) => this.position(v));
+                    for (let i = 1; i + 1 < p.length; i++) {
+                        const [a, b, c] = [p[0], p[i], p[i + 1]];
+                        volume += a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
+                    }
+                }
+                inward = volume < 0;
+            } else {
+                const centre = [0, 0, 0];
+                for (const f of part) this.faceCenter(f).forEach((x, k) => (centre[k] += x / part.length));
+                let far = part[0], best = -1;
+                for (const f of part) {
+                    const c = this.faceCenter(f);
+                    const d = Math.hypot(c[0] - centre[0], c[1] - centre[1], c[2] - centre[2]);
+                    if (d > best) [far, best] = [f, d];
+                }
+                const n = this.faceNormal(far).map((x) => (turned.get(far) ? -x : x));
+                const c = this.faceCenter(far);
+                inward = n[0] * (c[0] - centre[0]) + n[1] * (c[1] - centre[1]) + n[2] * (c[2] - centre[2]) < 0;
+            }
+            for (const f of part) if (turned.get(f) !== inward) flip.add(f);
+        }
+        return flip.size ? this.flipFaces(flip) : 0;
+    }
+
     /** selects these vertices (and what they close), as the mode shows it */
     private selectRegion(verts: number[]): void {
         const mode = this.mode;

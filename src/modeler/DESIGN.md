@@ -10,7 +10,7 @@ app.
 
 This is the plan agreed before any code. Change this file when a decision changes.
 
-**Status:** milestones 1 (import, view and export) and 2 (the editable mesh, and edit mode's selection) are built. Milestone 3 is under way: move, rotate and scale, delete, merge, tris to quads, extrude, inset, loop cut, bevel and fill are built.
+**Status:** milestones 1 (import, view and export) and 2 (the editable mesh, and edit mode's selection) are built. Milestone 3 is under way: move, rotate and scale, delete, merge, tris to quads, extrude, inset, loop cut, bevel, fill, and the normals tools (shade smooth, auto smooth and flat, recalculate outside, flip) are built.
 
 ## Ground rules
 
@@ -154,7 +154,16 @@ Milestone 3 comes in parts, one PR each:
    - **Fill** (F) makes a face across selected open edges going once round a hole, or through
      3 or 4 selected vertices, facing the way of the faces around it. F frames in object mode
      only; numpad . frames in both.
-4. **Normals and smoothing:** shade smooth and flat, recalculate outside, flip.
+4. **Normals and smoothing (built):** Mesh → Normals, on the selected faces in edit mode or on
+   every face of the selected meshes in object mode (one undo step for them all).
+   - **Shade smooth** gives each vertex one normal, the angle-weighted mean of its faces'.
+     **Auto smooth (30°)** does that only across edges that bend less than 30°, as Blender's
+     Shade Auto Smooth; sharper edges stay hard. **Shade flat** gives each face its own.
+   - **Recalculate outside** (Shift+N) first turns the faces so neighbours agree (across each
+     edge, the two faces go opposite ways round it), then each connected part faces out: by its
+     signed volume when closed, else so the face farthest from its middle faces away from it.
+   - **Flip** turns faces over, normals with them.
+   - View → Show face normals draws a short line from each face in edit mode.
 5. **Primitives and the mirror modifier**, and transforming objects in object mode.
 
 How the edits work (`EditMesh` and `EditMode.modify`):
