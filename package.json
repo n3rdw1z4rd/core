@@ -159,7 +159,7 @@
     },
     "homepage": "https://github.com/n3rdw1z4rd/core#readme",
     "dependencies": {
-        "heap-js": "^4.0.1"
+        "heap-js": "^4.0.2"
     },
     "peerDependencies": {
         "@codemirror/lang-javascript": "^6.2.5",
@@ -206,17 +206,22 @@
         "@types/node": "^24.19.5",
         "@types/three": "^0.187.0",
         "codemirror": "^6.0.2",
-        "electron": "^45.7.0",
+        "electron": "^45.8.2",
         "esbuild": "^0.28.2",
-        "playwright-core": "^1.66.0",
+        "playwright-core": "^1.66.1",
         "three": "^0.187.0",
-        "tsdown": "^0.23.10",
+        "tsdown": "^0.23.11",
         "tsx": "^4.23.16",
         "typedoc": "^0.28.20",
         "typedoc-plugin-markdown": "^4.14.1",
         "typedoc-vitepress-theme": "^1.1.4",
         "typescript": "^6.0.3",
-        "vite": "^8.4.2",
+        "vite": "^8.4.4",
         "vitepress": "^1.6.4"
+    },
+    "overrides": {
+        "vitepress": {
+            "vite": "^6.4.6"
+        }
     }
 }
