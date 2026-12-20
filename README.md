@@ -24,7 +24,7 @@ new Clock().start((dt) => {
 
 | Import | What it is |
 |---|---|
-| `@n3rdw1z4rd/core` | math and a seedable RNG, signals and events, input with action maps, an ECS, maps, A*, dungeon generation, canvas, WebGL, particles, colour |
+| `@n3rdw1z4rd/core` | math and a seedable RNG, signals and events, input with action maps, an ECS, maps, A*, dungeon generation, canvas, WebGL, particles, colour, a zip writer |
 | `@n3rdw1z4rd/core/three` | Three.js helpers: a scene `World` with component schemas, an editor camera, picking, voxel meshing (needs `three`) |
 | `@n3rdw1z4rd/core/engine` | The game engine: edit and play modes, built-in and script components, projects, a player (needs `three`) |
 | `@n3rdw1z4rd/core/editor` | Core Editor, the game editor, built on the engine: `createEditor()` (needs `three`). [Try it in the browser](https://n3rdw1z4rd.github.io/core/editor/) |

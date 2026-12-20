@@ -1,6 +1,7 @@
 /**
  * A minimal zip writer: files stored as they are (no compression), which every unzip tool
- * reads. Enough for exporting a game; the player script is most of it either way.
+ * reads. Enough for handing over a folder of files as one download (an exported game, a
+ * model and its textures).
  *
  * @module
  */
@@ -24,7 +25,7 @@ function crc32(data: Uint8Array): number {
 /**
  * Packs files into a zip archive. Paths use `/`; text is written as UTF-8.
  *
- * @category Editor
+ * @category Utilities
  */
 export function zip(files: Record<string, string | Uint8Array>, date = new Date()): Uint8Array {
     const enc = new TextEncoder();
