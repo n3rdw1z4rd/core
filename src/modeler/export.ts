@@ -121,6 +121,7 @@ export interface ObjOptions extends ExportOptions {
  */
 export async function exportObj(doc: ModelDoc, options: ObjOptions = {}): Promise<ExportFiles> {
     const scene = exportScene(doc, options);
+    await texturesLoaded(scene);
     const name = fileNameOf(doc.name);
     const files: ExportFiles = {};
 

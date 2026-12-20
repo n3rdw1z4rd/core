@@ -96,8 +96,10 @@ export async function texturesLoaded(object: Object3D, ms = 10_000): Promise<voi
         if ((o as Mesh).isMesh) for (const m of materialsOf(o as Mesh)) for (const [, t] of texturesOf(m)) textures.add(t);
     });
     const ready = (t: Texture) => {
-        const img = t.image as { complete?: boolean; width?: number } | null | undefined;
+        const img = t.image as { complete?: boolean; width?: number; data?: unknown } | null | undefined;
         if (!img) return false;
+        // a data texture still loading has its size but no pixels yet
+        if ('data' in img && img.data == null) return false;
         if (typeof HTMLImageElement !== 'undefined' && img instanceof HTMLImageElement) return img.complete;
         return true;
     };
