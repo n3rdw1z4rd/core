@@ -15,6 +15,8 @@ const wait = async (until: () => boolean, ms = 4000) => {
         await frame();
     }
 };
+/** for reading a package and its FBX: CI's machines can take several seconds */
+const SLOW = 20_000;
 const meshes = (o: Object3D) => { const out: Mesh[] = []; o.traverse((x) => { if ((x as Mesh).isMesh) out.push(x as Mesh); }); return out; };
 
 function mount() {
@@ -61,7 +63,7 @@ export const modelerBrowserTests: TestSuite = {
         try {
             assert.ok(!host.querySelector<HTMLElement>('.modeler-empty')!.hidden, 'the empty view asks for a file');
             drop(modeler.root, [new File([await unityPackageBytes() as Uint8Array<ArrayBuffer>], 'PolygonTest.unitypackage')]);
-            await wait(() => !!modeler.package.get() && !!host.querySelector('.modeler-package .smoke-tree-row'));
+            await wait(() => !!modeler.package.get() && !!host.querySelector('.modeler-package .smoke-tree-row'), SLOW);
             const pane = host.querySelector('.modeler-package')!;
             assert.ok(!(pane as HTMLElement).hidden, 'the package panel shows');
             const prefab = row(pane, 'Assets/PolygonTest/Prefabs/SM_Prop_Crate_01.prefab');
@@ -70,8 +72,8 @@ export const modelerBrowserTests: TestSuite = {
 
             prefab!.click();
             prefab!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
-            await wait(() => modeler.model.get()?.name === 'SM_Prop_Crate_01');
-            await wait(() => !!host.querySelector('.modeler-outliner .smoke-tree-row'));
+            await wait(() => modeler.model.get()?.name === 'SM_Prop_Crate_01', SLOW);
+            await wait(() => !!host.querySelector('.modeler-outliner .smoke-tree-row'), SLOW);
             assert.ok(host.querySelector<HTMLElement>('.modeler-empty')!.hidden, 'the empty view goes');
             const doc = modeler.model.get()!;
             const [mesh] = meshes(doc.root);
@@ -80,7 +82,7 @@ export const modelerBrowserTests: TestSuite = {
             // picking it in the outliner selects it, and the properties show it
             row(host.querySelector('.modeler-outliner')!, mesh.uuid)!.click();
             assert.deepEqual(modeler.selection.get(), [mesh]);
-            await wait(() => host.querySelector('.modeler-props')!.textContent!.includes('Materials (selected)'));
+            await wait(() => host.querySelector('.modeler-props')!.textContent!.includes('Materials (selected)'), SLOW);
             const props = host.querySelector('.modeler-props')!.textContent!;
             assert.ok(props.includes('Tri') && props.includes('Atlas_Mat'), props);
 
