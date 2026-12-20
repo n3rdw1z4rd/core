@@ -39,6 +39,26 @@ The keys are Blender's.
 
 The outliner lists the model's objects: click one to select it, double-click to frame it, F2 to rename it, and the eye hides it. The properties on the right show the selected object, the model's counts (meshes, vertices, triangles, materials, textures, bones), its materials and their textures, its animations (with a play button each), and the import's notes.
 
+## Edit mode
+
+Tab edits the selected mesh: its vertices, edges and faces are drawn over it, and clicks and boxes select them. Tab again goes back to object mode; the mesh keeps its selection for next time. The Object and Edit buttons at the top do the same.
+
+| | |
+|---|---|
+| Edit mode / object mode | Tab |
+| Select vertices, edges, faces | 1, 2, 3 (or the buttons at the top) |
+| Select | click; Shift + click adds or takes away |
+| Box select | left-drag; with Shift it adds, with Ctrl it takes away |
+| Select all, none, invert | A, Alt + A, Ctrl + I |
+| Select linked | Ctrl + L: everything connected to what's selected |
+| X-ray | Alt + Z: see and select through the mesh |
+| Frame the selection | numpad `.`, or F |
+| Undo, redo | Ctrl + Z, Ctrl + Shift + Z (or Ctrl + Y) |
+
+Without X-ray, only what you can see is selected: a box around a cube selects its front, not its back. The properties show how many vertices, edges and faces are selected, and whether the mesh is closed. Moving and changing the mesh comes next.
+
+Quads in OBJ and FBX files arrive as two triangles each, so their diagonals show as edges.
+
 ## Exporting
 
 **File → Export**, or **Export .glb** at the top right. With objects selected, each format asks whether to export only them.
