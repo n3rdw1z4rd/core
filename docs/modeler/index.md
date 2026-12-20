@@ -5,7 +5,7 @@ Core Modeler is a small model editor: one model at a time (a few meshes, their a
 **[Open Core Modeler](https://n3rdw1z4rd.github.io/core/modeler/)** in your browser: nothing to install.
 
 ::: info Still being built
-This is milestone 1 of the [design](https://github.com/n3rdw1z4rd/core/blob/main/src/modeler/DESIGN.md): import, view and export. Editing meshes, materials, rigs and animations comes in the milestones after it.
+See the [design](https://github.com/n3rdw1z4rd/core/blob/main/src/modeler/DESIGN.md) for what's built. Import, view, export and editing meshes work now; materials, UVs, rigs and animations come in the milestones after it.
 :::
 
 ## Opening models
@@ -16,6 +16,16 @@ Drop files on the window, or use **File → Open…** (Ctrl+O):
 - **Unity packages** (`.unitypackage`): the Package panel lists the package's prefabs and models, in its folders, with a search. Double-click one, or pick it and press **Open**, to open it as the model. **Add to model** puts it beside what's open. A prefab comes with its materials and textures, as Unity shows it; a model file alone comes at the scale Unity imports it with, with the materials in the file. Nested prefabs and prefab variants aren't read yet: the Notes section lists them, and anything else the import couldn't bring across.
 
 With a model open, dropping more files asks whether to open them as a model of their own or add them to this one. **File → Import into this model…** adds them too.
+
+## Adding and arranging objects
+
+**File → New** starts an empty model. **Add** (Shift+A) puts a shape at the origin: a plane, cube, circle, UV sphere, ico sphere, cylinder, cone or torus, at Blender's sizes. With no model open, it starts one; in edit mode, the shape goes into the mesh you're editing, selected.
+
+| | |
+|---|---|
+| Move, rotate, scale | G, R, S, as in edit mode: X, Y or Z constrain, type a number, click or Enter applies, Esc cancels |
+| Duplicate | Shift + D: copies, then moves them |
+| Delete | X or Delete |
 
 ## Moving around and selecting
 

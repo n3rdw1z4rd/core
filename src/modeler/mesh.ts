@@ -1,4 +1,4 @@
-import { BufferAttribute, BufferGeometry, type TypedArray } from 'three';
+import { BufferAttribute, BufferGeometry, Matrix3, Vector3, type Matrix4, type TypedArray } from 'three';
 
 /**
  * How `EditMesh` holds one attribute of the geometry it came from: its name, how many numbers
@@ -416,6 +416,41 @@ export class EditMesh {
         const m = new EditMesh();
         m.copyFrom(this);
         return m;
+    }
+
+    /**
+     * Adds another edit mesh's vertices and faces (a primitive added in edit mode), placed by
+     * `matrix`, and selects them alone; returns the new vertices. Corner data goes across by
+     * name (normals turned with the matrix); what the other mesh lacks is 0 (a colour, white).
+     * This mesh must have no vertex attributes beyond positions (skin weights, shape keys).
+     */
+    append(other: EditMesh, matrix?: Matrix4): number[] {
+        if (this.vertexLayout.length) throw new Error('append needs a mesh with no skin weights or shape keys');
+        const p = new Vector3();
+        const verts = Array.from({ length: other.vertexCount }, (_, v) => {
+            p.fromArray(other.positions, v * 3);
+            if (matrix) p.applyMatrix4(matrix);
+            return this.addVertex(p.x, p.y, p.z);
+        });
+        const turn = matrix ? new Matrix3().getNormalMatrix(matrix) : null;
+        const width = this.loopLayout.reduce((n, l) => n + l.itemSize, 0);
+        const data = (l: number) => {
+            const out = new Array<number>(width).fill(0);
+            for (const to of this.loopLayout) {
+                const from = other.loopLayout.find((x) => x.name === to.name && x.itemSize === to.itemSize);
+                for (let k = 0; k < to.itemSize; k++) out[to.offset + k] = from ? other.loopData[l][from.offset + k] : to.name.startsWith('color') ? 1 : 0;
+                if (from && to.name === 'normal' && turn) {
+                    p.fromArray(out, to.offset).applyMatrix3(turn);
+                    if (p.lengthSq()) p.normalize();
+                    p.toArray(out, to.offset);
+                }
+            }
+            return out;
+        };
+        for (let f = 0; f < other.faceCount; f++) this.addFace(other.faceLoops[f].map((l) => verts[other.loopVert[l]]), other.faceLoops[f].map(data), 0);
+        this.source = { vertices: [], triangleFace: [] };
+        this.selectRegion(verts);
+        return verts;
     }
 
     /** Becomes a copy of another edit mesh (for undo, and for edits that build a new one). */
