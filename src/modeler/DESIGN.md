@@ -1,0 +1,185 @@
+# Modeler: design
+
+The Modeler, `@n3rdw1z4rd/core/modeler`, is a small model editor built from core: a minimal
+Blender for what a solo game developer needs to create, edit, rig and animate one model. It
+works on one model at a time (a few meshes and their armature), never on whole scenes. Importing
+Unity packages is one way to bring a model in.
+
+Like the Core Editor, it runs on the web (GitHub Pages, `/core/modeler/`) and as its own desktop
+app.
+
+This is the plan agreed before any code. Change this file when a decision changes.
+
+## Ground rules
+
+- **The modeler uses only core.** It adds no runtime dependencies. three.js stays a peer
+  dependency; its `examples/jsm` loaders and exporters are fine, because they ship with three.
+- **Core changes go in separate PRs.** Anything outside `src/modeler` and `apps/modeler`
+  (`package.json` exports, `src/three`, `src/smoke-ui`, `src/electron`, shared UI moved out of
+  `src/editor`) gets its own branch off `main` and its own PR. The `modeler` branch picks it up
+  once it's merged.
+- **Leave the editor alone.** Another line of work is changing `src/editor/editor.tsx`, so the
+  modeler touches it only where it must, with one-line edits.
+- **The maintainer bumps versions by hand,** never in these PRs.
+
+## Decisions
+
+| Question | Decision |
+|---|---|
+| Remove the editor's Unity import, or share it? | **Share.** `src/engine/unity.ts` stays in `./engine`. The editor keeps its import, and both apps use the same library. |
+| Export formats | **glTF** (`.gltf` with `.bin` and textures beside it, and `.glb`), **OBJ** and **STL** (for 3D printing). More formats can come later. |
+| Formats to read | `.unitypackage`, `.fbx`, `.glb`, `.gltf` and `.obj`. Not UE4: `.uasset` is proprietary and changes between versions, and Synty's Unity packs already contain the FBX files. |
+| Keymap | **Blender-like**: Tab for object and edit mode, 1/2/3 for vertex/edge/face, G/R/S, X/Y/Z to constrain to an axis, E for extrude, I for inset, Ctrl+R for loop cut, and so on. The panels and look can still follow Godot. |
+| Modifiers, shape keys, sculpting | A mirror modifier with the mesh tools (milestone 3). Shape keys with animation (milestone 6). Subdivision, array, LODs and **sculpting come later**, after milestone 6. |
+| Branch | **`modeler`**, off `main`, kept apart from `engine`. |
+| Desktop app | **Core Modeler**: host `modeler`, its own `userData` folder (`Core Modeler`), and updates from `https://n3rdw1z4rd.github.io/core/modeler`. The maintainer picks the icon. |
+
+## Packages and folders
+
+| Path | What it is | Published |
+|---|---|---|
+| `src/modeler` | the modeler as a library: `createModeler(element, options)` mounts all of it | `./modeler` |
+| `apps/modeler` | the app: page, `main.ts`, `vite.config.ts`, the Electron `desktop/` folder | no |
+
+`./modeler` is ESM-only, like `./editor`. Core's main entry point doesn't import it.
+
+## Milestones
+
+1. **App shell, import, view and export.** Details below.
+2. **The editable mesh**, and edit mode with vertex, edge and face selection.
+3. **Mesh tools:**
+   - move, rotate and scale
+   - extrude, inset, loop cut, bevel, merge, delete and fill
+   - normals and smoothing
+   - primitives
+   - a mirror modifier
+4. **Materials and UVs:** PBR materials, textures, a material per face, unwrapping and a UV view, then UV editing.
+5. **Armature and skinning:** bones, parenting a mesh to the armature, and automatic weights, then weight painting.
+6. **Animation:** a timeline, keyframes on bones and objects, several clips per model, a dope sheet, then curves and shape keys.
+
+After these: subdivision and array modifiers, LODs, sculpting, and other export formats.
+
+Undo and redo run through every milestone, following `src/editor/history.ts`.
+
+## The model document
+
+The modeler edits a **`ModelDoc`**, its own document, separate from the engine's `SceneDoc`:
+
+- objects in a tree, each a mesh, an armature or an empty, with a transform and a pivot
+- materials
+- animation clips
+
+Milestone 1 holds the meshes as three `BufferGeometry`, because nothing can edit them yet.
+Milestone 2 replaces that with the editable mesh below.
+
+### The editable mesh (milestone 2)
+
+three's `BufferGeometry` is a render format with no topology, and core has no half-edge or
+similar structure, so the modeler brings its own. It will be **BMesh-like**, as in Blender:
+vertices, edges, faces, and one **loop** per face corner.
+
+- **Loops hold the per-corner attributes:** UVs, normals and colours.
+- **Vertices hold position and skin weights.**
+- **Why not plain half-edge:** game meshes such as Synty's are often non-manifold, and their
+  vertices are split wherever a UV seam or a hard edge runs. Plain half-edge copes badly with
+  both. BMesh's radial loop cycles handle non-manifold edges.
+- **Import:** weld the vertices that share a position, and keep the splits on the loops.
+- **Export:** split them back into a `BufferGeometry`.
+
+That makes import → edit → export lossless, so imported models stay usable after editing. The
+round trip gets tests of its own.
+
+## Milestone 1 in detail
+
+### The app
+
+- `apps/modeler/` copies `apps/editor/`'s shape:
+  - `index.html` and `main.ts`, which calls `createModeler`
+  - `vite.config.ts`, with the same aliases to core's source and a build manifest
+  - `desktop/main.ts` and `desktop/build.mjs`
+- npm scripts: `modeler`, `modeler:build` and `modeler:desktop`. These change `package.json`,
+  so they go in the core PR, see below.
+- `docs.yml` builds it into `docs/.vitepress/dist/modeler` (`MODELER_OUT`).
+- `modeler-desktop.yml` is the same as `editor-desktop.yml`, for the modeler.
+
+### The UI (smoke-ui)
+
+- **Viewport:** three.js with core's editor camera, picking and adaptive grid. It has an
+  orbit/fly camera, frame-selected (numpad `.`), wireframe and shaded views, and lights.
+- **Outliner:** the model's objects, as a tree.
+- **Properties:** the selected object's transform, mesh stats (vertices, triangles, materials)
+  and materials. Read-only in milestone 1.
+- **Import notes** for anything the importer couldn't bring across.
+- **Animation:** if the model has clips, a list of them with play and pause. Editing them is
+  milestone 6.
+- **Menu:** File → Open / Import / Export, plus dropping files on the window.
+
+### Import
+
+- **Loose files:** `.fbx`, `.glb`, `.gltf` with its `.bin` and textures, and `.obj` with its
+  `.mtl`. Dropped or opened together, so that relative paths resolve.
+- **`.unitypackage`:**
+  1. `readUnityPackage`, then `unityContents`.
+  2. The chooser lists the prefabs and models. Opening one opens it as the model; ticking
+     several imports them into one model.
+  3. `importUnity` gives assets and `PrefabDoc`s.
+  4. A headless engine `Runtime` builds them, so the engine's model and material loading
+     (`.mat` → material, FBX unit scale, mirrored Z) is reused rather than written again.
+  5. Once its models have loaded, the built hierarchy is copied into a `ModelDoc`: plain three
+     objects, with the engine's components removed and materials and textures resolved.
+- **Large packs:** the Synty pack (648 prefabs and 605 FBX files in 45 MB) has to stay
+  responsive. The list stays virtual at 2000 items, as the editor's is, and only the chosen
+  items are parsed.
+
+### Export
+
+- **glTF** (`GLTFExporter`, from three's examples):
+  - `.glb`: one file
+  - `.gltf`: the JSON, with its `.bin` and textures beside it. They're written into a folder
+    where a folder can be picked, and otherwise as a zip (`src/editor/zip.ts` has a zip writer,
+    which would move to a shared place).
+  - Exports meshes, materials, textures, skins and animation clips.
+- **OBJ** (`OBJExporter`): geometry, UVs and normals.
+  - three's exporter doesn't write a `.mtl`, so the modeler writes one itself, with the textures
+    beside it.
+  - Skinned meshes are exported in their current pose.
+- **STL** (`STLExporter`), for 3D printing:
+  - binary by default, with ASCII as an option
+  - one file for all the meshes, or one per mesh
+  - Skinned meshes are exported in their current pose.
+  - Two options, because printers differ from game engines:
+    - **Units:** game models are in metres, and slicers read STL as millimetres. Offer a scale
+      (×1000 by default, or a target height).
+    - **Up axis:** slicers are Z-up and three is Y-up, so turn the model to Z-up by default.
+- **Selection:** export the whole model, or only the selected objects.
+- **Saving:** with the File System Access pickers (`showSaveFilePicker`, and
+  `showDirectoryPicker` for a `.gltf` folder) where there are any, as the editor's folder
+  storage does (`src/editor/store.ts`). That covers Chromium and the desktop app. Elsewhere, a
+  download (a zip for `.gltf`). Core's `desktop` bridge needs nothing new.
+
+### Core PRs milestone 1 needs (each off `main`)
+
+1. **`./modeler` export and npm scripts:**
+   - `package.json`: `exports["./modeler"]`, plus the `modeler`, `modeler:build` and
+     `modeler:desktop` scripts
+   - the Pages build in `docs.yml`
+   - `modeler-desktop.yml`
+2. **Shared import UI:** move `chooseUnityImport` (`src/editor/unity-import.tsx`) and the zip
+   writer (`src/editor/zip.ts`) somewhere both apps can import, so the modeler doesn't pull in
+   the editor.
+   - Where to: a small `src/engine/ui/`, or smoke-ui components. To be settled in that PR.
+   - The editor's side is a one-line import change.
+
+### Done when
+
+- The web build serves at `/core/modeler/`, and the desktop app stages and runs.
+- These work, each with a test:
+  - a `.unitypackage` from the test fixture opens, shows its contents, and opens a prefab with
+    its materials
+  - loose `.fbx`, `.glb`, `.gltf` and `.obj` files open
+  - each export format writes a file that three's own loader reads back with the same meshes,
+    vertex counts and materials. For STL, the vertex counts and the bounds after scaling.
+- The user's Synty pack imports and previews; the user checks this by hand.
+- The usual checks are clean: `npx tsc --noEmit -p .`, `npm test`,
+  `npm run test:browser:headless`, `npm run build`, `npm run editor:build`,
+  `npm run modeler:build` and `npm run docs:build`.
