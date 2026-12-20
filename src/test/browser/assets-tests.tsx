@@ -162,6 +162,44 @@ export const assetsBrowserTests: TestSuite = {
             host.remove();
         }
     },
+
+    async 'assets: Import assets… uses an in-page file input and imports the picked file'() {
+        const host = document.createElement('div');
+        host.style.cssText = 'position:fixed;inset:0;width:1000px;height:640px';
+        document.body.append(host);
+        const editor = createEditor(host);
+        editor.viewport.stop();
+        const click = HTMLInputElement.prototype.click;
+        HTMLInputElement.prototype.click = function () {}; // no real dialog in a test
+        try {
+            await editor.open(memoryStore(newProject('Pick'), 'Pick'));
+            // the menu holding Assets → Import assets…
+            const item = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('.smoke-menu-item')].find((x) => x.textContent?.includes(label));
+            for (const button of host.querySelectorAll<HTMLButtonElement>('.smoke-menu-button')) {
+                button.click();
+                if (item('Assets')) break;
+                button.click();
+            }
+            item('Assets')!.click();
+            await frame();
+            item('Import assets…')!.click();
+            await wait(() => document.querySelector('input[type=file]') !== null);
+            const input = document.querySelector<HTMLInputElement>('input[type=file]')!;
+            assert.ok(input.multiple, 'several assets can be picked');
+            assert.ok(input.accept.split(',').includes('.glb'), `models are offered: ${input.accept}`);
+            const dt = new DataTransfer();
+            dt.items.add(new File([triangleGlb() as Uint8Array<ArrayBuffer>], 'tri.glb', { type: 'model/gltf-binary' }));
+            input.files = dt.files;
+            input.dispatchEvent(new Event('change'));
+            await wait(() => editor.session.assets().includes('assets/tri.glb'));
+            assert.equal(document.querySelector('input[type=file]'), null);
+        } finally {
+            HTMLInputElement.prototype.click = click;
+            editor.dispose();
+            host.remove();
+        }
+    },
+
 };
 
 /** A short silent mono WAV. */
