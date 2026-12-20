@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { assert, type TestSuite } from './assert';
-import { exportGame, GAME_GLOBAL, usesPhysics } from '../engine/export';
+import { exportGame, GAME_GLOBAL, physicsDimension, usesPhysics } from '../engine/export';
 import { newProject } from '../engine/project';
 import { EditorSession } from '../editor/session';
 import { memoryStore } from '../editor/store';
@@ -45,6 +45,16 @@ export const exportTests: TestSuite = {
         assert.ok(html.indexOf('physics.js') > html.indexOf('game.js') && html.indexOf('physics.js') < html.indexOf('player.js'), 'physics.js loads before player.js');
         // no physics script given: the game is still exported (the player will say what's missing)
         assert.ok(!('physics.js' in exportGame(withBody, { player: '' })), 'nothing to ship');
+    },
+
+    'export: which Rapier a game needs: 3D, unless its physics is 2D'() {
+        const files = newProject('Flat');
+        assert.equal(physicsDimension(files), '3d');
+        const doc = JSON.parse(files['project.json']);
+        doc.settings.physics.dimension = '2d';
+        assert.equal(physicsDimension({ ...files, 'project.json': JSON.stringify(doc) }), '2d');
+        assert.equal(physicsDimension({ 'project.json': '{ not json' }), '3d');
+        assert.equal(physicsDimension({ 'project.json': '{}' }), '3d');
     },
 
     'export: zip writes an archive unzip reads back'() {

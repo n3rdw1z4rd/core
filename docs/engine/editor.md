@@ -122,7 +122,7 @@ The **Entity** menu also has **Duplicate** (Ctrl+D) and **Delete**.
 index.html   the page: the game, full size
 player.js    the engine and three.js, prebuilt
 game.js      the project: project.json, scenes, scripts, prefabs, assets
-physics.js   Rapier, prebuilt: only in games with physics
+physics.js   Rapier (3D or 2D, as the project's physics is), prebuilt: only in games with physics
 ```
 
 - **On the web,** it downloads as a zip. **In the desktop app,** it asks where, and makes a folder there.
@@ -137,7 +137,7 @@ physics.js   Rapier, prebuilt: only in games with physics
 - **Editor:** fly speed, look sensitivity, invert look, the grid, collider outlines, and clearing the Recent list. These are the editor's own, kept on this computer.
 - **Project:** the project's name and the scene it starts in.
 - **Rendering:** background colour, fog, shadows, and the highest pixel ratio the game draws at.
-- **Physics:** gravity, in metres per second² on each axis (default 9.81 down).
+- **Physics:** 3D or 2D (on the X–Y plane; see [2D physics](/engine/#2d-physics)), and gravity, in metres per second² on each axis (default 9.81 down). Collider outlines show the shapes 2D physics uses.
 - **Input:** the game's actions. Add an action, name it, then **+ Add binding** and press a key, a mouse button, the wheel or a gamepad button or stick (Escape cancels). Scripts read actions through `ctx.input`, e.g. `ctx.input.isActionPressed("jump")`.
 
 Project settings apply at once and are saved with the project.

@@ -10,7 +10,8 @@ import { ensureTheme } from '../smoke-ui/components/theme';
 import { toast } from '../smoke-ui/components/Toast';
 import { Tree, type TreeNode } from '../smoke-ui/components/Tree';
 import { ASSET_TYPES, assetKind } from '../engine/assets';
-import { exportGame, usesPhysics } from '../engine/export';
+import { exportGame, physicsDimension, usesPhysics } from '../engine/export';
+import type { PhysicsDimension } from '../engine/physics';
 import { newProject } from '../engine/project';
 import { importUnity, readUnityPackage, unityContents } from '../engine/unity';
 import { chooseUnityImport } from './unity-import';
@@ -50,10 +51,10 @@ export interface EditorOptions {
      */
     player?: () => Promise<string>;
     /**
-     * The prebuilt physics script (the editor app's `physics.js`), for Export of a game with
-     * bodies or colliders. See `exportGame` in `./engine`.
+     * The prebuilt physics script for Export of a game with bodies or colliders: the editor app's
+     * `physics.js` for 3D physics, `physics2d.js` for 2D. See `exportGame` in `./engine`.
      */
-    physics?: () => Promise<string>;
+    physics?: (dimension: PhysicsDimension) => Promise<string>;
 }
 
 /**
@@ -404,7 +405,7 @@ export function createEditor(container: HTMLElement, options: EditorOptions = {}
         if (folders && !target) return;
         say('Exporting…');
         const projectFiles = await session.projectFiles();
-        const physics = options.physics && usesPhysics(projectFiles) ? await options.physics() : undefined;
+        const physics = options.physics && usesPhysics(projectFiles) ? await options.physics(physicsDimension(projectFiles)) : undefined;
         const files = exportGame(projectFiles, { player: await options.player(), physics }, session.projectAssets());
         if (target) {
             for (const [path, text] of Object.entries(files)) await target.write(path, text);

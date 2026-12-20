@@ -5,3 +5,6 @@
  * @category Physics
  */
 export const RAPIER_GLOBAL = '__n3rdw1z4rdRapier3d';
+
+/** The same, for Rapier 2D (a 2D game's `physics.js`). @category Physics */
+export const RAPIER_GLOBAL_2D = '__n3rdw1z4rdRapier2d';

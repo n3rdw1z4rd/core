@@ -15,8 +15,8 @@ const editor = createEditor(document.getElementById("app")!, {
     version: __EDITOR_BUILD__ + (desktop ? " · desktop" : ""),
     // exported games run player.js, built next to the editor (see vite.config.ts)
     player: () => built("player.js"),
-    // and those with bodies or colliders, physics.js too: Rapier
-    physics: () => built("physics.js"),
+    // and those with bodies or colliders, physics.js too: Rapier (3D, or 2D)
+    physics: (dimension) => built(dimension === "2d" ? "physics2d.js" : "physics.js"),
 });
 
 async function built(file: string): Promise<string> {
