@@ -394,12 +394,18 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     });
     const noPick = Signal.computed(() => !pickOf(packagePick.get()));
     const packageName = Signal.computed(() => pkg.get()?.name ?? '');
+    // its title folds it, keeping the package (File → Close package closes it)
+    const packageFolded = new Signal(false);
     const packagePane = (
-        <section className="modeler-pane modeler-package" aria-label="Package">
+        <section className="modeler-pane modeler-package" aria-label="Package" data-folded={packageFolded}>
             <header className="modeler-pane-title">
-                <span>Package</span>
-                <span className="modeler-pane-sub" title={packageName}>{packageName}</span>
-                <button type="button" className="modeler-close" title="Close the package" onClick={() => pkg.set(null)}>×</button>
+                <button type="button" className="modeler-pane-fold" aria-expanded={Signal.computed(() => String(!packageFolded.get()))}
+                    title={Signal.computed(() => (packageFolded.get() ? 'Show the package' : 'Fold the package away (File → Close package closes it)'))}
+                    onClick={() => { packageFolded.set(!packageFolded.get()); requestAnimationFrame(layout); }}>
+                    <span className="modeler-pane-caret" aria-hidden="true">{Signal.computed(() => (packageFolded.get() ? '▸' : '▾'))}</span>
+                    <span>Package</span>
+                    <span className="modeler-pane-sub" title={packageName}>{packageName}</span>
+                </button>
             </header>
             <div className="modeler-pane-body">
                 <Tree label="Package" nodes={packageNodes} selected={packagePick} filter={true} maxRows={2000}
@@ -540,6 +546,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         }),
         pkg.subscribe((opened) => {
             packagePane.hidden = !opened;
+            if (opened) packageFolded.set(false);
             packagePick.set(null);
             packageNodes.set(opened ? toPackageTree(opened) : []);
             requestAnimationFrame(layout);

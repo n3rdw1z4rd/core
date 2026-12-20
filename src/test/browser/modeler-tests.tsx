@@ -188,5 +188,36 @@ export const modelerBrowserTests: TestSuite = {
             done();
         }
     },
+
+    async 'modeler: the Package title folds the panel and brings it back, keeping the package'() {
+        const { modeler, host, done } = mount();
+        try {
+            const opened = await modeler.library.readPackage({ name: 'PolygonTest.unitypackage', bytes: await unityPackageBytes() });
+            modeler.package.set(opened);
+            await frame();
+            const pane = host.querySelector<HTMLElement>('.modeler-package')!;
+            const fold = pane.querySelector<HTMLButtonElement>('.modeler-pane-fold')!;
+            const body = pane.querySelector<HTMLElement>('.modeler-pane-body')!;
+            assert.ok(!pane.hidden && body.offsetHeight > 0, 'the panel shows');
+            fold.click();
+            await frame();
+            assert.equal(fold.getAttribute('aria-expanded'), 'false');
+            assert.ok(body.offsetHeight === 0, 'folded: its tree is hidden');
+            assert.ok(fold.offsetHeight > 0, 'folded: its title still shows');
+            assert.ok(modeler.package.get() === opened, 'the package is kept');
+            fold.click();
+            await frame();
+            assert.equal(fold.getAttribute('aria-expanded'), 'true');
+            assert.ok(body.offsetHeight > 0, 'unfolded: its tree is back');
+            assert.ok(body.textContent!.includes('SM_Prop_Crate_01'), body.textContent!.slice(0, 200));
+            // opening a package again shows it unfolded
+            fold.click();
+            modeler.package.set({ ...opened });
+            await frame();
+            assert.equal(fold.getAttribute('aria-expanded'), 'true');
+        } finally {
+            done();
+        }
+    },
 };
 
