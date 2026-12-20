@@ -41,8 +41,12 @@ export const MODELER_CSS = /* css */ `
 .modeler-pane-sub { flex: 1; min-width: 0; text-transform: none; letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .modeler-pane-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 0 6px 6px; }
 .modeler-pane-foot { flex: none; display: flex; gap: 6px; padding: 6px 8px; border-top: 1px solid var(--smoke-border); }
-.modeler-close { background: none; border: 0; color: var(--smoke-fg-muted); font: inherit; font-size: 16px; cursor: pointer; padding: 0 4px; }
-.modeler-close:hover { color: var(--smoke-fg); }
+.modeler-pane-fold { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 0; background: none; border: 0;
+    color: inherit; font: inherit; text-transform: inherit; letter-spacing: inherit; text-align: left; cursor: pointer; }
+.modeler-pane-fold:hover { color: var(--smoke-fg); }
+.modeler-pane-caret { flex: none; width: 10px; }
+.modeler-pane[data-folded="true"] { flex: 0 0 auto; }
+.modeler-pane[data-folded="true"] > .modeler-pane-body, .modeler-pane[data-folded="true"] > .modeler-pane-foot { display: none; }
 .modeler-outliner .smoke-tree-label { flex: 1 1 auto; min-width: 0; white-space: nowrap; }
 .modeler-outliner .smoke-tree-info { flex: none; padding-left: 6px; }
 .modeler-props {
