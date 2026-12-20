@@ -104,10 +104,11 @@ export function inferFieldType(value: unknown): FieldType {
 /** A field value as plain JSON: vectors become arrays, colors `#rrggbb` strings. */
 export function fieldToJson(def: FieldDef, value: unknown): unknown {
     switch (def.type) {
+        // an array is already JSON (and an object too, so check it first)
         case 'vec2':
-            return isObj(value) ? [value.x ?? 0, value.y ?? 0] : value;
+            return Array.isArray(value) ? value.slice(0, 2) : isObj(value) ? [value.x ?? 0, value.y ?? 0] : value;
         case 'vec3':
-            return isObj(value) ? [value.x ?? 0, value.y ?? 0, value.z ?? 0] : value;
+            return Array.isArray(value) ? value.slice(0, 3) : isObj(value) ? [value.x ?? 0, value.y ?? 0, value.z ?? 0] : value;
         case 'color':
             return isObj(value) && value.isColor ? `#${value.getHexString()}` : value;
         default:

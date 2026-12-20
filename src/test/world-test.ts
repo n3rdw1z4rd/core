@@ -1,7 +1,7 @@
 import { Color, Mesh, Vector3 } from 'three';
 import { assert, type TestSuite } from './assert';
 import { AddThreeComponent, CreateThreeEntity } from '../three/ecs';
-import { ComponentRegistry, component, componentType, defineComponent, field } from '../three/schema';
+import { ComponentRegistry, applyFieldValue, component, componentType, defineComponent, field, fieldToJson } from '../three/schema';
 import { World, type SceneDoc } from '../three/world';
 import { decorators } from '../vite';
 
@@ -209,5 +209,17 @@ export const worldTests: TestSuite = {
         assert.equal(await plugin.transform('@field() x = 1', '/node_modules/x/a.ts'), null);
         const out = await plugin.transform('class A { @field() x = 1 }\nfunction field() { return () => {} }', '/src/a.ts?t=1');
         assert.ok(out && !/@field/.test(out.code));
+    },
+
+    'schema: a vector field given as an array, as the editor commits it, stays that array'() {
+        const v3 = { type: 'vec3' as const, default: { x: 0, y: 0, z: 0 } };
+        const v2 = { type: 'vec2' as const, default: { x: 0, y: 0 } };
+        assert.deepEqual(fieldToJson(v3, [2, 3, 4]), [2, 3, 4]);
+        assert.deepEqual(fieldToJson(v3, { x: 2, y: 3, z: 4 }), [2, 3, 4]);
+        assert.deepEqual(fieldToJson(v3, new Vector3(2, 3, 4)), [2, 3, 4]);
+        assert.deepEqual(fieldToJson(v2, [5, 6]), [5, 6]);
+        const c: Record<string, any> = { size: { x: 1, y: 1, z: 1 } };
+        applyFieldValue(c, 'size', v3, fieldToJson(v3, [2, 1, 1]));
+        assert.deepEqual(c.size, { x: 2, y: 1, z: 1 });
     },
 };
