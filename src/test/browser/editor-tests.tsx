@@ -2,7 +2,7 @@
 // play and stop, and picking in the viewport.
 import { assert, type TestSuite } from '../assert';
 import { captureBinding, createEditor, loadPrefs, memoryStore, openSettings, type Editor } from '../../editor';
-import { newProject } from '../../engine';
+import { newProject, physicsOf } from '../../engine';
 
 async function mount(): Promise<{ editor: Editor; host: HTMLElement; done: () => void }> {
     const host = document.createElement('div');
@@ -126,6 +126,33 @@ export const editorTests: TestSuite = {
         }
     },
 
+    async 'physics: in play a body falls onto a collider and rests; stop puts it back'() {
+        const { editor, done } = await mount();
+        try {
+            const s = editor.session;
+            const floor = s.world.findByName('Floor')[0];
+            const cube = s.world.findByName('Cube')[0];
+            s.addComponent(floor.uuid, 'Collider', { size: { x: 12, y: 1, z: 12 }, center: { x: 0, y: -0.5, z: 0 } });
+            s.setTransform(cube.uuid, 'position', [0, 3, 0]);
+            s.addComponent(cube.uuid, 'RigidBody');
+            s.addComponent(cube.uuid, 'Collider');
+            const physics = physicsOf(s.runtime)!;
+            await physics.load();
+            editor.viewport.step(0.5);
+            assert.equal(cube.position.y, 3); // nothing falls while editing
+
+            s.play();
+            for (let i = 0; i < 180; i++) editor.viewport.step(1 / 60);
+            const playing = s.world.findByName('Cube')[0];
+            assert.ok(Math.abs(playing.position.y - 0.5) < 0.03, `rests on the floor: y = ${playing.position.y}`);
+            s.stop();
+            assert.equal(s.world.findByName('Cube')[0].position.y, 3);
+            assert.equal(physics.world, null);
+        } finally {
+            done();
+        }
+    },
+
     async 'editor: a click in the view selects what is under it'() {
         const { editor, host, done } = await mount();
         try {
@@ -209,7 +236,17 @@ export const editorTests: TestSuite = {
             assert.ok(s.dirty.get());
 
             // the input map: add an action, its bindings reach the game's input
+            // physics: gravity, applied to the runtime's physics at once
             (sheet.querySelector('[role=tab]:nth-child(4)') as HTMLElement).click();
+            const gyLabel = [...sheet.querySelectorAll('span')].find((x) => x.textContent === 'Gravity Y')!;
+            const gy = gyLabel.parentElement!.querySelector('input')!;
+            gy.value = '-3';
+            gy.dispatchEvent(new Event('input', { bubbles: true }));
+            gy.dispatchEvent(new Event('change', { bubbles: true }));
+            assert.equal(s.project.get()!.doc.settings.physics.gravity.y, -3);
+            assert.equal(physicsOf(s.runtime)!.settings.gravity.y, -3);
+
+            (sheet.querySelector('[role=tab]:nth-child(5)') as HTMLElement).click();
             const add = [...sheet.querySelectorAll('button')].find((b) => b.textContent === '+ Add action')!;
             add.click();
             const names = Object.keys(s.project.get()!.doc.settings.input);

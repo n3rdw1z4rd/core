@@ -13,6 +13,7 @@ import { Slider } from '../smoke-ui/components/Slider';
 import { Tabs } from '../smoke-ui/components/Tabs';
 import { Toggle } from '../smoke-ui/components/Toggle';
 import type { ProjectDoc, ProjectSettings } from '../engine/project';
+import { defaultPhysics } from '../engine/physics';
 import type { EditorSession } from './session';
 import type { Viewport } from './viewport';
 
@@ -132,7 +133,7 @@ function textInput(value: string, commit: (v: string) => void, label: string): H
 }
 
 /** Which tab the settings open on. @category Editor */
-export type SettingsTab = 'editor' | 'general' | 'rendering' | 'input';
+export type SettingsTab = 'editor' | 'general' | 'rendering' | 'physics' | 'input';
 
 /**
  * Opens the settings: the editor's own (camera, grid), and the open project's (name, start scene,
@@ -228,6 +229,24 @@ export function openSettings(session: EditorSession, viewport: Viewport, tab: Se
         );
     })();
 
+    /* physics */
+    const physicsPage = (() => {
+        if (!project) return noProject();
+        let gravity = { ...(project.doc.settings.physics ?? defaultPhysics()).gravity };
+        const setGravity = (axis: 'x' | 'y' | 'z', v: number) => {
+            gravity = { ...gravity, [axis]: v };
+            setSettings({ physics: { ...(session.project.get()?.doc.settings.physics ?? defaultPhysics()), gravity } });
+        };
+        return (
+            <div className="editor-settings-page">
+                <p className="editor-note">Gravity, in metres per second². Earth's is 9.81 down (Y −9.81). A body's gravity scale multiplies it.</p>
+                <NumberField label="Gravity X" signal={num(gravity.x, (v) => setGravity('x', v))} step={0.1} width="7em" />
+                <NumberField label="Gravity Y" signal={num(gravity.y, (v) => setGravity('y', v))} step={0.1} width="7em" />
+                <NumberField label="Gravity Z" signal={num(gravity.z, (v) => setGravity('z', v))} step={0.1} width="7em" />
+            </div>
+        );
+    })();
+
     /* input */
     const inputPage = project ? inputMapEditor(session) : noProject();
 
@@ -236,6 +255,7 @@ export function openSettings(session: EditorSession, viewport: Viewport, tab: Se
             { id: 'editor', label: 'Editor', content: editorPage },
             { id: 'general', label: 'Project', content: generalPage },
             { id: 'rendering', label: 'Rendering', content: renderingPage },
+            { id: 'physics', label: 'Physics', content: physicsPage },
             { id: 'input', label: 'Input', content: inputPage },
         ]} />
     );

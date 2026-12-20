@@ -1,4 +1,5 @@
 import { createPlayer, type Player, type PlayerOptions } from './player';
+import { PHYSICS_COMPONENTS } from './physics';
 import { memorySource } from './project';
 
 /**
@@ -8,6 +9,7 @@ import { memorySource } from './project';
  * index.html   the page: a full-size game
  * player.js    the engine and three.js, prebuilt (a classic script, so it also runs from disk)
  * game.js      the project's files
+ * physics.js   Rapier, prebuilt: only if the game has bodies or colliders
  * ```
  *
  * It runs on any static host, and opened straight from disk (`file://`), because neither file is
@@ -43,6 +45,22 @@ export interface ExportOptions {
     title?: string;
     /** the page's background while loading, a CSS colour; default the project's background */
     background?: string;
+    /**
+     * The prebuilt physics script (the editor app's `physics.js`), for a game that uses physics
+     * (see {@link usesPhysics}); left out of games that don't.
+     */
+    physics?: string;
+}
+
+/**
+ * Whether a project's scenes or prefabs have physics components, so its exported game needs
+ * `physics.js`.
+ *
+ * @category Engine
+ */
+export function usesPhysics(files: Record<string, string>): boolean {
+    const keys = PHYSICS_COMPONENTS.map((name) => `"${name}":`);
+    return Object.entries(files).some(([path, text]) => /\.(scene|prefab)\.json$/.test(path) && keys.some((k) => text.includes(k)));
 }
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -64,6 +82,7 @@ export function exportGame(files: Record<string, string>, options: ExportOptions
     }
     const title = options.title ?? doc.name ?? 'Game';
     const background = options.background ?? doc.settings?.background ?? '#000000';
+    const physics = options.physics !== undefined && usesPhysics(files);
     const html = `<!doctype html>
 <html lang="en">
 <head>
@@ -80,7 +99,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: ${escapeHtml
 <body>
 <div id="game"></div>
 <script src="game.js"></script>
-<script src="player.js"></script>
+${physics ? '<script src="physics.js"></script>\n' : ''}<script src="player.js"></script>
 </body>
 </html>
 `;
@@ -88,7 +107,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: ${escapeHtml
     let game = `// ${title.replace(/\s+/g, ' ')}: the project's files, read by player.js\nglobalThis.${GAME_GLOBAL} = ${JSON.stringify(files)};\n`;
     const encoded = Object.fromEntries(Object.entries(assets).map(([path, bytes]) => [path, toBase64(bytes)]));
     if (Object.keys(encoded).length) game += `globalThis.${GAME_ASSETS_GLOBAL} = ${JSON.stringify(encoded)};\n`;
-    return { 'index.html': html, 'game.js': game, 'player.js': options.player };
+    const out: Record<string, string> = { 'index.html': html, 'game.js': game, 'player.js': options.player };
+    if (physics) out['physics.js'] = options.physics!;
+    return out;
 }
 
 /**

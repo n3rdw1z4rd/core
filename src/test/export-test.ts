@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { assert, type TestSuite } from './assert';
-import { exportGame, GAME_GLOBAL } from '../engine/export';
+import { exportGame, GAME_GLOBAL, usesPhysics } from '../engine/export';
 import { newProject } from '../engine/project';
 import { EditorSession } from '../editor/session';
 import { memoryStore } from '../editor/store';
@@ -25,6 +25,26 @@ export const exportTests: TestSuite = {
         let threw = false;
         try { exportGame({}, { player: '' }); } catch { threw = true; }
         assert.ok(threw, 'no project.json: refused');
+    },
+
+    'export: a game with bodies or colliders gets physics.js, loaded before the player; one without, not'() {
+        const files = newProject('Physics');
+        assert.ok(!usesPhysics(files), 'the new project has no physics');
+        const without = exportGame(files, { player: '/* player */', physics: '/* rapier */' });
+        assert.ok(!('physics.js' in without) && !without['index.html'].includes('physics.js'), 'left out');
+
+        const scene = Object.keys(files).find((p) => p.endsWith('.scene.json'))!;
+        const doc = JSON.parse(files[scene]);
+        doc.entities[0].components.RigidBody = { type: 'dynamic' };
+        const withBody = { ...files, [scene]: JSON.stringify(doc, null, 2) };
+        assert.ok(usesPhysics(withBody), 'a body in a scene');
+        assert.ok(usesPhysics({ ...files, 'prefabs/Crate.prefab.json': '{"entities":[{"components":{"Collider":{}}}]}' }), 'a collider in a prefab');
+        const out = exportGame(withBody, { player: '/* player */', physics: '/* rapier */' });
+        assert.equal(out['physics.js'], '/* rapier */');
+        const html = out['index.html'];
+        assert.ok(html.indexOf('physics.js') > html.indexOf('game.js') && html.indexOf('physics.js') < html.indexOf('player.js'), 'physics.js loads before player.js');
+        // no physics script given: the game is still exported (the player will say what's missing)
+        assert.ok(!('physics.js' in exportGame(withBody, { player: '' })), 'nothing to ship');
     },
 
     'export: zip writes an archive unzip reads back'() {

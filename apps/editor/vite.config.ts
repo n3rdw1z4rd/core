@@ -9,18 +9,24 @@ import { buildId, buildManifest } from "../../src/vite.ts";
 const src = (path: string) => fileURLToPath(new URL(`../../src/${path}`, import.meta.url));
 
 // player.js, the prebuilt player exported games run (apps/editor/player/main.ts): one classic
-// script with the engine and three.js, so an exported game also runs opened from disk. Served
-// at /player.js while developing, and written next to the editor by a build.
+// script with the engine and three.js, so an exported game also runs opened from disk. physics.js
+// (player/physics.ts) is Rapier, for games with physics only: left out of player.js, it loads
+// first and leaves Rapier where the player looks. Both are served at /<name> while developing,
+// and written next to the editor by a build.
+const SCRIPTS = { "player.js": "player/main.ts", "physics.js": "player/physics.ts" } as const;
+
 function player(): Plugin {
-    const bundle = async () => {
+    const bundle = async (file: keyof typeof SCRIPTS) => {
         const { build } = await import("esbuild");
         const out = await build({
-            entryPoints: [fileURLToPath(new URL("player/main.ts", import.meta.url))],
+            entryPoints: [fileURLToPath(new URL(SCRIPTS[file], import.meta.url))],
             bundle: true,
             format: "iife",
             target: "es2022",
             minify: true,
             legalComments: "none",
+            // the player's own import of Rapier is never used: physics.js brings it
+            external: file === "player.js" ? ["@dimforge/*"] : [],
             write: false,
         });
         return out.outputFiles[0].text;
@@ -28,15 +34,19 @@ function player(): Plugin {
     return {
         name: "editor-player",
         configureServer(server) {
-            server.middlewares.use("/player.js", (_req, res) => {
-                bundle().then(
-                    (js) => { res.setHeader("Content-Type", "text/javascript"); res.end(js); },
-                    (e) => { res.statusCode = 500; res.end(String(e)); },
-                );
-            });
+            for (const file of Object.keys(SCRIPTS) as (keyof typeof SCRIPTS)[]) {
+                server.middlewares.use(`/${file}`, (_req, res) => {
+                    bundle(file).then(
+                        (js) => { res.setHeader("Content-Type", "text/javascript"); res.end(js); },
+                        (e) => { res.statusCode = 500; res.end(String(e)); },
+                    );
+                });
+            }
         },
         async generateBundle() {
-            this.emitFile({ type: "asset", fileName: "player.js", source: await bundle() });
+            for (const file of Object.keys(SCRIPTS) as (keyof typeof SCRIPTS)[]) {
+                this.emitFile({ type: "asset", fileName: file, source: await bundle(file) });
+            }
         },
     };
 }

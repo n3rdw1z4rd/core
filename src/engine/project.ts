@@ -4,6 +4,7 @@ import { key } from '../input/bindings';
 import { SCENE_FORMAT, SCENE_VERSION, type SceneDoc } from '../three/world';
 import type { AssetLibrary } from './assets';
 import type { Runtime } from './runtime';
+import { defaultPhysics, physicsOf, type PhysicsSettings } from './physics';
 import { parsePrefab } from './prefabs';
 import { ScriptError } from './script';
 
@@ -28,6 +29,8 @@ export interface ProjectSettings {
     shadows: boolean;
     /** the game's input actions (an `ActionMap` as JSON) */
     input: ActionMapJSON;
+    /** gravity and the rest of physics (see `RigidBody`) */
+    physics: PhysicsSettings;
 }
 
 /**
@@ -126,7 +129,7 @@ export function memorySource(files: Record<string, string>, bytes: Record<string
 
 /** Settings for a new project. @category Engine */
 export function defaultSettings(): ProjectSettings {
-    return { background: '#1d2330', fog: null, maxPixelRatio: 2, shadows: true, input: {} };
+    return { background: '#1d2330', fog: null, maxPixelRatio: 2, shadows: true, input: {}, physics: defaultPhysics() };
 }
 
 /**
@@ -144,12 +147,12 @@ export function parseProject(text: string): ProjectDoc {
         components: doc.components ?? [],
         assets: doc.assets ?? [],
         prefabs: doc.prefabs ?? [],
-        settings: { ...defaultSettings(), ...doc.settings },
+        settings: { ...defaultSettings(), ...doc.settings, physics: { ...defaultPhysics(), ...doc.settings?.physics } },
     };
 }
 
 /**
- * Applies a project's settings to a runtime: the background, fog and input actions. (Shadows and
+ * Applies a project's settings to a runtime: the background, fog, input actions and physics. (Shadows and
  * the pixel ratio are the renderer's: see `createPlayer`.)
  *
  * @category Engine
@@ -161,6 +164,7 @@ export function applySettings(runtime: Runtime, settings: ProjectSettings): void
         root.fog = settings.fog ? new Fog(settings.fog.color, settings.fog.near, settings.fog.far) : null;
     }
     runtime.input?.actions.load(settings.input ?? {});
+    physicsOf(runtime)?.configure(settings.physics);
 }
 
 /**

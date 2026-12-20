@@ -8,6 +8,7 @@ import { defineComponent } from '../three/schema';
 import { ASSET_TYPES } from './assets';
 import type { ComponentKind } from './kinds';
 import { assetField, mediaKinds, textureAsset } from './media';
+import { definePhysics } from './physics';
 import type { Runtime } from './runtime';
 
 /*
@@ -339,11 +340,12 @@ export function activeCamera(runtime: Runtime, aspect = 1): PerspectiveCamera | 
 /* ── all of them ───────────────────────────────────────────────── */
 
 /**
- * Defines the built-in components in a runtime: `Mesh`, `Light`, `Camera`, `Model` and `Audio`.
+ * Defines the built-in components in a runtime: `Mesh`, `Light`, `Camera`, `Model`, `Audio`, and
+ * physics' `RigidBody` and `Collider` (see {@link definePhysics}).
  *
  * @category Engine
  */
 export function defineBuiltins(runtime: Runtime): ComponentKind[] {
-    const kinds = [meshKind(runtime), lightKind(runtime), cameraKind(runtime), ...mediaKinds(runtime, (r) => activeCamera(r))];
+    const kinds = [meshKind(runtime), lightKind(runtime), cameraKind(runtime), ...mediaKinds(runtime, (r) => activeCamera(r)), ...definePhysics(runtime)];
     return kinds.map((k) => runtime.define(k as ComponentKind));
 }

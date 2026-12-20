@@ -66,7 +66,7 @@ The runtime treats all three the same: a name, a schema of fields, and hooks
    - particles
    - animation
    - audio
-   - physics later, behind an optional peer dependency
+   - physics (milestone 7): rigid bodies and colliders, behind an optional peer dependency
 2. **Script components:** an ES module, written in the editor:
 
    ```js
@@ -177,6 +177,44 @@ What importing one does:
 Synty packs (the first target) mostly use one atlas texture for a whole pack, shared by FBX models
 and simple prefabs, which suits this well.
 
+### Physics
+
+[Rapier](https://rapier.rs), through its `-compat` builds, which carry their wasm inside the
+JavaScript: the editor, exported games and other Vite projects need no wasm plugin.
+
+- **An optional peer:** `@dimforge/rapier3d-compat` (and later `rapier2d-compat`), loaded with a
+  dynamic `import()` the first time a scene has a body or collider. A game without physics never
+  loads it. In the editor it's a chunk of its own, fetched as soon as a scene has physics (so the
+  first Play doesn't wait for it).
+- **On the main thread,** not in a worker as in apparatus: scripts run in the ECS on the main
+  thread, and they need to read velocities and contacts in the same step. Rapier is fast enough
+  for the games this is for. A worker could come later behind the same components.
+- **Play mode only:** in edit mode bodies stay where they were placed (physics would move them
+  and the scene would save where they fell). Play builds the Rapier world from the scene; Stop
+  frees it. The components have no `update` hooks, so the editor shows no Animate switch on them.
+- **Components:** `RigidBody` (dynamic, kinematic or fixed; mass, damping, gravity scale, rotation
+  locks, CCD) and `Collider` (box, sphere, capsule, cylinder, cone, sized like `Mesh`; centre,
+  friction, bounciness, sensor). A collider belongs to the body on its entity or the nearest parent
+  with one, as in Unity; with none, it's fixed. A body's mass is shared by its colliders by volume.
+- **The step:** a runtime system with `fixedUpdate`, after the components' own, so forces a script
+  adds count in that step. Before it, kinematic bodies take their entity's pose, and any body whose
+  entity was moved (a script, the gizmo) is moved there; after it, dynamic bodies move their
+  entities.
+- **Exported games:** `player.js` leaves Rapier out; a game with physics also gets `physics.js`
+  (Rapier as a classic script), loaded first.
+- **Settings:** gravity, in project settings (a Physics tab).
+
+**M7, in three PRs:**
+
+1. **3D bodies and colliders** (done): the above.
+2. **Scripts and the editor:** `ctx.physics` (raycasts, forces and impulses, contact and sensor
+   events, collision layers), the graph view's nodes for them, collider outlines in the editor,
+   mesh and convex hull colliders from a `Mesh` or `Model`, and Unity's colliders and rigid bodies
+   in the import.
+3. **2D:** Rapier 2D on the X–Y plane behind the same components, chosen in project settings.
+
+Joints come after.
+
 ### The player
 
 A prebuilt bundle from `./engine` that loads a project and runs it in `play` mode. An exported
@@ -237,7 +275,7 @@ One modal (smoke-ui's `Sheet` and `Tabs`), with two sides:
   - rendering: background colour, environment and fog, pixel ratio
   - input map: an editor for core's `ActionMap` (`toJSON`/`load`), where you click an action and
     press a key to bind it
-  - physics, once it exists
+  - physics: gravity (M7)
   - export
 
 ## Web and desktop
@@ -309,6 +347,7 @@ Each is its own branch off `main`.
    - **6b, prefabs:** saving an entity and its children as a prefab, placing it in scenes, and
      spawning it from scripts.
    - **6c, Unity packages:** importing a `.unitypackage` (see below).
+7. **Physics:** Rapier 3D and 2D: rigid bodies, colliders, physics for scripts (see Physics).
 
 The web demo and the desktop app come with milestone 2: the docs build publishes the editor, and
 the desktop workflow packages it.

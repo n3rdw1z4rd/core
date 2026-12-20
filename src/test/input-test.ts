@@ -18,7 +18,7 @@ const fire = (target: EventTarget, type: string, props: object = {}): Event => {
 
 // Node has no window: Input reads keys from this one
 const g = globalThis as { window?: unknown };
-if (!g.window) g.window = Object.assign(new EventTarget(), { innerWidth: 800, innerHeight: 600 });
+if (!g.window) g.window = Object.assign(new EventTarget(), { innerWidth: 800, innerHeight: 600, performance: globalThis.performance });
 
 const setup = (options: InputActionMapOptions = {}) => {
     Input.instance.dispose(); // a fresh Input per test
