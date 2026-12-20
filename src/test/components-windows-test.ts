@@ -42,6 +42,34 @@ export const windowsTests: TestSuite = {
         assert.equal(resolve([{ ...docks[0], y: 10 }], host, () => 500).get('a')!.height, 120);
     },
 
+    'resolve: stacked windows that would run past the bottom share the room, tallest first'() {
+        const tall: Record<string, number> = { palette: 400, scene: 450, model: 180, view: 110 };
+        const short = { ...host, height: 600 };
+        const r = resolve(editor(), short, (id) => tall[id]);
+        // 450 + 180 + 110 = 740 > 600: Scene gives 140 and the others keep theirs
+        assert.deepEqual(r.get('scene'), { x: 740, y: 0, width: 260, height: 310 });
+        assert.deepEqual(r.get('model'), { x: 740, y: 310, width: 260, height: 180 });
+        assert.deepEqual(r.get('view'), { x: 740, y: 490, width: 260, height: 110 });
+        // shorter still: Scene and Model come down to one level
+        const r2 = resolve(editor(), { ...host, height: 400 }, (id) => tall[id]);
+        assert.equal(r2.get('view')!.height, 110);
+        assert.equal(r2.get('scene')!.height, 145);
+        assert.equal(r2.get('model')!.height, 145);
+        assert.equal(r2.get('view')!.y + r2.get('view')!.height, 400);
+    },
+
+    'resolve: a stack with no room for every window at its least keeps each at its least'() {
+        const r = resolve(editor(), { ...host, height: 150 }, () => 300);
+        assert.equal(r.get('scene')!.height, 66);
+        assert.equal(r.get('model')!.y, 66);
+        assert.equal(r.get('view')!.y, 124);
+    },
+
+    'resolve: a stack that fits is left as tall as its content'() {
+        const r = resolve(editor(), host, natural);
+        assert.equal(r.get('view')!.height, 150);
+    },
+
     'resolve: frees a snap to a window round in a loop'() {
         const a: DockState = { ...fromSpec({ id: 'a', width: 200, below: 'b' }), x: 5, y: 7 };
         const b: DockState = { ...fromSpec({ id: 'b', width: 200, below: 'a' }), x: 300, y: 9 };
