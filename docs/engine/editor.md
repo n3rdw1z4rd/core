@@ -26,7 +26,7 @@ npm run editor:desktop    # the desktop app, staged -> apps/editor/desktop/stage
 
 ## Edit and play
 
-While you edit, the game keeps running underneath: every component animates, unless you untick **Animate** on it in the inspector (do that for player control, AI and anything else that shouldn't act while you edit; see [the engine](/engine/)). **Play** (Ctrl+Enter) runs everything, starting each component afresh, and looks through the scene's camera.
+While you edit, the game keeps running underneath: every component animates, unless you untick **Animate** on it in the inspector (do that for player control, AI and anything else that shouldn't act while you edit; see [the engine](/engine/)). **Play** (Ctrl+Enter) runs everything, starting each component afresh, and looks through the scene's camera. Physics only runs in play: a `RigidBody` stays where you put it while you edit, and falls when you press Play.
 
 **Stop** puts the game back as it was when you pressed Play, then makes again the edits you made while playing. So you can tune a value while the game runs and keep it; the project shows as unsaved (a • after its name).
 
@@ -122,6 +122,7 @@ The **Entity** menu also has **Duplicate** (Ctrl+D) and **Delete**.
 index.html   the page: the game, full size
 player.js    the engine and three.js, prebuilt
 game.js      the project: project.json, scenes, scripts, prefabs, assets
+physics.js   Rapier, prebuilt: only in games with physics
 ```
 
 - **On the web,** it downloads as a zip. **In the desktop app,** it asks where, and makes a folder there.
@@ -131,11 +132,12 @@ game.js      the project: project.json, scenes, scripts, prefabs, assets
 
 ## Settings
 
-**Settings** (Ctrl+, or ⚙) has four tabs:
+**Settings** (Ctrl+, or ⚙) has five tabs:
 
 - **Editor:** fly speed, look sensitivity, invert look, the grid, and clearing the Recent list. These are the editor's own, kept on this computer.
 - **Project:** the project's name and the scene it starts in.
 - **Rendering:** background colour, fog, shadows, and the highest pixel ratio the game draws at.
+- **Physics:** gravity, in metres per second² on each axis (default 9.81 down).
 - **Input:** the game's actions. Add an action, name it, then **+ Add binding** and press a key, a mouse button, the wheel or a gamepad button or stick (Escape cancels). Scripts read actions through `ctx.input`, e.g. `ctx.input.isActionPressed("jump")`.
 
 Project settings apply at once and are saved with the project.

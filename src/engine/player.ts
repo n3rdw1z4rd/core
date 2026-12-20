@@ -2,6 +2,7 @@ import { PCFSoftShadowMap, PerspectiveCamera, WebGLRenderer, type OrthographicCa
 import { InputActionMap } from '../input/input-action-map';
 import { activeCamera, defineBuiltins } from './builtins';
 import type { RunMode } from './kinds';
+import { physicsOf } from './physics';
 import { loadProject, type LoadedProject, type ProjectSource } from './project';
 import { Runtime } from './runtime';
 
@@ -58,6 +59,9 @@ export async function createPlayer(container: HTMLElement, source: ProjectSource
     const project = await loadProject(runtime, source, { scene: options.scene });
     for (const e of project.errors) console.error(`[engine] ${e.message}`);
     for (const m of project.missing) console.error(`[engine] ${m.path}: ${m.message}`);
+    // physics from the first frame: load Rapier now, if the scene has bodies or colliders
+    const physics = physicsOf(runtime);
+    if (physics?.needed()) await physics.load();
 
     const renderer = new WebGLRenderer({ antialias: true });
     const settings = project.doc.settings;

@@ -59,7 +59,7 @@ All components have the same shape: a type with a schema of fields, a run level,
 
 ### Built-in components
 
-`defineBuiltins(runtime)` defines five:
+`defineBuiltins(runtime)` defines these, and the two physics components (see [Physics](#physics)):
 
 - **`Mesh`:** a box, sphere, cylinder, cone, capsule, torus or plane, with a colour, an optional texture (an image asset), roughness and metalness.
 - **`Light`:** directional, point, spot, ambient or hemisphere. Directional and spot lights shine along the entity's -Z axis.
@@ -105,6 +105,30 @@ const { graph: again, edited } = graphOfScript(script); // the kept graph, unles
 ```
 
 `visualNodes(actions)` are the graph's node types, for a node graph editor. They don't run: a graph becomes code, and the code runs.
+
+## Physics
+
+Physics uses [Rapier](https://rapier.rs). Two built-in components make a scene physical:
+
+- **`RigidBody`:** makes its entity a body. **Dynamic** bodies are moved by physics: gravity, collisions, forces. **Kinematic** bodies are moved by their entity (a script, an animation) and push dynamic ones out of the way. **Fixed** bodies never move. A dynamic body has a mass (kg), damping, a gravity scale (0 floats), locks for each rotation axis, and continuous collision for fast things.
+- **`Collider`:** a shape: box, sphere, capsule, cylinder or cone. Its sizes follow `Mesh`'s, so a collider with a mesh's shape and size fits it, and the entity's scale scales it. It also has a centre, friction, bounciness and a sensor switch (a sensor detects overlaps but doesn't collide). A collider belongs to the body on its entity, or on the nearest parent entity with one, so several colliders on child entities make one body. A collider with no body anywhere above it is fixed.
+
+```ts
+const crate = runtime.world.create("crate");
+crate.position.y = 4;
+runtime.world.addComponent(crate, "Mesh");
+runtime.world.addComponent(crate, "RigidBody", { mass: 10 });
+runtime.world.addComponent(crate, "Collider");   // a 1 × 1 × 1 box, like the mesh
+runtime.setMode("play");                          // it falls
+```
+
+- **Play mode only.** In edit mode bodies stay where you put them. Pressing Play builds the physics world from the scene; stopping frees it.
+- **The fixed step.** Physics steps once per fixed update ([`fixedStep`](/api/engine/classes/Runtime), 1/60 s), after the components' `fixedUpdate`, so forces a script adds there count in that step. Dynamic bodies then move their entities.
+- **Moving a body yourself:** set its entity's position or rotation, and the body is moved there at the next step.
+- **Gravity** is a project setting (`settings.physics.gravity`, default 9.81 m/s² down).
+- **Rapier** is an optional peer dependency, `@dimforge/rapier3d-compat`. Install it to use physics: `npm install @dimforge/rapier3d-compat`. It's loaded the first time a scene has a body or collider, so a game without physics never loads it. `physicsOf(runtime)` is the runtime's physics: `bodyOf(entity)` and `colliderOf(entity)` give the Rapier objects while the game runs, and `world` the Rapier world.
+
+Still to come: physics for scripts (`ctx.physics`: raycasts, forces, contact and sensor events), mesh and convex hull colliders, collider outlines in the editor, Unity colliders in the import, joints, and 2D physics.
 
 ## Projects
 
@@ -179,4 +203,4 @@ player.dispose();
 
 ## Exporting
 
-`exportGame(files, { player })` turns a project's files into a game that runs on its own: `index.html`, `player.js` (the prebuilt player, given as `player`) and `game.js` (the project's files, and its assets as base64: `exportGame(files, { player }, assets)`). Both scripts are classic scripts, so the game runs opened from disk as well as from a web host. The prebuilt player is a bundle of `runExportedGame()`, which runs the project `game.js` holds, in play mode, and shows a load error on the page. The editor's **Export game…** does all of this; see [the editor](/engine/editor).
+`exportGame(files, { player })` turns a project's files into a game that runs on its own: `index.html`, `player.js` (the prebuilt player, given as `player`) and `game.js` (the project's files, and its assets as base64: `exportGame(files, { player }, assets)`). A game with bodies or colliders (`usesPhysics(files)`) also gets `physics.js`, Rapier prebuilt, given as `physics`; games without physics don't carry it. Both scripts are classic scripts, so the game runs opened from disk as well as from a web host. The prebuilt player is a bundle of `runExportedGame()`, which runs the project `game.js` holds, in play mode, and shows a load error on the page. The editor's **Export game…** does all of this; see [the editor](/engine/editor).

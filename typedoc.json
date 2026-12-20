@@ -49,6 +49,7 @@
         "Rendering",
         "Utilities",
         "Engine",
+        "Physics",
         "Editor",
         "*"
     ],

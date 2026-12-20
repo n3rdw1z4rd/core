@@ -14,12 +14,16 @@ const editor = createEditor(document.getElementById("app")!, {
     storage: desktop ? "folders" : "browser",
     version: __EDITOR_BUILD__ + (desktop ? " · desktop" : ""),
     // exported games run player.js, built next to the editor (see vite.config.ts)
-    player: async () => {
-        const res = await fetch(new URL("player.js", location.href));
-        if (!res.ok) throw new Error(`player.js: ${res.status} ${res.statusText}`);
-        return res.text();
-    },
+    player: () => built("player.js"),
+    // and those with bodies or colliders, physics.js too: Rapier
+    physics: () => built("physics.js"),
 });
+
+async function built(file: string): Promise<string> {
+    const res = await fetch(new URL(file, location.href));
+    if (!res.ok) throw new Error(`${file}: ${res.status} ${res.statusText}`);
+    return res.text();
+}
 
 // for poking at from the console
 (globalThis as any).editor = editor;

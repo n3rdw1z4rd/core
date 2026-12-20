@@ -28,6 +28,7 @@ export {
     audioListener, audioOf, materialAsset, materialDoc, MATERIAL_FORMAT, modelAnimations, modelError, modelOf, modelParts, textureAsset,
     type AudioComponent, type MaterialDoc, type ModelComponent,
 } from './media';
+export * from './physics';
 export * from './player';
 export * from './prefabs';
 export * from './project';
