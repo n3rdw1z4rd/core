@@ -97,8 +97,10 @@ round trip gets tests of its own.
   - `index.html` and `main.ts`, which calls `createModeler`
   - `vite.config.ts`, with the same aliases to core's source and a build manifest
   - `desktop/main.ts` and `desktop/build.mjs`
-- npm scripts: `modeler`, `modeler:build` and `modeler:desktop`. These change `package.json`,
-  so they go in the core PR, see below.
+- `package.json`: `exports["./modeler"]`, and the npm scripts `modeler`, `modeler:build` and
+  `modeler:desktop`. They go on the `modeler` branch with the app, not in a core PR first,
+  because that's how `./editor` came in (with the editor shell, `005c84b`). On `main` alone
+  they'd point at nothing, and the Pages build would fail.
 - `docs.yml` builds it into `docs/.vitepress/dist/modeler` (`MODELER_OUT`).
 - `modeler-desktop.yml` is the same as `editor-desktop.yml`, for the modeler.
 
@@ -120,8 +122,10 @@ round trip gets tests of its own.
   `.mtl`. Dropped or opened together, so that relative paths resolve.
 - **`.unitypackage`:**
   1. `readUnityPackage`, then `unityContents`.
-  2. The chooser lists the prefabs and models. Opening one opens it as the model; ticking
-     several imports them into one model.
+  2. The modeler's own import panel lists the prefabs and models, as a tree with search and a
+     preview. Opening one opens it as the model; ticking several imports them into one model.
+     The editor's `chooseUnityImport` dialog stays in the editor, because this is a different
+     UI.
   3. `importUnity` gives assets and `PrefabDoc`s.
   4. A headless engine `Runtime` builds them, so the engine's model and material loading
      (`.mat` → material, FBX unit scale, mirrored Z) is reused rather than written again.
@@ -136,8 +140,7 @@ round trip gets tests of its own.
 - **glTF** (`GLTFExporter`, from three's examples):
   - `.glb`: one file
   - `.gltf`: the JSON, with its `.bin` and textures beside it. They're written into a folder
-    where a folder can be picked, and otherwise as a zip (`src/editor/zip.ts` has a zip writer,
-    which would move to a shared place).
+    where a folder can be picked, and otherwise as a zip, with core's `zip`.
   - Exports meshes, materials, textures, skins and animation clips.
 - **OBJ** (`OBJExporter`): geometry, UVs and normals.
   - three's exporter doesn't write a `.mtl`, so the modeler writes one itself, with the textures
@@ -157,18 +160,12 @@ round trip gets tests of its own.
   storage does (`src/editor/store.ts`). That covers Chromium and the desktop app. Elsewhere, a
   download (a zip for `.gltf`). Core's `desktop` bridge needs nothing new.
 
-### Core PRs milestone 1 needs (each off `main`)
+### Core PRs milestone 1 needs
 
-1. **`./modeler` export and npm scripts:**
-   - `package.json`: `exports["./modeler"]`, plus the `modeler`, `modeler:build` and
-     `modeler:desktop` scripts
-   - the Pages build in `docs.yml`
-   - `modeler-desktop.yml`
-2. **Shared import UI:** move `chooseUnityImport` (`src/editor/unity-import.tsx`) and the zip
-   writer (`src/editor/zip.ts`) somewhere both apps can import, so the modeler doesn't pull in
-   the editor.
-   - Where to: a small `src/engine/ui/`, or smoke-ui components. To be settled in that PR.
-   - The editor's side is a one-line import change.
+- **The zip writer in core's main entry point** (n3rdw1z4rd/core#44): `src/editor/zip.ts` →
+  `src/zip.ts`, so the modeler doesn't pull in the editor to save a `.gltf` as a zip.
+
+Nothing else so far. A core PR is added here if milestone 1 turns out to need one.
 
 ### Done when
 
