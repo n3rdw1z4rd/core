@@ -1,7 +1,7 @@
 // smoke-ui components in a real DOM: the default theme, and controls bound to Signals.
 import { assert, type TestSuite } from '../assert';
 import { Signal } from '../../signal';
-import { Checkbox, Panel, Slider, pickFiles, setTheme } from '../../smoke-ui/components';
+import { Checkbox, Panel, Slider, busyBox, pickFiles, setTheme } from '../../smoke-ui/components';
 
 const rootVar = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name);
 
@@ -74,4 +74,38 @@ export const componentsTests: TestSuite = {
             HTMLInputElement.prototype.click = click;
         }
     },
+
+    async 'components: busyBox shows a modal while the work runs, shares it when nested, and closes after'() {
+        const dialogs = () => [...document.querySelectorAll<HTMLDialogElement>('dialog.smoke-busy')];
+        let release!: () => void;
+        const step = new Signal('Reading a.glb…');
+        const outer = busyBox(step, () => new Promise<string>((r) => { release = () => r('done'); }));
+        assert.equal(dialogs().length, 1);
+        const dialog = dialogs()[0];
+        assert.ok(dialog.open && dialog.matches(':modal'), 'a modal dialog');
+        assert.equal(dialog.textContent, 'Reading a.glb…');
+        step.set('Reading b.glb…');
+        assert.equal(dialog.textContent, 'Reading b.glb…');
+        const cancel = new Event('cancel', { cancelable: true });
+        dialog.dispatchEvent(cancel);
+        assert.ok(cancel.defaultPrevented, 'Escape does not close it');
+
+        // a nested call shares the dialog and shows its message until it's done
+        let ran = false;
+        await busyBox('Making textures…', () => { ran = true; assert.equal(dialogs().length, 1); assert.equal(dialog.textContent, 'Making textures…'); });
+        assert.ok(ran);
+        assert.equal(dialog.textContent, 'Reading b.glb…');
+
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        release();
+        assert.equal(await outer, 'done');
+        assert.equal(dialogs().length, 0);
+
+        // a failure rejects, and closes it too
+        let error = '';
+        await busyBox('Failing…', () => { throw new Error('nope'); }).catch((e: Error) => { error = e.message; });
+        assert.equal(error, 'nope');
+        assert.equal(dialogs().length, 0);
+    },
 };
+
