@@ -18,7 +18,7 @@ import { describeStats, materialsOf, modelStats, texturesOf, type ModelDoc } fro
 import { saveFiles } from './save';
 import { MODELER_CSS } from './style';
 import { EditMode } from './edit-mode';
-import type { SelectMode } from './mesh';
+import type { EditMesh, SelectMode } from './mesh';
 import type { TransformKind } from './transform';
 import { ModelViewport, type Shading, type ViewSide } from './viewport';
 
@@ -57,6 +57,9 @@ const OPENABLE = [...MODEL_FILES, '.unitypackage', '.bin', '.mtl', ...ASSET_TYPE
 const isTyping = (t: EventTarget | null) =>
     t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 const mod = (e: KeyboardEvent) => e.ctrlKey || e.metaKey;
+/** Shade auto smooth's angle in degrees, as Blender's default */
+const AUTO_SMOOTH = 30;
+const range = (n: number) => Array.from({ length: n }, (_, i) => i);
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const fmt = (x: number) => String(+x.toFixed(3));
 const kindOf = (o: Object3D) =>
@@ -329,6 +332,47 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         editMode.modify('Tris to quads', (e) => (n = e.trisToQuads()) > 0);
         say(n ? `Joined ${plural(n * 2, 'triangle')} into ${plural(n, 'quad')}` : 'No selected triangles to join: select faces, flat pairs across an edge that is not a seam');
     };
+    /** the meshes a normals tool changes in object mode: those in the selection */
+    const selectedMeshes = (): Mesh[] => {
+        const out = new Set<Mesh>();
+        for (const o of selection.get()) o.traverse((d) => { if (isMesh(d)) out.add(d); });
+        return [...out];
+    };
+    type NormalsTool = 'smooth' | 'auto' | 'flat' | 'outside' | 'flip';
+    const NORMALS_LABEL: Record<NormalsTool, string> = {
+        smooth: 'Shade smooth', auto: 'Shade auto smooth', flat: 'Shade flat', outside: 'Recalculate outside', flip: 'Flip normals',
+    };
+    const normals = (tool: NormalsTool) => {
+        const label = NORMALS_LABEL[tool];
+        let turned = 0;
+        let faces = 0;
+        const apply = (e: EditMesh, all: boolean): boolean => {
+            const chosen = all ? range(e.faceCount) : [...e.selectedFaces];
+            if (!chosen.length) return false;
+            faces += chosen.length;
+            if (tool === 'smooth') e.shadeSmooth(chosen);
+            else if (tool === 'auto') e.shadeSmooth(chosen, AUTO_SMOOTH);
+            else if (tool === 'flat') e.shadeFlat(chosen);
+            else {
+                const n = tool === 'flip' ? e.flipFaces(chosen) : e.recalculateOutside(chosen);
+                turned += n;
+                return n > 0;
+            }
+            return true;
+        };
+        if (editing()) {
+            const mesh = editMode.mesh.get();
+            if (!mesh || !editMode.edit?.selectedFaces.size) return say(`${label}: select faces first (they need all their vertices selected)`);
+            const ok = editMode.modify(label, (e) => apply(e, false));
+            if (tool === 'outside' && !ok) return say('The selected faces already face outward');
+            return say(tool === 'outside' || tool === 'flip' ? `${label}: turned ${plural(turned, 'face')} over` : `${label}: ${plural(faces, 'face')}`);
+        }
+        const meshes = selectedMeshes();
+        if (!meshes.length) return say(`${label}: select a mesh first`);
+        const n = editMode.modifyMeshes(meshes, label, (e) => apply(e, true));
+        if (!n) return say(tool === 'outside' ? 'Those meshes already face outward' : `${label}: nothing to change`);
+        say(tool === 'outside' || tool === 'flip' ? `${label}: turned ${plural(turned, 'face')} over, in ${plural(n, 'mesh', 'meshes')}` : `${label}: ${plural(n, 'mesh', 'meshes')}`);
+    };
     editMode.onEnter = (mesh) => { if (selection.get().at(-1) !== mesh) selection.set([mesh]); };
     viewport.onEditPick = (element, add) => editMode.click(element, add);
     viewport.onBoxSelect = (rect, how) => editMode.box(rect, how);
@@ -374,6 +418,15 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             { label: 'Merge at center', shortcut: 'M', onSelect: mergeAtCenter, disabled: off },
             { label: 'Merge by distance', title: 'Joins selected vertices closer than 0.1 mm', onSelect: mergeByDistance, disabled: off },
             { label: 'Tris to quads', shortcut: 'Alt+J', title: 'Joins pairs of selected triangles into quads', onSelect: trisToQuads, disabled: off },
+            'separator',
+            { label: 'Normals', title: 'In edit mode, the selected faces; in object mode, the selected meshes', disabled: off && !selection.get().length, items: [
+                { label: 'Shade smooth', onSelect: guard(() => normals('smooth')) },
+                { label: 'Shade auto smooth (30°)', title: 'Smooth, but edges bent more than 30° stay sharp', onSelect: guard(() => normals('auto')) },
+                { label: 'Shade flat', onSelect: guard(() => normals('flat')) },
+                'separator',
+                { label: 'Recalculate outside', shortcut: 'Shift+N', title: 'Turns faces so each part faces outward', onSelect: guard(() => normals('outside')) },
+                { label: 'Flip', title: 'Turns the faces over', onSelect: guard(() => normals('flip')) },
+            ] },
         ];
     };
     const editMenu = (): MenuEntry[] => [
@@ -394,6 +447,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         { label: viewport.view.projection === 'perspective' ? 'Orthographic' : 'Perspective', shortcut: 'Numpad 5', onSelect: () => viewport.toggleProjection() },
         'separator',
         { label: viewport.showGrid.get() ? 'Hide the grid' : 'Show the grid', onSelect: () => viewport.showGrid.set(!viewport.showGrid.get()) },
+        { label: viewport.showNormals.get() ? 'Hide face normals' : 'Show face normals', title: 'In edit mode: a line from each face, the way it faces', onSelect: () => viewport.showNormals.set(!viewport.showNormals.get()) },
     ];
     const selectMenu = (): MenuEntry[] => editing() ? [
         { label: 'All', shortcut: 'A', onSelect: editAll },
@@ -650,7 +704,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             {options.version ? <span className="modeler-status-version" title="Core Modeler version">{options.version}</span> : null}
             <span className="modeler-status-message">{message}</span>
             <span className="modeler-status-hint">{Signal.computed(() => (editMode.mesh.get()
-                ? 'G R S move/rotate/scale · E extrude · I inset · Ctrl+B bevel · Ctrl+R loop cut · F fill · X delete · M merge · click/drag selects · 1 2 3 vertex/edge/face · Alt+Z X-ray · Tab object mode'
+                ? 'G R S move/rotate/scale · E extrude · I inset · Ctrl+B bevel · Ctrl+R loop cut · F fill · X delete · M merge · Shift+N normals out · click/drag selects · 1 2 3 vertex/edge/face · Alt+Z X-ray · Tab object mode'
                 : 'Middle-drag orbit · Shift pans · wheel zooms · Alt+left-drag orbits · Numpad . frames · Tab edits'))}</span>
         </footer>
     ) as HTMLElement;
@@ -791,6 +845,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             if (mod(e) && k === 'l') return run(editLinked);
             if (!mod(e) && !e.altKey && /^Digit[123]$/.test(e.code)) return run(() => editMode.setSelectMode((['vertex', 'edge', 'face'] as const)[+e.code.slice(5) - 1]));
             if (!mod(e) && k === 'a') return run(e.altKey ? editNone : editAll);
+            if (!mod(e) && !e.altKey && e.shiftKey && k === 'n') return run(() => normals('outside'));
             if (!mod(e) && !e.altKey && (k === 'g' || k === 'r' || k === 's')) return run(() => transform(k === 'g' ? 'move' : k === 'r' ? 'rotate' : 'scale'));
             if (!mod(e) && !e.altKey && (k === 'x' || e.key === 'Delete')) return run(() => deleteSelected());
             if (!mod(e) && !e.altKey && k === 'e') return run(extrude);

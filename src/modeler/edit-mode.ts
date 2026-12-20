@@ -151,6 +151,34 @@ export class EditMode {
     }
 
     /**
+     * Changes whole meshes, not in edit mode (Shade Smooth in object mode): `fn` edits each one's
+     * edit mesh and returns whether it changed. Meshes sharing a geometry are changed once. One
+     * undo step for them all. Returns how many changed.
+     */
+    modifyMeshes(meshes: Mesh[], label: string, fn: (edit: EditMesh) => boolean): number {
+        const steps: { mesh: Mesh; edit: EditMesh; before: EditMesh; after: EditMesh }[] = [];
+        const done = new Set<BufferGeometry>();
+        for (const mesh of meshes) {
+            if (done.has(mesh.geometry)) continue;
+            done.add(mesh.geometry);
+            const edit = this.editMeshOf(mesh);
+            const before = edit.clone();
+            if (!fn(edit)) {
+                edit.copyFrom(before);
+                continue;
+            }
+            steps.push({ mesh, edit, before, after: edit.clone() });
+        }
+        if (!steps.length) return 0;
+        this.history.push({
+            label,
+            apply: () => { for (const s of steps) { s.edit.copyFrom(s.after); this.write(s.mesh, s.edit); } },
+            revert: () => { for (const s of steps) { s.edit.copyFrom(s.before); this.write(s.mesh, s.edit); } },
+        });
+        return steps.length;
+    }
+
+    /**
      * Starts moving, rotating or scaling the selected vertices (G, R, S), following the pointer
      * until a click or Enter applies it (one undo step) or Escape or a right click cancels it.
      * Returns why it can't start, or null.

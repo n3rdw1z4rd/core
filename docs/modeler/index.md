@@ -72,6 +72,9 @@ To change the mesh (also in the **Mesh** menu):
 | Merge at center | M: the selected vertices into one |
 | Merge by distance | Mesh → Merge by distance: selected vertices closer than 0.1 mm |
 | Tris to quads | Alt + J: joins selected triangles in pairs, where the pair is flat and not across a UV seam |
+| Recalculate outside | Shift + N: turns the selected faces so each part faces outward |
+| Shade smooth, auto smooth, flat; flip | Mesh → Normals: in edit mode the selected faces, in object mode the selected meshes. Auto smooth keeps edges sharper than 30° hard |
+| Show face normals | View → Show face normals: a short line from each face, the way it faces |
 
 Without X-ray, only what you can see is selected: a box around a cube selects its front, not its back. The properties show how many vertices, edges and faces are selected, and whether the mesh is closed. Each change is one step of undo, and exports have it.
 

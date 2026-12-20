@@ -542,6 +542,55 @@ export const modelerBrowserTests: TestSuite = {
             done();
         }
     },
+    async 'modeler: Normals → Shade smooth/flat on the selected mesh (object mode); Flip and Shift+N on faces (edit mode); one undo step each'() {
+        const { modeler, host, mesh, done } = await cube();
+        try {
+            const item = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('.smoke-menu-item')].find((x) => x.textContent?.startsWith(label));
+            const choose = (label: string) => {
+                const menu = [...host.querySelectorAll<HTMLButtonElement>('.smoke-menu-button')].find((b) => b.textContent?.startsWith('Mesh'))!;
+                menu.click();
+                item('Normals')!.click();
+                assert.ok(!item(label)!.disabled, `${label} can be chosen`);
+                item(label)!.click();
+                (document.activeElement as HTMLElement | null)?.blur(); // the menu gives its button the focus back
+            };
+            // the normals at the cube's corners: how many differ
+            const distinct = () => {
+                const n = mesh.geometry.getAttribute('normal');
+                const seen = new Set<string>();
+                for (let i = 0; i < n.count; i++) seen.add([n.getX(i), n.getY(i), n.getZ(i)].map((x) => x.toFixed(3)).join());
+                return seen.size;
+            };
+            choose('Shade smooth');
+            assert.equal(distinct(), 8); // one per corner
+            choose('Shade flat');
+            assert.equal(distinct(), 6); // one per side
+            choose('Shade auto smooth');
+            assert.equal(distinct(), 6); // a cube's edges are all sharper than 30°
+            key('z', 'KeyZ', { ctrlKey: true });
+            key('z', 'KeyZ', { ctrlKey: true });
+            assert.equal(distinct(), 8);
+            // edit mode: flip all faces, then Shift+N turns them back out
+            key('Tab');
+            const edit = modeler.edit.edit!;
+            key('3', 'Digit3');
+            key('a');
+            const outward = (f: number) => {
+                const c = edit.faceVerts(f).reduce((a, v) => a.map((x, k) => x + edit.position(v)[k]), [0, 0, 0]).map((x) => x / 4);
+                const n = edit.faceNormal(f);
+                return n[0] * c[0] + n[1] * (c[1] - 1) + n[2] * c[2] > 0;
+            };
+            assert.ok(range(6).every(outward), 'the cube starts out facing out');
+            choose('Flip');
+            assert.ok(range(6).every((f) => !outward(f)), 'flipped inward');
+            key('n', 'KeyN', { shiftKey: true });
+            assert.ok(range(6).every(outward), 'Shift+N turned them back');
+            key('z', 'KeyZ', { ctrlKey: true });
+            assert.ok(range(6).every((f) => !outward(f)), 'undo: inward again');
+        } finally {
+            done();
+        }
+    },
 };
 
 const range = (n: number) => Array.from({ length: n }, (_, i) => i);

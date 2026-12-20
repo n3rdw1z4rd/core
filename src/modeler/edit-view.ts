@@ -38,6 +38,8 @@ export class EditView {
     private readonly faces: Mesh;
     /** a tool's preview (a loop cut's lines), in the mesh's space */
     private readonly preview: LineSegments;
+    /** each face's normal, as a line from its middle */
+    private readonly normals: LineSegments;
     private readonly display: Float32Array;
     private readonly displayAttribute: BufferAttribute;
     private readonly hide = new MeshBasicMaterial({ colorWrite: false, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
@@ -84,7 +86,9 @@ export class EditView {
         this.preview = new LineSegments(new BufferGeometry(), new LineBasicMaterial({ color: 0xffe060, depthTest: false }));
         this.preview.visible = false;
         this.preview.renderOrder = 1;
-        for (const o of [this.faces, this.lines, this.points, this.preview]) {
+        this.normals = new LineSegments(new BufferGeometry(), new LineBasicMaterial({ color: 0x40d0e0 }));
+        this.normals.visible = false;
+        for (const o of [this.faces, this.lines, this.points, this.preview, this.normals]) {
             o.matrixAutoUpdate = false;
             o.frustumCulled = false;
             this.group.add(o);
@@ -115,6 +119,7 @@ export class EditView {
         }
         this.displayAttribute.needsUpdate = true;
         lines.needsUpdate = true;
+        if (this.normals.visible) this.drawNormals();
     }
 
     /** Draws the selection as the edit mesh has it now (call after changing it). */
@@ -139,6 +144,30 @@ export class EditView {
             for (let i = 1; i + 1 < verts.length; i++) index.push(verts[0], verts[i], verts[i + 1]);
         }
         this.faces.geometry.setIndex(index);
+    }
+
+    /** Shows each face's normal (which way it faces), as a short line from its middle. */
+    showNormals(on: boolean): void {
+        this.normals.visible = on;
+        if (on) this.drawNormals();
+    }
+
+    private drawNormals(): void {
+        const { edit } = this;
+        const box = new Box3();
+        const p = new Vector3();
+        for (let v = 0; v < edit.vertexCount; v++) box.expandByPoint(p.fromArray(this.display, v * 3));
+        const size = box.isEmpty() ? 1 : box.getSize(p).length();
+        const length = Math.max(1e-4, size * 0.025);
+        const out = new Float32Array(edit.faceCount * 6);
+        for (let f = 0; f < edit.faceCount; f++) {
+            const verts = edit.faceVerts(f);
+            const c = [0, 0, 0];
+            for (const v of verts) for (let k = 0; k < 3; k++) c[k] += this.display[v * 3 + k] / verts.length;
+            const n = edit.faceNormal(f);
+            for (let k = 0; k < 3; k++) { out[f * 6 + k] = c[k]; out[f * 6 + 3 + k] = c[k] + n[k] * length; }
+        }
+        this.normals.geometry.setAttribute('position', new BufferAttribute(out, 3));
     }
 
     /** Shows a tool's preview: line segments (x, y, z pairs, in the mesh's space), or none. */
@@ -339,7 +368,7 @@ export class EditView {
 
     dispose(): void {
         this.group.removeFromParent();
-        for (const o of [this.points, this.lines, this.faces, this.preview]) {
+        for (const o of [this.points, this.lines, this.faces, this.preview, this.normals]) {
             o.geometry.dispose();
             (o.material as Material).dispose();
         }
