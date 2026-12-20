@@ -247,11 +247,11 @@ export class ScriptPanel {
     }
 
     /** Compiles now what's waiting to be compiled. */
-    flush(): void {
-        if (!this.timer) return;
+    flush(): Promise<void> {
+        if (!this.timer) return Promise.resolve();
         clearTimeout(this.timer);
         this.timer = 0;
-        void this.compile();
+        return this.compile();
     }
 
     dispose(): void {

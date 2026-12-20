@@ -240,6 +240,23 @@ export async function loadScene(runtime: Runtime, source: ProjectSource, path: s
     runtime.world.load(doc);
 }
 
+/**
+ * A new, empty scene: a camera looking at the origin, a sun and a sky light.
+ *
+ * @category Engine
+ */
+export function newScene(): SceneDoc {
+    return {
+        format: SCENE_FORMAT,
+        version: SCENE_VERSION,
+        entities: [
+            entity('Camera', [0, 2.5, 6], { Camera: { projection: 'perspective', fov: 50, size: 10, near: 0.1, far: 500, primary: true } }, [-0.38, 0, 0]),
+            entity('Sun', [3, 6, 4], { Light: { kind: 'directional', color: '#ffffff', groundColor: '#444444', intensity: 2.5, range: 0, angle: 30, castShadow: true } }, [-0.9, 0.6, 0]),
+            entity('Sky light', [0, 0, 0], { Light: { kind: 'hemisphere', color: '#bcd4ff', groundColor: '#3a3226', intensity: 1, range: 0, angle: 30, castShadow: false } }),
+        ],
+    };
+}
+
 /* ── a new project ─────────────────────────────────────────────── */
 
 const SPIN = `// Turns the entity around one axis, while you edit too (untick "Animate" to stop that).
@@ -290,9 +307,7 @@ export function newProject(name: string): Record<string, string> {
         format: SCENE_FORMAT,
         version: SCENE_VERSION,
         entities: [
-            entity('Camera', [0, 2.5, 6], { Camera: { projection: 'perspective', fov: 50, size: 10, near: 0.1, far: 500, primary: true } }, [-0.38, 0, 0]),
-            entity('Sun', [3, 6, 4], { Light: { kind: 'directional', color: '#ffffff', groundColor: '#444444', intensity: 2.5, range: 0, angle: 30, castShadow: true } }, [-0.9, 0.6, 0]),
-            entity('Sky light', [0, 0, 0], { Light: { kind: 'hemisphere', color: '#bcd4ff', groundColor: '#3a3226', intensity: 1, range: 0, angle: 30, castShadow: false } }),
+            ...newScene().entities,
             entity('Floor', [0, 0, 0], { Mesh: { shape: 'plane', size: [12, 1, 12], color: '#3b4252', roughness: 0.9, metalness: 0, castShadow: false, receiveShadow: true } }),
             entity('Cube', [0, 0.75, 0], {
                 Mesh: { shape: 'box', size: [1, 1, 1], color: '#ff4477', roughness: 0.4, metalness: 0.1, castShadow: true, receiveShadow: true },

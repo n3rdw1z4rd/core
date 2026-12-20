@@ -259,6 +259,27 @@ export class Viewport {
         return pickEntity(this.session.world, this.view, x, y, { slopPx: 6 })?.entity ?? null;
     }
 
+    /**
+     * Where something dropped at a point on the page lands: on what's under it, else on the ground
+     * (y = 0) if it can be seen there, else null.
+     */
+    dropPoint(clientX: number, clientY: number): Vec3 | null {
+        const r = this.canvas.getBoundingClientRect();
+        const x = clientX - r.left;
+        const y = clientY - r.top;
+        if (x < 0 || y < 0 || x > r.width || y > r.height) return null;
+        const hit = pickEntity(this.session.world, this.view, x, y);
+        if (hit) return [hit.point.x, hit.point.y, hit.point.z];
+        const ndc = new Vector2((x / r.width) * 2 - 1, -(y / r.height) * 2 + 1);
+        this.raycaster.setFromCamera(ndc, this.view.camera);
+        const { origin, direction } = this.raycaster.ray;
+        if (Math.abs(direction.y) < 1e-6) return null;
+        const t = -origin.y / direction.y;
+        if (t <= 0 || t > 1000) return null;
+        const p = origin.clone().addScaledVector(direction, t);
+        return [p.x, 0, p.z];
+    }
+
     /* ── framing ───────────────────────────────────────────────── */
 
     /** Moves the camera, smoothly, to frame an entity clear of the panels. */

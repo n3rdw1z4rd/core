@@ -240,13 +240,14 @@ export const assetSessionTests: TestSuite = {
         assert.equal(new TextDecoder().decode(copy.bytes[path]), 'png 2');
         assert.deepEqual(Object.keys(again.projectAssets()), [path]);
 
-        // delete: no longer listed or loaded; the file stays
+        // delete: no longer listed or loaded; Save deletes the file
         again.deleteAsset(path);
         assert.deepEqual(again.assets(), []);
         assert.ok(!again.runtime.assets.has(path));
+        assert.ok(copy.bytes[path], 'kept until Save');
         await again.save();
         assert.deepEqual(JSON.parse(copy.files['project.json']).assets, []);
-        assert.ok(copy.bytes[path]);
+        assert.ok(!copy.bytes[path], 'deleted by Save');
     },
 
     async 'session assets: a listed asset that is gone is reported, and importing it again fixes it'() {
