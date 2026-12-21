@@ -296,6 +296,85 @@ export const modelerBrowserTests: TestSuite = {
         }
     },
 
+    async 'modeler: models open in tabs, each keeping its selection, edit mode, undo history and view; closing asks if it was changed'() {
+        const { modeler, host, done } = mount();
+        const tabEls = () => [...host.querySelectorAll<HTMLElement>('.modeler-tab')];
+        const names = () => tabEls().map((t) => t.querySelector('.modeler-tab-name')!.textContent);
+        const answer = async (label: string) => {
+            await wait(() => !!document.querySelector('dialog.smoke-ask[open]'));
+            [...document.querySelectorAll<HTMLButtonElement>('dialog.smoke-ask .smoke-ask-button')].find((b) => b.textContent === label)!.click();
+        };
+        try {
+            // one empty tab: just the app's name
+            assert.equal(tabEls().length, 0);
+            assert.ok(host.querySelector('.modeler-tabs')!.textContent!.includes('Core Modeler'), 'the name, with no model');
+            // opening goes into the empty tab; opening another makes a second tab
+            await modeler.openFiles([{ name: 'tri.glb', bytes: triangleGlb() }]);
+            assert.deepEqual(names(), ['tri']);
+            const tri = modeler.model.get()!;
+            const triMesh = meshes(tri.root)[0];
+            modeler.selection.set([triMesh]);
+            modeler.viewport.view.yaw = 1.25;
+            await modeler.openFiles([{ name: 'cube.obj', bytes: new TextEncoder().encode(CUBE_OBJ) }]);
+            assert.deepEqual(names(), ['tri', 'cube']);
+            assert.equal(modeler.tabs.get().length, 2);
+            const cubeDoc = modeler.model.get()!;
+            assert.ok(cubeDoc !== tri, 'a model of its own');
+            assert.deepEqual(modeler.selection.get(), []); // a new tab: nothing selected
+            assert.ok(!modeler.edit.history.canUndo.get(), 'and a history of its own');
+
+            // in the cube's tab: edit mode, a change to undo
+            const cubeMesh = meshes(cubeDoc.root)[0];
+            modeler.selection.set([cubeMesh]);
+            key('Tab', 'Tab');
+            assert.equal(modeler.edit.mesh.get(), cubeMesh);
+            key('a');
+            assert.ok(modeler.edit.history.canUndo.get(), 'something to undo');
+            await frame();
+            assert.ok(names()[1]!.endsWith('•'), 'the tab shows it was changed');
+
+            // back to tri: as it was left, in object mode, nothing to undo, its view
+            tabEls()[0].click();
+            assert.equal(modeler.model.get(), tri);
+            assert.equal(modeler.edit.mesh.get(), null);
+            assert.deepEqual(modeler.selection.get(), [triMesh]);
+            assert.ok(!modeler.edit.history.canUndo.get(), 'tri has nothing to undo');
+            await frame(); await frame();
+            assert.ok(Math.abs(modeler.viewport.view.yaw - 1.25) < 1e-9, `its view (${modeler.viewport.view.yaw})`);
+            key('z', 'KeyZ', { ctrlKey: true }); // undoes nothing of the cube's
+            assert.equal(cubeDoc.root.parent, null); // (the cube isn't showing)
+
+            // and back to the cube: still in edit mode, with its undo
+            modeler.switchTab(modeler.tabs.get()[1].id);
+            assert.equal(modeler.model.get(), cubeDoc);
+            assert.equal(modeler.edit.mesh.get(), cubeMesh);
+            assert.ok(modeler.edit.history.canUndo.get(), 'its undo is back');
+
+            // closing a changed tab asks; Cancel keeps it
+            let closing = modeler.closeTab(modeler.activeTab.get());
+            await answer('Cancel');
+            assert.equal(await closing, false);
+            assert.equal(modeler.tabs.get().length, 2);
+            closing = modeler.closeTab(modeler.activeTab.get());
+            await answer('Close');
+            assert.equal(await closing, true);
+            assert.deepEqual(names(), ['tri']);
+            assert.equal(modeler.model.get(), tri);
+            assert.equal(modeler.edit.mesh.get(), null);
+
+            // an unchanged tab closes at once (its × does too); the last leaves an empty one
+            tabEls()[0].querySelector<HTMLButtonElement>('.modeler-tab-close')!.click();
+            await wait(() => modeler.model.get() === null);
+            assert.equal(modeler.tabs.get().length, 1);
+            assert.equal(tabEls().length, 0);
+            // opening a model into an empty tab uses that tab
+            await modeler.openFiles([{ name: 'tri.glb', bytes: triangleGlb() }]);
+            assert.equal(modeler.tabs.get().length, 1);
+        } finally {
+            done();
+        }
+    },
+
     async 'modeler: a click in the view selects the mesh under it; Shift+click takes it away again'() {
         const { modeler, done } = mount();
         try {

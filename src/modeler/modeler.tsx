@@ -20,7 +20,7 @@ import { zip } from '../zip';
 import { ThumbnailRenderer } from './thumbnails';
 import { saveFiles } from './save';
 import { MODELER_CSS } from './style';
-import { EditMode } from './edit-mode';
+import { EditMode, type EditModeState } from './edit-mode';
 import type { EditMesh, SelectMode } from './mesh';
 import type { Axis, TransformKind } from './transform';
 
@@ -32,7 +32,7 @@ interface MirrorSettings {
     /** joins the vertices on the plane with their mirrors, when applied */
     merge: boolean;
 }
-import { ModelViewport, type Shading, type ViewSide } from './viewport';
+import { ModelViewport, type ModelViewState, type Shading, type ViewSide } from './viewport';
 import { deferredLibraryStore, indexedDbLibraryStore, memoryLibraryStore, ModelerAssetLibrary, sha256, type LibraryAsset, type LibraryStore } from './asset-library';
 import { librarySheet } from './library-sheet';
 
@@ -51,16 +51,34 @@ export interface ModelerOptions {
     thumbnails?: boolean;
 }
 
-/** How files are opened: as the model (replacing the one open), or added to the model open. @category Modeler */
+/**
+ * How files are opened: as a model of their own (in a tab of its own, unless the tab showing is
+ * empty), or added to the model open. @category Modeler
+ */
 export type OpenMode = 'open' | 'add';
+
+/** A model open in the modeler, in a tab of its own. @category Modeler */
+export interface ModelTab {
+    readonly id: number;
+    /** the model; null for an empty tab */
+    readonly doc: ModelDoc | null;
+}
 
 /** A running modeler, made by {@link createModeler}. @category Modeler */
 export interface Modeler {
     readonly root: HTMLElement;
     readonly library: ModelLibrary;
     readonly viewport: ModelViewport;
-    /** the model open, if any */
+    /** the model showing (the tab picked's), if any */
     readonly model: Signal<ModelDoc | null>;
+    /** the models open, a tab each; there's always one, which may be empty */
+    readonly tabs: Signal<readonly ModelTab[]>;
+    /** the tab showing */
+    readonly activeTab: Signal<number>;
+    /** Shows a tab's model, as it was left: its selection, edit mode, undo history and view. */
+    switchTab(id: number): void;
+    /** Closes a tab (asking first if its model was changed); resolves to whether it closed. */
+    closeTab(id: number): Promise<boolean>;
     /** the objects selected; the last is the active one */
     readonly selection: Signal<Object3D[]>;
     /** the Unity package open in the Package panel, if any */
@@ -148,14 +166,100 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
 
     /* ── the model ─────────────────────────────────────────────── */
 
-    const setModel = (doc: ModelDoc | null) => {
-        editMode.reset();
-        mirrors.clear();
+    /* ── tabs: the models open ──────────────────────────────────── */
+
+    /** a model open, with what's put aside while another tab shows */
+    interface Tab extends ModelTab {
+        doc: ModelDoc | null;
+        selection: Object3D[];
+        edit: EditModeState | null;
+        view: ModelViewState | null;
+    }
+    let nextTab = 1;
+    const blankTab = (doc: ModelDoc | null = null): Tab => ({ id: nextTab++, doc, selection: [], edit: null, view: null });
+    const tabs = new Signal<readonly Tab[]>([blankTab()]);
+    const activeTab = new Signal<number>(tabs.get()[0].id);
+    const currentTab = () => tabs.get().find((t) => t.id === activeTab.get())!;
+    const historyOf = (t: Tab) => (t.id === activeTab.get() ? editMode.history : t.edit?.history);
+    /** whether a tab's model was changed (has something to undo) */
+    const changedTab = (t: Tab) => !!historyOf(t)?.canUndo.get();
+    /** an empty tab: no model, or a new one nothing was done to, to put a model opened in */
+    const isBlank = (t: Tab) => !t.doc || (!t.doc.root.children.length && !changedTab(t));
+    const forgetMirrors = (doc: ModelDoc | null) => doc?.root.traverse((o) => { mirrors.delete(o as Mesh); });
+    let showing = 0;
+    /** shows a tab's model as it was left */
+    const showTab = (tab: Tab) => {
+        const doc = tab.doc;
         model.set(doc);
-        selection.set([]);
         viewport.setModel(doc);
+        if (tab.edit) editMode.resume(tab.edit);
+        tab.edit = null;
+        doc?.root.traverse((o) => { const m = mirrors.get(o as Mesh); if (m) viewport.setMirror(o as Mesh, m.axes); });
+        const kept = new Set<Object3D>();
+        doc?.root.traverse((o) => { kept.add(o); });
+        selection.set(tab.selection.filter((o) => kept.has(o)));
         bump();
-        requestAnimationFrame(() => { layout(); viewport.frame(undefined, false); });
+        tabs.set([...tabs.get()]);
+        const view = tab.view;
+        const token = ++showing;
+        requestAnimationFrame(() => {
+            if (token !== showing) return;
+            layout();
+            if (view) viewport.setViewState(view);
+            else viewport.frame(undefined, false);
+        });
+    };
+    /** puts the tab showing aside, as it is */
+    const stashTab = () => {
+        const tab = currentTab();
+        tab.selection = selection.get();
+        tab.edit = editMode.suspend();
+        tab.view = viewport.viewState();
+    };
+    const switchTab = (id: number) => {
+        if (id === activeTab.get() || !tabs.get().some((t) => t.id === id)) return;
+        stashTab();
+        activeTab.set(id);
+        showTab(currentTab());
+    };
+    /** opens a model in a tab of its own (the one showing, if it's empty) */
+    const openTab = (doc: ModelDoc) => {
+        if (isBlank(currentTab())) return setModel(doc);
+        stashTab();
+        const tab = blankTab(doc);
+        tabs.set([...tabs.get(), tab]);
+        activeTab.set(tab.id);
+        showTab(tab);
+    };
+    const closeTab = async (id: number): Promise<boolean> => {
+        const tab = tabs.get().find((t) => t.id === id);
+        if (!tab) return false;
+        if (tab.doc && changedTab(tab) && !(await confirmBox('Close the model', `Close ${tab.doc.name}? Its changes go with it, unless it was exported.`, 'Close', 'Cancel', true))) return false;
+        const list = tabs.get();
+        const at = list.indexOf(tab);
+        forgetMirrors(tab.doc);
+        if (tab.id !== activeTab.get()) {
+            tabs.set(list.filter((t) => t !== tab));
+            return true;
+        }
+        editMode.reset();
+        const rest = list.filter((t) => t !== tab);
+        const next = rest[Math.min(at, rest.length - 1)] ?? blankTab();
+        tabs.set(rest.length ? rest : [next]);
+        activeTab.set(next.id);
+        showTab(next);
+        say(tab.doc ? `Closed ${tab.doc.name}` : '');
+        return true;
+    };
+    /** puts a model in the tab showing, in place of its own */
+    const setModel = (doc: ModelDoc | null) => {
+        const tab = currentTab();
+        editMode.reset();
+        forgetMirrors(tab.doc);
+        tab.doc = doc;
+        tab.selection = [];
+        tab.view = null;
+        showTab(tab);
     };
     const objectById = (id: string | null) => (id ? model.get()?.root.getObjectByProperty('uuid', id) ?? null : null);
 
@@ -169,7 +273,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             bump();
             say(`Added ${doc.name} to ${current.name}`);
         } else {
-            setModel(doc);
+            openTab(doc);
             say(`Opened ${doc.name}`);
         }
         const notes = model.get()?.notes ?? [];
@@ -722,7 +826,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         const why = editMode.transformObjects('move', copies.map((x) => x.c), { label: 'Duplicate', before: remove, after: add, done: bump });
         if (why) { remove(); say(why); }
     };
-    const newModel = () => setModel(emptyModel('Untitled'));
+    const newModel = () => openTab(emptyModel('Untitled'));
 
     /* ── the mirror modifier ───────────────────────────────────── */
 
@@ -904,7 +1008,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             { label: 'STL (3D printing)…', onSelect: guard(() => exportAs('stl')) },
         ] },
         'separator',
-        { label: 'Close model', onSelect: () => setModel(null), disabled: !model.get() },
+        { label: 'Close model', title: 'Closes its tab', onSelect: () => void closeTab(activeTab.get()).catch(fail), disabled: !model.get() },
         ...(options.packagePanel ? [{ label: 'Close package', onSelect: () => pkg.set(null), disabled: !pkg.get() } as MenuEntry] : []),
         'separator',
         { label: 'About…', onSelect: guard(() => alertBox('Core Modeler', `A small model editor, from @n3rdw1z4rd/core.${options.version ? `\n\n${options.version}` : ''}`)) },
@@ -1006,7 +1110,39 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         { label: 'Hide the others', shortcut: 'Shift+H', onSelect: hideOthers, disabled: !selection.get().length },
         { label: 'Show all', shortcut: 'Alt+H', onSelect: revealAll, disabled: !model.get() },
     ];
-    const title = Signal.computed(() => model.get()?.name ?? 'Core Modeler');
+    // the tabs, in the toolbar: the models open (just the app's name while the only tab is empty)
+    const tabStrip = <div className="modeler-tabs" role="tablist" aria-label="Models open" /> as HTMLElement;
+    const renderTabs = () => {
+        const list = tabs.get();
+        if (list.length === 1 && !list[0].doc) {
+            tabStrip.replaceChildren(<span className="modeler-title">Core Modeler</span> as HTMLElement);
+            return;
+        }
+        tabStrip.replaceChildren(...list.map((t) => {
+            const name = t.doc?.name ?? 'Empty';
+            const on = t.id === activeTab.get();
+            const close = <button type="button" className="modeler-tab-close" aria-label={`Close ${name}`} title="Close (middle-click the tab does too)">×</button> as HTMLButtonElement;
+            close.addEventListener('click', (e) => { e.stopPropagation(); void closeTab(t.id).catch(fail); });
+            const tab = (
+                <div className={`modeler-tab${on ? ' modeler-tab-on' : ''}`} role="tab" aria-selected={String(on)} tabIndex={on ? 0 : -1} data-tab={String(t.id)} title={name}>
+                    <span className="modeler-tab-name">{name}{changedTab(t) ? ' •' : ''}</span>{close}
+                </div>
+            ) as HTMLElement;
+            tab.addEventListener('click', () => switchTab(t.id));
+            tab.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });
+            tab.addEventListener('auxclick', (e) => { if (e.button === 1) { e.preventDefault(); void closeTab(t.id).catch(fail); } });
+            tab.addEventListener('keydown', (e) => {
+                const i = list.indexOf(t);
+                const to = e.key === 'ArrowRight' ? list[i + 1] : e.key === 'ArrowLeft' ? list[i - 1] : null;
+                if (!to) return;
+                e.preventDefault();
+                switchTab(to.id);
+                tabStrip.querySelector<HTMLElement>(`[data-tab="${to.id}"]`)?.focus();
+            });
+            if (on) requestAnimationFrame(() => tab.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+            return tab;
+        }));
+    };
     // the toolbar's mode buttons, in step with edit mode (a click goes through it, for undo)
     const modeChoice = new Signal<'object' | 'edit'>('object');
     const selectModeChoice = new Signal<SelectMode>('vertex');
@@ -1022,7 +1158,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
                 <Menu label="Mesh" items={meshMenu} />
                 <Menu label="View" items={viewMenu} />
                 <Menu label="Select" items={selectMenu} />
-                <span className="modeler-title">{title}</span>
+                {tabStrip}
             </div>
             <div className="modeler-toolbar-group">
                 <span style={{ display: Signal.computed(() => (editMode.mesh.get() ? 'contents' : 'none')) }}>
@@ -1324,6 +1460,9 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     const offs = [
         version.subscribe(refresh),
         model.subscribe(refresh),
+        tabs.subscribe(renderTabs),
+        activeTab.subscribe(renderTabs),
+        editMode.historyChanged.subscribe(renderTabs),
         viewport.playing.subscribe(refresh),
         selection.subscribe((list) => {
             // picking another object (in the outliner) leaves edit mode
@@ -1484,6 +1623,10 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         root,
         library,
         viewport,
+        tabs: tabs as unknown as Signal<readonly ModelTab[]>,
+        activeTab,
+        switchTab,
+        closeTab,
         model,
         selection,
         package: pkg,

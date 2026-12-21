@@ -45,6 +45,15 @@ const SIDES: Record<ViewSide, [yaw: number, pitch: number]> = {
 const isTyping = (t: EventTarget | null) =>
     t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
+/** Where a view looks from: see {@link ModelViewport.viewState}. @category Modeler */
+export interface ModelViewState {
+    target: [number, number, number];
+    yaw: number;
+    pitch: number;
+    zoom: number;
+    projection: 'orthographic' | 'perspective';
+}
+
 /**
  * The modeler's view of its model: the canvas, a camera that moves as Blender's does, the ground
  * grid and axes, lighting for PBR materials, outlines of what's selected, clicking to select, and
@@ -413,6 +422,25 @@ export class ModelViewport {
     viewFrom(side: ViewSide): void {
         [this.view.yaw, this.view.pitch] = SIDES[side];
         this.view.update();
+    }
+
+    /** Where the view looks from, to come back to (each model open in a tab keeps its own). */
+    viewState(): ModelViewState {
+        const v = this.view;
+        const t = this.tween;
+        return { target: (t ? t.to : v.target).toArray(), yaw: v.yaw, pitch: v.pitch, zoom: t ? t.zoomTo : v.zoom, projection: v.projection };
+    }
+
+    /** Looks from where {@link ModelViewport.viewState} said. */
+    setViewState(state: ModelViewState): void {
+        this.tween = null;
+        const v = this.view;
+        v.target.fromArray(state.target);
+        v.yaw = state.yaw;
+        v.pitch = state.pitch;
+        v.zoom = state.zoom;
+        v.projection = state.projection;
+        v.update();
     }
 
     /** Switches between perspective and orthographic, as numpad 5 does. */

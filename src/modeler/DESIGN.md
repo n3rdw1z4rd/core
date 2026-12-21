@@ -90,8 +90,16 @@ on the left, a grid of the folder's assets on the right, as in voxel-editor's li
 
    Then, before milestone 4: the Asset Library (below), and **model tabs**: several models open
    at once, one per tab in the modeler, each with its own undo history, selection and edit-mode
-   state. The Asset Library can then open a prefab into a new tab and leave the current model as
+   state. The Asset Library then opens a prefab into a new tab and leaves the current model as
    it is.
+
+   Tabs are done this way: the modeler keeps one viewport and one `EditMode`, and a tab not
+   showing holds what's put aside: its selection, `EditMode.suspend()` (the mesh edited, the
+   select mode and its `History`, which `EditMode.history` then stops being) and the view
+   (`ModelViewport.viewState()`). Switching puts the showing tab aside and resumes the other.
+   Mirror modifiers stay in one map, keyed by mesh, and are drawn again for the tab shown.
+   Opening a model goes into the tab showing if it's empty (no model, or a new one with no
+   objects and nothing to undo), otherwise into a new tab.
 4. **Materials and UVs:** PBR materials, textures, a material per face, unwrapping and a UV view, then UV editing.
 5. **Armature and skinning:** bones, parenting a mesh to the armature, and automatic weights, then weight painting.
 6. **Animation:** a timeline, keyframes on bones and objects, several clips per model, a dope sheet, then curves and shape keys.

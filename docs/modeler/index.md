@@ -14,6 +14,14 @@ Drop files on the window, or use **File → Open…** (Ctrl+O). The files a mode
 
 With a model open, dropping more files asks whether to open them as a model of their own or add them to this one.
 
+### Tabs
+
+Each model opens in a tab of its own, at the top: File → Open…, File → New, and **Open as model** in the Asset Library all make one. A model opened while the tab showing is empty goes into that tab instead.
+
+- **Switching:** click a tab, or use the arrow keys on the tabs. Each tab keeps its model as you left it: what's selected, edit mode, its own undo history, and the view.
+- **Changed:** a tab with something to undo shows •.
+- **Closing:** the tab's ×, a middle-click on it, or File → Close model. A changed model asks first, since its changes go with it unless it was exported. Closing the last tab leaves an empty one.
+
 ## The Asset Library
 
 The Asset Library keeps what you import, between visits, so a pack only needs importing once. **File → Import asset…** (or the library's **Import…** button) saves files into it without touching the model open; dropping a `.unitypackage` on the window does the same.

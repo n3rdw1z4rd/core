@@ -28,6 +28,13 @@ const sameSelection = (a: MeshSelection, b: MeshSelection) =>
         return list.length === other.length && list.every((x, j) => x === other[j]);
     });
 
+/** Edit mode as one model left it: see {@link EditMode.suspend}. @category Modeler */
+export interface EditModeState {
+    mesh: Mesh | null;
+    selectMode: SelectMode;
+    history: History;
+}
+
 /**
  * Edit mode: a mesh's vertices, edges and faces, selected in the view, as Blender's edit mode.
  * Entering and leaving it, the select mode and every change of selection are in the undo history.
@@ -45,7 +52,19 @@ export class EditMode {
     readonly selectMode = new Signal<SelectMode>('vertex');
     /** bumped when the selection changes */
     readonly changed = new Signal(0);
-    readonly history = new History();
+    private hist = new History();
+    /** the undo history (one per model: see {@link EditMode.suspend}) */
+    get history(): History { return this.hist; }
+    /** bumped when the undo history changes, or another model's takes its place */
+    readonly historyChanged = new Signal(0);
+    private offHistory = this.watch(this.hist);
+    private watch(history: History): () => void {
+        this.offHistory?.();
+        const bump = () => this.historyChanged.set(this.historyChanged.get() + 1);
+        const off = history.version.subscribe(bump);
+        bump();
+        return off;
+    }
     /** called when undo or redo enters edit mode on a mesh, which is then the object selected */
     onEnter: ((mesh: Mesh) => void) | null = null;
     /** what a running tool (G, R, S) is doing, for the status line; '' when none is */
@@ -577,6 +596,36 @@ export class EditMode {
             this.selectMode.set(edit.mode);
             this.viewport.setEdit(mesh, edit);
             this.onEnter?.(mesh);
+        } else {
+            this.viewport.setEdit(null);
+        }
+        this.changed.set(this.changed.get() + 1);
+    }
+
+    /**
+     * Puts edit mode aside, as it is, for another model to use it: the mesh edited, the select
+     * mode and the undo history. {@link EditMode.resume} brings it back. Edit mode is then in
+     * object mode, with a new, empty history.
+     */
+    suspend(): EditModeState {
+        const state: EditModeState = { mesh: this.mesh.get(), selectMode: this.selectMode.get(), history: this.hist };
+        this.mesh.set(null);
+        this.viewport.setEdit(null);
+        this.hist = new History();
+        this.offHistory = this.watch(this.hist);
+        this.changed.set(this.changed.get() + 1);
+        return state;
+    }
+
+    /** Takes up edit mode as {@link EditMode.suspend} put it aside (the model it was for is shown). */
+    resume(state: EditModeState): void {
+        this.hist = state.history;
+        this.offHistory = this.watch(this.hist);
+        this.selectMode.set(state.selectMode);
+        this.mesh.set(state.mesh);
+        if (state.mesh) {
+            const edit = this.editMeshOf(state.mesh);
+            this.viewport.setEdit(state.mesh, edit);
         } else {
             this.viewport.setEdit(null);
         }
