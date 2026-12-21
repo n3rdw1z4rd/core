@@ -1,4 +1,4 @@
-import { Vector3, type BufferGeometry, type Mesh } from 'three';
+import { Matrix4, Quaternion, Vector3, type BufferGeometry, type Mesh, type Object3D } from 'three';
 import { History } from '../editor/history';
 import { Signal } from '../signal';
 import type { ScreenRect } from './edit-view';
@@ -17,6 +17,8 @@ function writePositions(mesh: Mesh, edit: EditMesh, verts: number[]): void {
     mesh.geometry.computeBoundingSphere();
     mesh.geometry.computeBoundingBox();
 }
+
+const isAncestor = (a: Object3D, o: Object3D) => { for (let p = o.parent; p; p = p.parent) if (p === a) return true; return false; };
 
 const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 
@@ -64,6 +66,20 @@ export class EditMode {
             this.cache.set(mesh.geometry, edit);
         }
         return edit;
+    }
+
+    /**
+     * Gives a mesh the edit mesh it was made from (a shape added, a copy of a mesh): reading its
+     * geometry would give triangles, and this keeps its quads and n-gons.
+     */
+    adopt(mesh: Mesh, edit: EditMesh): void {
+        edit.mode = this.selectMode.get();
+        this.cache.set(mesh.geometry, edit);
+    }
+
+    /** The edit mesh a mesh has already, if it was read or adopted (none is made). */
+    knownEditMesh(mesh: Mesh): EditMesh | undefined {
+        return this.cache.get(mesh.geometry);
     }
 
     /** The edit mesh being edited, if any. */
@@ -226,6 +242,76 @@ export class EditMode {
                     v.updateEditPositions(verts);
                 }
             },
+        });
+        return null;
+    }
+
+    /**
+     * Moves, rotates or scales objects (G, R, S in object mode), about the middle of their
+     * origins, as {@link transform} does vertices: following the pointer until a click or Enter
+     * applies it (one undo step), or Escape or a right click cancels it.
+     *
+     * With `options.before`, it finishes another step (Shift+D's duplicate): `before` undoes
+     * that and `after` does it again (it must do nothing more when done already), so the undo step covers both, and cancelling undoes it too.
+     * `label` names the step; `done` is told how it ended. Returns why it can't start, or null.
+     */
+    transformObjects(kind: TransformKind, objects: Object3D[], options: { label?: string; before?: () => void; after?: () => void; done?: (applied: boolean) => void } = {}): string | null {
+        // an object inside another moving one moves with it
+        const list = objects.filter((o) => !objects.some((p) => p !== o && isAncestor(p, o)));
+        if (!list.length) return 'Select an object to transform';
+        const v = this.viewport;
+        for (const o of list) o.updateWorldMatrix(true, false);
+        const start = list.map((o) => ({ o, position: o.position.clone(), quaternion: o.quaternion.clone(), scale: o.scale.clone(), world: o.matrixWorld.clone() }));
+        const tool = new PointTransform(kind, start.map((s) => new Vector3().setFromMatrixPosition(s.world).toArray()), new Matrix4(), v.view.camera, v.size.width, v.size.height, v.pointerAt);
+        const input: TransformInput = { axis: null, plane: false, typed: '', snap: false };
+        const label = options.label ?? (kind === 'move' ? 'Move' : kind === 'rotate' ? 'Rotate' : 'Scale');
+        const put = (s: (typeof start)[number], world: Matrix4) => {
+            const parent = s.o.parent;
+            const local = parent ? new Matrix4().copy(parent.matrixWorld).invert().multiply(world) : world;
+            local.decompose(s.o.position, s.o.quaternion, s.o.scale);
+            s.o.updateMatrixWorld(true);
+        };
+        const back = () => { for (const s of start) { s.o.position.copy(s.position); s.o.quaternion.copy(s.quaternion); s.o.scale.copy(s.scale); s.o.updateMatrixWorld(true); } };
+        this.runModal(input, {
+            update: (at) => {
+                const map = tool.worldMap(at, input);
+                for (const s of start) put(s, new Matrix4().multiplyMatrices(map, s.world));
+                return (options.label ? `${options.label}: ` : '') + tool.describe(input);
+            },
+            confirm: () => {
+                const after = start.map((s) => ({ o: s.o, position: s.o.position.clone(), quaternion: s.o.quaternion.clone(), scale: s.o.scale.clone() }));
+                const still = start.every((s, i) => s.position.equals(after[i].position) && s.quaternion.equals(after[i].quaternion) && s.scale.equals(after[i].scale));
+                if (still && !options.before) return options.done?.(false);
+                const set = (to: { o: Object3D; position: Vector3; quaternion: Quaternion; scale: Vector3 }[]) => {
+                    for (const t of to) { t.o.position.copy(t.position); t.o.quaternion.copy(t.quaternion); t.o.scale.copy(t.scale); t.o.updateMatrixWorld(true); }
+                };
+                this.history.push({
+                    label,
+                    apply: () => { options.after?.(); set(after); this.changed.set(this.changed.get() + 1); },
+                    revert: () => { back(); options.before?.(); this.changed.set(this.changed.get() + 1); },
+                });
+                options.done?.(true);
+            },
+            cancel: () => {
+                back();
+                options.before?.();
+                options.done?.(false);
+            },
+        });
+        return null;
+    }
+
+    /**
+     * Adds an edit mesh's faces to the mesh being edited (Add in edit mode), placed by `matrix`
+     * (into the mesh's space), and selects them alone. One undo step. Returns why it can't, or null.
+     */
+    addInto(part: EditMesh, matrix: Matrix4, label: string): string | null {
+        const edit = this.edit;
+        if (!edit) return 'Edit a mesh first (Tab)';
+        if (edit.vertexLayout.length) return 'This mesh has skin weights or shape keys: add the shape as an object of its own (Tab, then Shift+A)';
+        this.modify(label, (e) => {
+            e.append(part, matrix);
+            return true;
         });
         return null;
     }

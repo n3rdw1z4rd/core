@@ -15,6 +15,8 @@ const wait = async (until: () => boolean, ms = 4000) => {
         await frame();
     }
 };
+/** for reading a package and its FBX: CI's machines can take several seconds */
+const SLOW = 20_000;
 const meshes = (o: Object3D) => { const out: Mesh[] = []; o.traverse((x) => { if ((x as Mesh).isMesh) out.push(x as Mesh); }); return out; };
 
 function mount() {
@@ -61,7 +63,7 @@ export const modelerBrowserTests: TestSuite = {
         try {
             assert.ok(!host.querySelector<HTMLElement>('.modeler-empty')!.hidden, 'the empty view asks for a file');
             drop(modeler.root, [new File([await unityPackageBytes() as Uint8Array<ArrayBuffer>], 'PolygonTest.unitypackage')]);
-            await wait(() => !!modeler.package.get() && !!host.querySelector('.modeler-package .smoke-tree-row'));
+            await wait(() => !!modeler.package.get() && !!host.querySelector('.modeler-package .smoke-tree-row'), SLOW);
             const pane = host.querySelector('.modeler-package')!;
             assert.ok(!(pane as HTMLElement).hidden, 'the package panel shows');
             const prefab = row(pane, 'Assets/PolygonTest/Prefabs/SM_Prop_Crate_01.prefab');
@@ -70,8 +72,8 @@ export const modelerBrowserTests: TestSuite = {
 
             prefab!.click();
             prefab!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
-            await wait(() => modeler.model.get()?.name === 'SM_Prop_Crate_01');
-            await wait(() => !!host.querySelector('.modeler-outliner .smoke-tree-row'));
+            await wait(() => modeler.model.get()?.name === 'SM_Prop_Crate_01', SLOW);
+            await wait(() => !!host.querySelector('.modeler-outliner .smoke-tree-row'), SLOW);
             assert.ok(host.querySelector<HTMLElement>('.modeler-empty')!.hidden, 'the empty view goes');
             const doc = modeler.model.get()!;
             const [mesh] = meshes(doc.root);
@@ -80,7 +82,7 @@ export const modelerBrowserTests: TestSuite = {
             // picking it in the outliner selects it, and the properties show it
             row(host.querySelector('.modeler-outliner')!, mesh.uuid)!.click();
             assert.deepEqual(modeler.selection.get(), [mesh]);
-            await wait(() => host.querySelector('.modeler-props')!.textContent!.includes('Materials (selected)'));
+            await wait(() => host.querySelector('.modeler-props')!.textContent!.includes('Materials (selected)'), SLOW);
             const props = host.querySelector('.modeler-props')!.textContent!;
             assert.ok(props.includes('Tri') && props.includes('Atlas_Mat'), props);
 
@@ -587,6 +589,86 @@ export const modelerBrowserTests: TestSuite = {
             assert.ok(range(6).every(outward), 'Shift+N turned them back');
             key('z', 'KeyZ', { ctrlKey: true });
             assert.ok(range(6).every((f) => !outward(f)), 'undo: inward again');
+        } finally {
+            done();
+        }
+    },
+    async 'modeler: Shift+A adds shapes (File → New first if none); G R S move objects, Shift+D duplicates and moves, X deletes; undo each; Add in edit mode goes into the mesh'() {
+        const { modeler, host, done } = mount();
+        try {
+            const item = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('.smoke-menu-item')].find((x) => x.textContent?.startsWith(label));
+            const add = async (label: string) => {
+                key('A', 'KeyA', { shiftKey: true });
+                await frame();
+                assert.ok(item(label), `the Add menu offers ${label}`);
+                item(label)!.click();
+                (document.activeElement as HTMLElement | null)?.blur();
+            };
+            // with no model open, a shape makes one
+            await add('Cube');
+            const doc = modeler.model.get()!;
+            assert.ok(doc, 'a model was made');
+            const cube = doc.root.getObjectByName('Cube') as Mesh;
+            assert.ok(cube?.isMesh, 'the cube is in it');
+            assert.deepEqual(modeler.selection.get(), [cube]);
+            assert.equal(cube.geometry.index!.count, 36);
+            await add('UV sphere');
+            const sphere = doc.root.getObjectByName('Sphere') as Mesh;
+            assert.deepEqual(modeler.selection.get(), [sphere]);
+            await add('Cube');
+            const second = doc.root.getObjectByName('Cube.001')!;
+            assert.ok(second, 'a second cube is Cube.001');
+            key('z', 'KeyZ', { ctrlKey: true });
+            assert.equal(second.parent, null);
+            // G, Y, 2: the sphere two metres up; R, Z, 90; S, 0.5
+            modeler.selection.set([sphere]);
+            key('g');
+            key('y');
+            key('2', 'Digit2');
+            key('Enter', 'Enter');
+            assert.deepEqual(sphere.position.toArray(), [0, 2, 0]);
+            key('r');
+            key('z');
+            for (const d of '90') key(d, `Digit${d}`);
+            key('Enter', 'Enter');
+            assert.ok(Math.abs(sphere.rotation.z - Math.PI / 2) < 1e-6, `turned about Z: ${sphere.rotation.z}`);
+            key('s');
+            for (const d of '0.5') key(d, d === '.' ? 'Period' : `Digit${d}`);
+            key('Enter', 'Enter');
+            assert.ok(sphere.scale.toArray().every((x) => Math.abs(x - 0.5) < 1e-6), 'half the size');
+            key('z', 'KeyZ', { ctrlKey: true });
+            assert.ok(sphere.scale.toArray().every((x) => Math.abs(x - 1) < 1e-6), 'undo: its size back');
+            // Shift+D, X, 3: a copy three metres along X, with a mesh of its own; Esc takes a duplicate back
+            key('D', 'KeyD', { shiftKey: true });
+            key('x');
+            key('3', 'Digit3');
+            key('Enter', 'Enter');
+            const copy = doc.root.getObjectByName('Sphere.001') as Mesh;
+            assert.ok(copy, 'the copy is Sphere.001');
+            assert.ok(Math.abs(copy.position.x - 3) < 1e-6 && Math.abs(copy.position.y - 2) < 1e-6, `moved along X: ${copy.position.toArray()}`);
+            assert.ok(copy.geometry !== sphere.geometry, 'a mesh of its own');
+            assert.deepEqual(modeler.selection.get(), [copy]);
+            key('D', 'KeyD', { shiftKey: true });
+            key('Escape', 'Escape');
+            assert.equal(doc.root.getObjectByName('Sphere.002'), undefined);
+            assert.deepEqual(modeler.selection.get(), [copy]);
+            // X deletes; undo puts it back where it was
+            key('x');
+            assert.equal(copy.parent, null);
+            key('z', 'KeyZ', { ctrlKey: true });
+            assert.equal(copy.parent, doc.root);
+            key('z', 'KeyZ', { ctrlKey: true });
+            assert.equal(copy.parent, null); // undo: no duplicate
+            // in edit mode, Add goes into the mesh, selected alone
+            modeler.selection.set([cube]);
+            key('Tab');
+            const edit = modeler.edit.edit!;
+            await add('Plane');
+            assert.equal(edit.faceCount, 7);
+            assert.equal(edit.selectedFaces.size, 1);
+            assert.equal(doc.root.getObjectByName('Plane'), undefined);
+            key('z', 'KeyZ', { ctrlKey: true });
+            assert.equal(edit.faceCount, 6);
         } finally {
             done();
         }

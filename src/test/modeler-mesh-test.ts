@@ -1,9 +1,9 @@
 // The modeler's editable mesh, in Node: reading geometry into it (welded), writing it back
 // (split again) without losing anything, its topology, and selecting by vertex, edge and face.
-import { BoxGeometry, BufferAttribute, BufferGeometry, Mesh, PlaneGeometry, type Object3D } from 'three';
+import { BoxGeometry, BufferAttribute, BufferGeometry, Matrix4, Mesh, PlaneGeometry, type Object3D } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { assert, type TestSuite } from './assert';
-import { EditMesh, ModelLibrary } from '../modeler';
+import { buildPrimitive, EditMesh, ModelLibrary, type PrimitiveKind } from '../modeler';
 import { triangleFbx, triangleGlb, triangleGltf } from './gltf-fixture';
 import { unityPackageBytes } from './unity-fixture';
 
@@ -501,6 +501,51 @@ export const modelerMeshTests: TestSuite = {
         open.flipFaces(range(open.faceCount));
         assert.equal(open.recalculateOutside(range(open.faceCount)), 10);
         assert.ok(outward(open), 'the open box faces out');
+    },
+
+    'edit mesh: primitives are closed (a plane and a circle face up), face outward, have UVs and normals, and quads where Blender has them'() {
+        const expect: Record<PrimitiveKind, [number, number, boolean]> = {
+            // vertices, faces, closed
+            plane: [4, 1, false], cube: [8, 6, true], circle: [32, 1, false], 'uv-sphere': [482, 512, true],
+            'ico-sphere': [42, 80, true], cylinder: [64, 34, true], cone: [33, 33, true], torus: [576, 576, true],
+        };
+        for (const [kind, [verts, faces, closed]] of Object.entries(expect) as [PrimitiveKind, [number, number, boolean]][]) {
+            const m = buildPrimitive(kind);
+            const c = m.counts();
+            assert.ok(c.vertices === verts && c.faces === faces, `${kind}: ${c.vertices} vertices, ${c.faces} faces`);
+            assert.ok((c.boundaryEdges === 0) === closed && c.nonManifoldEdges === 0, `${kind}: closed ${closed}`);
+            const g = m.toGeometry();
+            assert.ok(g.getAttribute('normal') && g.getAttribute('uv'), `${kind}: normals and UVs`);
+            for (let f = 0; f < m.faceCount; f++) {
+                const n = m.faceNormal(f);
+                const p = m.faceCenter(f);
+                // outward from the middle (a torus: from its tube's middle)
+                const l = Math.hypot(p[0], p[2]) || 1;
+                const from = kind === 'torus' ? [p[0] - p[0] / l, p[1], p[2] - p[2] / l] : closed ? p : [0, 1, 0];
+                assert.ok(n[0] * from[0] + n[1] * from[1] + n[2] * from[2] > 0, `${kind}: face ${f} faces out`);
+            }
+        }
+        assert.equal(buildPrimitive('cube').faceLoops.filter((l) => l.length === 4).length, 6);
+        assert.equal(buildPrimitive('ico-sphere', { subdivisions: 1 }).faceCount, 20);
+        assert.ok(buildPrimitive('cube', { size: 1 }).positions.every((x) => Math.abs(x) === 0.5), 'a 1 m cube');
+    },
+
+    'edit mesh: append adds another mesh where a matrix puts it, its corners matched by name, and selects it alone'() {
+        const m = buildPrimitive('cube');
+        m.selectAll();
+        const plane = buildPrimitive('plane');
+        const added = m.append(plane, new Matrix4().makeTranslation(0, 5, 0));
+        assert.equal(added.length, 4);
+        assert.equal(m.faceCount, 7);
+        assert.ok(added.every((v) => m.position(v)[1] === 5), 'moved up');
+        assert.deepEqual([...m.selectedVerts].sort((a, b) => a - b), [...added].sort((a, b) => a - b));
+        // its normals turned with the matrix: upside down, the plane faces down
+        const flipped = buildPrimitive('cube');
+        flipped.append(plane, new Matrix4().makeRotationX(Math.PI));
+        const o = flipped.loopLayout.find((l) => l.name === 'normal')!.offset;
+        const l = flipped.faceLoops[6][0];
+        assert.ok(flipped.loopData[l][o + 1] < -0.999, 'the normal points down');
+        assert.ok(flipped.faceNormal(6)[1] < -0.999, 'and so does the face');
     },
 };
 

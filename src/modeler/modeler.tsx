@@ -1,4 +1,4 @@
-import { MathUtils, type Material, type Mesh, type MeshStandardMaterial, type Object3D } from 'three';
+import { MathUtils, Matrix4, Mesh, MeshStandardMaterial, type Material, type Object3D } from 'three';
 import { Signal } from '../signal';
 import { unmount } from '../smoke-ui/cleanup';
 import { Choices } from '../smoke-ui/components/Choices';
@@ -14,7 +14,8 @@ import type { UnityAsset } from '../engine/unity';
 import { exportGlb, exportGltf, exportObj, exportStl, fileNameOf, type ExportFiles, type ExportFormat } from './export';
 import { mergeModel, ModelLibrary, type ModelerFile, type OpenedPackage, type UnityPick } from './library';
 import { MODEL_FILES } from './load';
-import { describeStats, materialsOf, modelStats, texturesOf, type ModelDoc } from './model';
+import { describeStats, emptyModel, materialsOf, modelStats, texturesOf, type ModelDoc } from './model';
+import { buildPrimitive, PRIMITIVE_NAMES, type PrimitiveKind } from './primitives';
 import { saveFiles } from './save';
 import { MODELER_CSS } from './style';
 import { EditMode } from './edit-mode';
@@ -299,6 +300,115 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     const editInvert = () => editMode.change('Invert selection', (e) => e.invertSelection());
     const editLinked = () => editMode.change('Select linked', (e) => e.selectLinked());
     const transform = (kind: TransformKind) => { const why = editMode.transform(kind); if (why) say(why); };
+
+    /* ── objects: adding, transforming, duplicating, deleting ──── */
+
+    /** the material new shapes get (one, shared, as Blender's default) */
+    let shapeMaterial: MeshStandardMaterial | null = null;
+    const newMaterial = () => (shapeMaterial ??= new MeshStandardMaterial({ name: 'Material', color: 0xa0a0a0, roughness: 0.5 }));
+    /** a name no object of the model has: Cube, then Cube.001, as Blender's */
+    const uniqueName = (base: string) => {
+        const taken = new Set(objects().map((o) => o.name));
+        if (!taken.has(base)) return base;
+        for (let i = 1; ; i++) {
+            const name = `${base}.${String(i).padStart(3, '0')}`;
+            if (!taken.has(name)) return name;
+        }
+    };
+    const isBone = (o: Object3D) => (o as { isBone?: boolean }).isBone === true;
+    const topLevel = (list: Object3D[]) => list.filter((o) => !list.some((p) => p !== o && isUnder(o, p)));
+    const isUnder = (o: Object3D, p: Object3D) => { for (let a = o.parent; a; a = a.parent) if (a === p) return true; return false; };
+    /** Shift+A: a shape at the origin; in edit mode, into the mesh */
+    const addPrimitive = (kind: PrimitiveKind) => {
+        const name = PRIMITIVE_NAMES[kind];
+        const part = buildPrimitive(kind);
+        const mesh = editing();
+        if (mesh) {
+            mesh.updateWorldMatrix(true, false);
+            const why = editMode.addInto(part, new Matrix4().copy(mesh.matrixWorld).invert(), `Add ${name}`);
+            return say(why ?? `Added a ${name.toLowerCase()} to ${mesh.name || 'the mesh'}`);
+        }
+        if (!model.get()) setModel(emptyModel('Untitled'));
+        const doc = model.get()!;
+        const geometry = part.toGeometry();
+        const object = new Mesh(geometry, newMaterial());
+        object.name = uniqueName(name);
+        editMode.adopt(object, part);
+        const before = selection.get();
+        editMode.history.push({
+            label: `Add ${name}`,
+            apply: () => { doc.root.add(object); selection.set([object]); bump(); },
+            revert: () => { doc.root.remove(object); selection.set(before.filter((o) => o.parent)); bump(); },
+        });
+        say(`Added ${object.name}`);
+    };
+    /** G, R, S in object mode */
+    const transformObjects = (kind: TransformKind) => {
+        const why = editMode.transformObjects(kind, selection.get(), { done: bump });
+        if (why) say(why);
+    };
+    /** X or Delete in object mode: the selected objects (with what's under them) */
+    const deleteObjects = () => {
+        const doc = model.get();
+        const list = topLevel(selection.get());
+        if (!doc || !list.length) return say('Select objects to delete');
+        if (list.some(isBone)) return say('Bones can\'t be deleted on their own yet: delete their armature with the meshes it moves');
+        // a skinned mesh left behind would lose its bones
+        const going = new Set<Object3D>();
+        for (const o of list) o.traverse((d) => going.add(d));
+        const stranded: string[] = [];
+        doc.root.traverse((o) => {
+            const skinned = o as { isSkinnedMesh?: boolean; skeleton?: { bones: Object3D[] } } & Object3D;
+            if (skinned.isSkinnedMesh && !going.has(o) && skinned.skeleton?.bones.some((b) => going.has(b))) stranded.push(o.name || 'a skinned mesh');
+        });
+        if (stranded.length) return say(`${stranded.slice(0, 3).join(', ')} ${stranded.length === 1 ? 'uses' : 'use'} bones of what's selected: delete ${stranded.length === 1 ? 'it' : 'them'} too`);
+        const places = list.map((o) => ({ o, parent: o.parent!, index: o.parent!.children.indexOf(o) }));
+        editMode.history.push({
+            label: list.length === 1 ? `Delete ${list[0].name || 'object'}` : `Delete ${list.length} objects`,
+            apply: () => { for (const p of places) p.parent.remove(p.o); selection.set([]); bump(); },
+            revert: () => {
+                for (const p of [...places].sort((a, b) => a.index - b.index)) {
+                    p.parent.add(p.o);
+                    p.parent.children.splice(p.parent.children.indexOf(p.o), 1);
+                    p.parent.children.splice(Math.min(p.index, p.parent.children.length), 0, p.o);
+                }
+                selection.set(list);
+                bump();
+            },
+        });
+        say(`Deleted ${list.length === 1 ? list[0].name || 'the object' : plural(list.length, 'object')}`);
+    };
+    /** Shift+D in object mode: copies of the selected objects (their own meshes), then moves them */
+    const duplicateObjects = () => {
+        const list = topLevel(selection.get());
+        if (!list.length) return say('Select objects to duplicate');
+        let rigged = false;
+        for (const o of list) o.traverse((d) => { if (isBone(d) || (d as { isSkinnedMesh?: boolean }).isSkinnedMesh) rigged = true; });
+        if (rigged) return say('Duplicating armatures and skinned meshes comes with rigging (milestone 5)');
+        const before = selection.get();
+        const copies = list.map((o) => {
+            const c = o.clone(true);
+            // each mesh a geometry of its own, and its edit mesh (quads and all) copied with it
+            const from: Mesh[] = [];
+            o.traverse((d) => { if ((d as Mesh).isMesh) from.push(d as Mesh); });
+            let k = 0;
+            c.traverse((d) => {
+                if (!(d as Mesh).isMesh) return;
+                const mesh = d as Mesh;
+                const known = editMode.knownEditMesh(from[k++]);
+                mesh.geometry = mesh.geometry.clone();
+                if (known) editMode.adopt(mesh, known.clone());
+            });
+            c.name = uniqueName(o.name || 'Object');
+            return { c, parent: o.parent! };
+        });
+        const add = () => { for (const { c, parent } of copies) if (c.parent !== parent) parent.add(c); selection.set(copies.map((x) => x.c)); bump(); };
+        const remove = () => { for (const { c, parent } of copies) parent.remove(c); selection.set(before); bump(); };
+        add();
+        const why = editMode.transformObjects('move', copies.map((x) => x.c), { label: 'Duplicate', before: remove, after: add, done: bump });
+        if (why) { remove(); say(why); }
+    };
+    const newModel = () => setModel(emptyModel('Untitled'));
     const extrude = () => { const why = editMode.extrude(); if (why) say(why); };
     const inset = () => { const why = editMode.inset(); if (why) say(why); };
     const bevel = () => { const why = editMode.bevel(); if (why) say(why); };
@@ -383,6 +493,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
 
     const noModel = Signal.computed(() => !model.get());
     const fileMenu = (): MenuEntry[] => [
+        { label: 'New', title: 'An empty model, to add shapes to (Shift+A)', onSelect: newModel },
         { label: 'Open…', shortcut: 'Ctrl+O', onSelect: openAction('open') },
         { label: 'Import into this model…', title: 'Adds the objects of other files to the model open', onSelect: openAction('add'), disabled: !model.get() },
         'separator',
@@ -427,6 +538,23 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
                 { label: 'Recalculate outside', shortcut: 'Shift+N', title: 'Turns faces so each part faces outward', onSelect: guard(() => normals('outside')) },
                 { label: 'Flip', title: 'Turns the faces over', onSelect: guard(() => normals('flip')) },
             ] },
+        ];
+    };
+    const addMenu = (): MenuEntry[] => [
+        ...(editing() ? [{ note: `Into ${editing()!.name || 'the mesh'}, at the origin` } as MenuEntry] : [{ note: 'A new object, at the origin' } as MenuEntry]),
+        ...(Object.keys(PRIMITIVE_NAMES) as PrimitiveKind[]).map((k): MenuEntry => ({
+            label: k === 'uv-sphere' ? 'UV sphere' : k === 'ico-sphere' ? 'Ico sphere' : PRIMITIVE_NAMES[k], onSelect: guard(() => addPrimitive(k)),
+        })),
+    ];
+    const objectMenu = (): MenuEntry[] => {
+        const off = !!editing() || !selection.get().length;
+        return [
+            { label: 'Move', shortcut: 'G', onSelect: () => transformObjects('move'), disabled: off },
+            { label: 'Rotate', shortcut: 'R', onSelect: () => transformObjects('rotate'), disabled: off },
+            { label: 'Scale', shortcut: 'S', onSelect: () => transformObjects('scale'), disabled: off },
+            'separator',
+            { label: 'Duplicate', shortcut: 'Shift+D', title: 'Copies with meshes of their own, then moves them', onSelect: guard(duplicateObjects), disabled: off },
+            { label: 'Delete', shortcut: 'X', onSelect: guard(deleteObjects), disabled: off },
         ];
     };
     const editMenu = (): MenuEntry[] => [
@@ -478,6 +606,8 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             <div className="modeler-toolbar-group">
                 <Menu label="File" items={fileMenu} />
                 <Menu label="Edit" items={editMenu} />
+                <Menu label="Add" items={addMenu} />
+                <Menu label="Object" items={objectMenu} />
                 <Menu label="Mesh" items={meshMenu} />
                 <Menu label="View" items={viewMenu} />
                 <Menu label="Select" items={selectMenu} />
@@ -705,7 +835,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             <span className="modeler-status-message">{message}</span>
             <span className="modeler-status-hint">{Signal.computed(() => (editMode.mesh.get()
                 ? 'G R S move/rotate/scale · E extrude · I inset · Ctrl+B bevel · Ctrl+R loop cut · F fill · X delete · M merge · Shift+N normals out · click/drag selects · 1 2 3 vertex/edge/face · Alt+Z X-ray · Tab object mode'
-                : 'Middle-drag orbit · Shift pans · wheel zooms · Alt+left-drag orbits · Numpad . frames · Tab edits'))}</span>
+                : 'Shift+A adds · G R S move/rotate/scale · Shift+D duplicates · X deletes · middle-drag orbits (Shift pans, wheel zooms) · Numpad . frames · Tab edits'))}</span>
         </footer>
     ) as HTMLElement;
     const empty = (
@@ -837,6 +967,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         const inView = !document.activeElement || document.activeElement === document.body || document.activeElement === viewport.canvas;
         if (e.key === 'Tab' && inView && !mod(e) && !e.altKey) return run(toggleEdit);
         if (k === 'z' && e.altKey && !mod(e)) return run(() => viewport.xray.set(!viewport.xray.get()));
+        if (!mod(e) && !e.altKey && e.shiftKey && k === 'a') return run(openAddMenu);
         if (editing()) {
             if (mod(e) && !e.shiftKey && k === 'r') return run(loopCut);
             if (mod(e) && !e.shiftKey && k === 'b') return run(bevel);
@@ -853,6 +984,11 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             if (!mod(e) && !e.altKey && k === 'm') return run(mergeAtCenter);
             if (!mod(e) && e.altKey && k === 'j') return run(trisToQuads);
             if (!mod(e) && (k === 'h' || e.key === ' ' || e.key === 'Escape')) return;
+        }
+        if (!editing()) {
+            if (!mod(e) && !e.altKey && !e.shiftKey && (k === 'g' || k === 'r' || k === 's')) return run(() => transformObjects(k === 'g' ? 'move' : k === 'r' ? 'rotate' : 'scale'));
+            if (!mod(e) && !e.altKey && !e.shiftKey && (k === 'x' || e.key === 'Delete')) return run(deleteObjects);
+            if (!mod(e) && !e.altKey && e.shiftKey && k === 'd') return run(duplicateObjects);
         }
         if (mod(e) && k === 'i') return run(invert);
         if (e.code.startsWith('Numpad')) {
@@ -873,6 +1009,13 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         if (k === 'z' && !e.altKey) return run(() => viewport.shading.set(cycle[(cycle.indexOf(viewport.shading.get()) + 1) % cycle.length]));
         if (e.key === ' ' && model.get()?.clips.length) return run(() => viewport.play(viewport.playing.get() ? null : model.get()!.clips[0]));
         if (e.key === 'Escape' && selection.get().length) return run(() => selection.set([]));
+    };
+    /** Shift+A: opens the Add menu, its first shape ready for the arrow keys */
+    const openAddMenu = () => {
+        const button = [...root.querySelectorAll<HTMLButtonElement>('.smoke-menu-button')].find((b) => b.textContent?.startsWith('Add'));
+        if (!button) return;
+        if (button.getAttribute('aria-expanded') !== 'true') button.click();
+        requestAnimationFrame(() => button.parentElement?.querySelector<HTMLElement>('.smoke-menu-item:not(:disabled)')?.focus());
     };
     addEventListener('keydown', onKey);
     const onResize = () => requestAnimationFrame(layout);

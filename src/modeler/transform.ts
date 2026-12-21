@@ -69,10 +69,17 @@ export class PointTransform {
 
     /** The points' new local positions, for the pointer at `at`. */
     apply(at: ScreenPoint, input: TransformInput): [number, number, number][] {
+        const map = this.worldMap(at, input);
+        const out = new Vector3();
+        return this.world.map((p) => out.copy(p).applyMatrix4(map).applyMatrix4(this.inverse).toArray() as [number, number, number]);
+    }
+
+    /** The transform, for the pointer at `at`, as a matrix in the world (about the pivot). */
+    worldMap(at: ScreenPoint, input: TransformInput): Matrix4 {
         const typed = input.typed === '' || input.typed === '-' ? null : Number(input.typed);
         const map = this.kind === 'move' ? this.move(at, input, typed) : this.kind === 'rotate' ? this.rotate(at, input, typed) : this.scale(at, input, typed);
-        const out = new Vector3();
-        return this.world.map((p) => out.copy(p).sub(this.pivot).applyMatrix4(map).add(this.pivot).applyMatrix4(this.inverse).toArray() as [number, number, number]);
+        const { x, y, z } = this.pivot;
+        return new Matrix4().makeTranslation(x, y, z).multiply(map).multiply(new Matrix4().makeTranslation(-x, -y, -z));
     }
 
     /** What the transform is now, for the status line: "Move X 0.25 m". */

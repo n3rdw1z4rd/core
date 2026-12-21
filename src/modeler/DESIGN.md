@@ -10,7 +10,7 @@ app.
 
 This is the plan agreed before any code. Change this file when a decision changes.
 
-**Status:** milestones 1 (import, view and export) and 2 (the editable mesh, and edit mode's selection) are built. Milestone 3 is under way: move, rotate and scale, delete, merge, tris to quads, extrude, inset, loop cut, bevel, fill, and the normals tools (shade smooth, auto smooth and flat, recalculate outside, flip) are built.
+**Status:** milestones 1 (import, view and export) and 2 (the editable mesh, and edit mode's selection) are built. Milestone 3 is under way: move, rotate and scale, delete, merge, tris to quads, extrude, inset, loop cut, bevel, fill, the normals tools (shade smooth, auto smooth and flat, recalculate outside, flip), primitives, and adding, moving, duplicating and deleting objects are built. The mirror modifier is next.
 
 ## Ground rules
 
@@ -164,7 +164,22 @@ Milestone 3 comes in parts, one PR each:
      signed volume when closed, else so the face farthest from its middle faces away from it.
    - **Flip** turns faces over, normals with them.
    - View → Show face normals draws a short line from each face in edit mode.
-5. **Primitives and the mirror modifier**, and transforming objects in object mode.
+5. **Primitives and objects (built):**
+   - **Add** (Shift+A): plane, cube, circle, UV sphere, ico sphere, cylinder, cone and torus, at
+     Blender's default sizes, at the origin (there's no 3D cursor yet). Each is built straight as
+     an edit mesh (`buildPrimitive`), with quads, UVs and normals, and handed to edit mode
+     (`EditMode.adopt`), since reading its geometry back would give triangles. With no model
+     open, it starts one; in edit mode, the shape goes into the mesh (`EditMesh.append`), unless
+     the mesh has skin weights or shape keys. New shapes share one grey material.
+   - **Move, rotate and scale objects** (G, R, S in object mode) about the middle of their
+     origins, with the same constraints and typed numbers as in edit mode
+     (`EditMode.transformObjects`, from `PointTransform.worldMap`). Scaling a turned object
+     along a world axis can't shear it: it keeps the nearest scale and rotation.
+   - **Duplicate** (Shift+D) copies objects with meshes of their own, then moves them; Esc takes
+     the copy back too. Armatures and skinned meshes aren't duplicated until rigging.
+   - **Delete** (X or Delete) removes objects and what's under them, not bones, and not bones a
+     skinned mesh still uses. File → New starts an empty model.
+6. **The mirror modifier.**
 
 How the edits work (`EditMesh` and `EditMode.modify`):
 

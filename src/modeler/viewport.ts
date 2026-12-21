@@ -477,7 +477,8 @@ export class ModelViewport {
         const onModalKey = (e: KeyboardEvent) => {
             if (!this.modal) return;
             e.preventDefault();
-            e.stopPropagation();
+            // (the modeler's own keys listen on the window too: Escape ending a tool isn't also "select none")
+            e.stopImmediatePropagation();
             if (e.key === 'Enter') this.endModal(true);
             else if (e.key === 'Escape') this.endModal(false);
             else this.modal.key(e);
