@@ -62,8 +62,12 @@ export interface LibraryStore {
     file(importId: string, name: string): Promise<Uint8Array | undefined>;
     /** forgets an import, with its assets and files */
     removeImport(id: string): Promise<void>;
-    /** forgets some assets (their import's files stay, for the others) */
+    /** forgets some assets (their import's files stay, for the others), with their thumbnails */
     removeAssets(ids: string[]): Promise<void>;
+    /** the thumbnails kept, by asset id */
+    thumbs(): Promise<Map<string, Blob>>;
+    /** keeps an asset's thumbnail */
+    putThumb(assetId: string, image: Blob): Promise<void>;
 }
 
 /** The Asset Library kept in memory, for this visit only (and for tests). @category Modeler */
@@ -71,6 +75,7 @@ export function memoryLibraryStore(): LibraryStore {
     const imports = new Map<string, LibraryImport>();
     const assets = new Map<string, LibraryAsset[]>();
     const files = new Map<string, Uint8Array>();
+    const thumbs = new Map<string, Blob>();
     return {
         lasting: false,
         imports: async () => [...imports.values()],
@@ -83,18 +88,22 @@ export function memoryLibraryStore(): LibraryStore {
         file: async (id, name) => files.get(`${id}/${name}`),
         removeImport: async (id) => {
             imports.delete(id);
+            for (const a of assets.get(id) ?? []) thumbs.delete(a.id);
             assets.delete(id);
             for (const key of [...files.keys()]) if (key.startsWith(`${id}/`)) files.delete(key);
         },
         removeAssets: async (ids) => {
             const gone = new Set(ids);
             for (const [id, list] of assets) assets.set(id, list.filter((a) => !gone.has(a.id)));
+            for (const id of ids) thumbs.delete(id);
         },
+        thumbs: async () => new Map(thumbs),
+        putThumb: async (id, image) => { thumbs.set(id, image); },
     };
 }
 
 const DB = 'n3rdw1z4rd-modeler-library';
-const STORES = { imports: 'imports', assets: 'assets', files: 'files' } as const;
+const STORES = { imports: 'imports', assets: 'assets', files: 'files', thumbs: 'thumbs' } as const;
 
 /**
  * The Asset Library kept in this browser's IndexedDB (in the desktop app, in Core Modeler's data
@@ -108,12 +117,15 @@ export async function indexedDbLibraryStore(): Promise<LibraryStore | null> {
     let db: IDBDatabase;
     try {
         db = await new Promise<IDBDatabase>((resolve, reject) => {
-            const req = indexedDB.open(DB, 1);
+            // version 2 added the thumbnails
+            const req = indexedDB.open(DB, 2);
             req.onupgradeneeded = () => {
                 const d = req.result;
-                d.createObjectStore(STORES.imports, { keyPath: 'id' });
-                d.createObjectStore(STORES.assets, { keyPath: 'id' }).createIndex('importId', 'importId');
-                d.createObjectStore(STORES.files);
+                const has = (name: string) => d.objectStoreNames.contains(name);
+                if (!has(STORES.imports)) d.createObjectStore(STORES.imports, { keyPath: 'id' });
+                if (!has(STORES.assets)) d.createObjectStore(STORES.assets, { keyPath: 'id' }).createIndex('importId', 'importId');
+                if (!has(STORES.files)) d.createObjectStore(STORES.files);
+                if (!has(STORES.thumbs)) d.createObjectStore(STORES.thumbs);
             };
             req.onsuccess = () => resolve(req.result);
             req.onerror = () => reject(req.error);
@@ -146,16 +158,29 @@ export async function indexedDbLibraryStore(): Promise<LibraryStore | null> {
         file: (id, name) => read<Uint8Array | undefined>(STORES.files, (s) => s.get(`${id}/${name}`)),
         removeImport: async (id) => {
             const ids = await read<string[]>(STORES.assets, (s) => s.index('importId').getAllKeys(id));
-            const tx = db.transaction([STORES.imports, STORES.assets, STORES.files], 'readwrite');
+            const tx = db.transaction([STORES.imports, STORES.assets, STORES.files, STORES.thumbs], 'readwrite');
             tx.objectStore(STORES.imports).delete(id);
-            for (const a of ids) tx.objectStore(STORES.assets).delete(a);
+            for (const a of ids) { tx.objectStore(STORES.assets).delete(a); tx.objectStore(STORES.thumbs).delete(a); }
             // (its files: every key from "<id>/" up to "<id>0", the next character after "/")
             tx.objectStore(STORES.files).delete(IDBKeyRange.bound(`${id}/`, `${id}0`, false, true));
             await done(tx);
         },
         removeAssets: async (ids) => {
-            const tx = db.transaction(STORES.assets, 'readwrite');
-            for (const id of ids) tx.objectStore(STORES.assets).delete(id);
+            const tx = db.transaction([STORES.assets, STORES.thumbs], 'readwrite');
+            for (const id of ids) { tx.objectStore(STORES.assets).delete(id); tx.objectStore(STORES.thumbs).delete(id); }
+            await done(tx);
+        },
+        thumbs: async () => {
+            // (keys and values in one transaction, so they line up)
+            const tx = db.transaction(STORES.thumbs, 'readonly');
+            const keys = tx.objectStore(STORES.thumbs).getAllKeys();
+            const values = tx.objectStore(STORES.thumbs).getAll();
+            await done(tx);
+            return new Map((keys.result as string[]).map((k, i) => [k, (values.result as Blob[])[i]]));
+        },
+        putThumb: async (id, image) => {
+            const tx = db.transaction(STORES.thumbs, 'readwrite');
+            tx.objectStore(STORES.thumbs).put(image, id);
             await done(tx);
         },
     };
@@ -361,5 +386,7 @@ export function deferredLibraryStore(made: Promise<LibraryStore>): LibraryStore 
         file: async (id, name) => (await made).file(id, name),
         removeImport: async (id) => (await made).removeImport(id),
         removeAssets: async (ids) => (await made).removeAssets(ids),
+        thumbs: async () => (await made).thumbs(),
+        putThumb: async (id, image) => (await made).putThumb(id, image),
     };
 }

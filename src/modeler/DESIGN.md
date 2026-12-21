@@ -66,7 +66,13 @@ on the left, a grid of the folder's assets on the right, as in voxel-editor's li
   and format, an order, a compact view (kept in localStorage, the search isn't), picking several,
   and exporting them (a zip, a folder each) or removing them. Removing an import's last asset
   removes the import, with its files.
-- **Still to come:** thumbnails rendered in the background (part 3).
+- **Thumbnails (part 3):** `thumbnails.ts` draws each asset at 256 px, lit as the view is,
+  from the side most of its faces point to (Unity prefabs face -Z once mirrored), with both
+  sides of faces drawn, after its textures have arrived. One at a time, in the background, once
+  the library is opened, taking turns with the user's own use of the model library; kept in a
+  `thumbs` store (IndexedDB version 2) and removed with their assets. A fresh WebGL context
+  every 24 pictures lets go of what the models put on the GPU without disposing anything the
+  open model may share. One that fails shows its format, and is tried again next visit.
 - **Later:** one library shared with the Core Editor (on the web the two apps are on one site,
   so one IndexedDB; the desktop apps keep separate data), and an "Edit in modeler" button in the
   editor's inspector that adds the model to the library and opens it in the modeler.

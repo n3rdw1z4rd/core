@@ -24,6 +24,7 @@ The Asset Library keeps what you import, between visits, so a pack only needs im
 
 **File → Asset Library…** or **Add → From Asset Library…** opens it: the imports and their folders on the left, and what's in the folder picked on the right.
 
+- **Thumbnails:** once the library is open, a picture of each asset is made in the background, a few a second, and kept with it. The bar says how many are left. Until its picture is ready, a card shows its format.
 - **Search:** words must all be found, in an asset's name, its path or its import's name. `*` and `?` are wildcards (`rock*`, `crate_0?`), `-word` leaves out what matches (`-lod`), and `/…/` is a regular expression.
 - **Filters and order:** prefabs or models, a file format, and name, date added or size. **Compact** shows rows instead of cards. The filters, order and layout are kept for next time.
 - **Picking:** a click picks one asset. Ctrl+click (⌘+click on a Mac) adds or takes one away, Shift+click picks a run, and Ctrl+A picks everything shown.
