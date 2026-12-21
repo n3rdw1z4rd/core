@@ -99,4 +99,21 @@ export const MODELER_CSS = /* css */ `
     pointer-events: none; z-index: 10;
 }
 .modeler-empty-actions { display: flex; gap: 8px; justify-content: center; }
+.modeler-toolbar > .modeler-toolbar-group:first-child { flex: 1 1 auto; }
+.modeler-tabs { flex: 1 1 auto; min-width: 0; display: flex; gap: 2px; margin-left: 8px; overflow-x: auto; scrollbar-width: none; }
+.modeler-tabs::-webkit-scrollbar { display: none; }
+.modeler-tabs .modeler-title { margin-left: 2px; }
+.modeler-tab {
+    flex: 0 1 auto; min-width: 5rem; max-width: 14rem; height: 26px; display: flex; align-items: center; gap: 2px; padding: 0 2px 0 10px;
+    border: 1px solid transparent; border-radius: var(--smoke-radius-sm); color: var(--smoke-fg-muted); cursor: pointer; user-select: none;
+}
+.modeler-tab:hover { color: var(--smoke-fg); background: var(--smoke-bg-elevated); }
+.modeler-tab-on { color: var(--smoke-fg); background: var(--smoke-bg-elevated); border-color: var(--smoke-border); }
+.modeler-tab:focus-visible { outline: 2px solid var(--smoke-accent); outline-offset: -2px; }
+.modeler-tab-name { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.modeler-tab-close {
+    flex: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: var(--smoke-radius-sm);
+    background: none; color: inherit; font: inherit; cursor: pointer; opacity: 0.6;
+}
+.modeler-tab-close:hover { opacity: 1; background: color-mix(in srgb, var(--smoke-fg) 12%, transparent); }
 `;
