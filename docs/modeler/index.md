@@ -27,6 +27,17 @@ With a model open, dropping more files asks whether to open them as a model of t
 | Duplicate | Shift + D: copies, then moves them |
 | Delete | X or Delete |
 
+### The mirror modifier
+
+**Object → Mirror modifier → Add mirror**, or **Add mirror** under Modifiers in the properties, mirrors a mesh across its own X axis while you model one half, as Blender's Mirror modifier does. In the properties:
+
+- **X, Y, Z:** which axes it mirrors across (through the object's origin).
+- **Clipping:** in edit mode, vertices on the mirror line stay on it, and nothing crosses it.
+- **Merge:** joins the vertices on the mirror line with their mirror.
+- **Apply** makes the mirrored half real; **Remove** takes the mirror away.
+
+Exports have the mirror applied, so you can keep modelling half and export the whole thing.
+
 ## Moving around and selecting
 
 The keys are Blender's.

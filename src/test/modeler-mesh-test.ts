@@ -547,6 +547,36 @@ export const modelerMeshTests: TestSuite = {
         assert.ok(flipped.loopData[l][o + 1] < -0.999, 'the normal points down');
         assert.ok(flipped.faceNormal(6)[1] < -0.999, 'and so does the face');
     },
+
+    'edit mesh: mirror makes half a sphere whole (the seam joined, smooth across it), keeps faces outward, and doubles without merge'() {
+        const s = buildPrimitive('uv-sphere');
+        s.setMode('face');
+        s.selectOnly(range(s.faceCount).filter((f) => s.faceCenter(f)[0] < 0));
+        s.deleteSelected('face');
+        s.mirror(0);
+        assert.matchObject(s.counts(), { vertices: 482, faces: 512, boundaryEdges: 0, nonManifoldEdges: 0 });
+        for (let f = 0; f < s.faceCount; f++) {
+            const n = s.faceNormal(f);
+            const c = s.faceCenter(f);
+            assert.ok(n[0] * c[0] + n[1] * c[1] + n[2] * c[2] > 0, `face ${f} faces out`);
+        }
+        // at the seam, each vertex's corners share one normal, along the plane
+        const o = s.loopLayout.find((l) => l.name === 'normal')!.offset;
+        for (let v = 0; v < s.vertexCount; v++) {
+            if (s.position(v)[0] !== 0 || Math.abs(s.position(v)[1]) > 0.99) continue;
+            const ns = new Set(s.vertLoops(v).map((l) => s.loopData[l].slice(o, o + 3).map((x) => x.toFixed(5)).join()));
+            assert.ok(ns.size === 1, `vertex ${v}: one normal at the seam (${[...ns].join(' | ')})`);
+            assert.ok(Math.abs(s.loopData[s.vertLoops(v)[0]][o]) < 1e-9, 'along the plane');
+        }
+        // without merging: two cubes, apart at the seam
+        const c = buildPrimitive('cube');
+        c.mirror(1, false);
+        assert.matchObject(c.counts(), { vertices: 16, faces: 12, boundaryEdges: 0 });
+        // a face in the plane isn't doubled
+        const p = buildPrimitive('plane');
+        p.mirror(1);
+        assert.matchObject(p.counts(), { vertices: 4, faces: 1 });
+    },
 };
 
 const range = (n: number) => Array.from({ length: n }, (_, i) => i);

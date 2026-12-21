@@ -10,7 +10,7 @@ app.
 
 This is the plan agreed before any code. Change this file when a decision changes.
 
-**Status:** milestones 1 (import, view and export) and 2 (the editable mesh, and edit mode's selection) are built. Milestone 3 is under way: move, rotate and scale, delete, merge, tris to quads, extrude, inset, loop cut, bevel, fill, the normals tools (shade smooth, auto smooth and flat, recalculate outside, flip), primitives, and adding, moving, duplicating and deleting objects are built. The mirror modifier is next.
+**Status:** milestones 1 (import, view and export), 2 (the editable mesh, and edit mode's selection) and 3 (the mesh tools: transforms, extrude, inset, loop cut, bevel, fill, merge, delete, normals, primitives, objects and the mirror modifier) are built. Milestone 4 (materials and UVs) is next.
 
 ## Ground rules
 
@@ -179,7 +179,21 @@ Milestone 3 comes in parts, one PR each:
      the copy back too. Armatures and skinned meshes aren't duplicated until rigging.
    - **Delete** (X or Delete) removes objects and what's under them, not bones, and not bones a
      skinned mesh still uses. File → New starts an empty model.
-6. **The mirror modifier.**
+6. **The mirror modifier (built):** Object → Mirror modifier, or Add mirror in the properties,
+   as Blender's: across the mesh's own X, Y and/or Z, through its origin.
+   - **Shown live, not stored in the mesh:** the viewport draws a mirrored copy for each mix of
+     the axes (`ModelViewport.setMirror`), sharing the mesh's geometry and material, so it
+     follows every edit at no cost. Clicking a copy picks its mesh; Home frames copies too.
+   - **Clipping** (in the properties): in edit mode, a vertex on the mirror plane stays on it as
+     it moves, and none crosses it (`EditMode.clipAxes`).
+   - **Exports have it applied**, and merged (each vertex within 1 mm of the plane joined with
+     its mirror); the mesh itself stays half until **Apply**, which bakes it in
+     (`EditMesh.mirror`). At the seam, smooth corners get a normal along the plane, so the halves
+     meet smoothly; faces in the plane aren't doubled. Each change, Apply included, is one undo
+     step.
+   - Not for skinned meshes or meshes with shape keys yet (rigging, milestone 5). Tangents
+     aren't flipped. The settings live while the modeler runs; saving them with the model
+     comes with a project file.
 
 How the edits work (`EditMesh` and `EditMode.modify`):
 

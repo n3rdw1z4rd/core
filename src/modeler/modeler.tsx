@@ -20,7 +20,16 @@ import { saveFiles } from './save';
 import { MODELER_CSS } from './style';
 import { EditMode } from './edit-mode';
 import type { EditMesh, SelectMode } from './mesh';
-import type { TransformKind } from './transform';
+import type { Axis, TransformKind } from './transform';
+
+/** A mesh's mirror modifier, as Blender's: across which of its own axes, and how. */
+interface MirrorSettings {
+    axes: Axis[];
+    /** in edit mode, vertices on the plane stay there, and none cross it */
+    clip: boolean;
+    /** joins the vertices on the plane with their mirrors, when applied */
+    merge: boolean;
+}
 import { ModelViewport, type Shading, type ViewSide } from './viewport';
 
 /** Options for {@link createModeler}. @category Modeler */
@@ -116,6 +125,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
 
     const setModel = (doc: ModelDoc | null) => {
         editMode.reset();
+        mirrors.clear();
         model.set(doc);
         selection.set([]);
         viewport.setModel(doc);
@@ -237,10 +247,10 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             });
             if (!r) return;
             objects = r.selected ? selected : undefined;
-            files = exportStl(doc, {
+            files = await withModifiers(() => exportStl(doc, {
                 objects, binary: r.binary === true, up: r.up === 'y' ? 'y' : 'z', perMesh: r.perMesh === true,
                 scale: r.units === 'as-is' ? 1 : 1000, height: r.units === 'height' ? Number(r.height) || undefined : undefined,
-            });
+            }));
         } else {
             if (selected.length) {
                 const r = await promptBox(`Export ${format === 'glb' ? 'glTF binary (.glb)' : format === 'gltf' ? 'glTF (.gltf)' : 'OBJ'}`, { fields: [only], ok: 'Export' });
@@ -249,9 +259,9 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             }
             say('Exporting…', 0);
             const name = fileNameOf(doc.name);
-            files = format === 'glb' ? { [`${name}.glb`]: await exportGlb(doc, { objects }) }
+            files = await withModifiers(async () => format === 'glb' ? { [`${name}.glb`]: await exportGlb(doc, { objects }) }
                 : format === 'gltf' ? await exportGltf(doc, { objects })
-                : await exportObj(doc, { objects });
+                : await exportObj(doc, { objects }));
         }
         const saved = await saveFiles(files, `${fileNameOf(doc.name)}.zip`);
         say(saved ? `Exported ${Object.keys(files).length === 1 ? Object.keys(files)[0] : plural(Object.keys(files).length, 'file')}` : '');
@@ -395,9 +405,12 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             c.traverse((d) => {
                 if (!(d as Mesh).isMesh) return;
                 const mesh = d as Mesh;
-                const known = editMode.knownEditMesh(from[k++]);
+                const original = from[k++];
+                const known = editMode.knownEditMesh(original);
                 mesh.geometry = mesh.geometry.clone();
                 if (known) editMode.adopt(mesh, known.clone());
+                const mirror = mirrors.get(original);
+                if (mirror) putMirror(mesh, { ...mirror, axes: [...mirror.axes] });
             });
             c.name = uniqueName(o.name || 'Object');
             return { c, parent: o.parent! };
@@ -409,6 +422,91 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         if (why) { remove(); say(why); }
     };
     const newModel = () => setModel(emptyModel('Untitled'));
+
+    /* ── the mirror modifier ───────────────────────────────────── */
+
+    /** each mesh's mirror modifier: shown mirrored as you edit, applied on export */
+    const mirrors = new Map<Mesh, MirrorSettings>();
+    const AXIS_INDEX = { x: 0, y: 1, z: 2 } as const;
+    editMode.clipAxes = (mesh) => {
+        const m = mirrors.get(mesh);
+        return m?.clip ? m.axes.map((a) => AXIS_INDEX[a]) : [];
+    };
+    const putMirror = (mesh: Mesh, settings: MirrorSettings | null) => {
+        if (settings) mirrors.set(mesh, settings);
+        else mirrors.delete(mesh);
+        viewport.setMirror(mesh, settings?.axes ?? []);
+        bump();
+    };
+    /** changes a mesh's mirror (null: removes it), one undo step */
+    const setMirror = (mesh: Mesh, settings: MirrorSettings | null, label: string) => {
+        const before = mirrors.get(mesh) ?? null;
+        editMode.history.push({ label, apply: () => putMirror(mesh, settings), revert: () => putMirror(mesh, before) });
+    };
+    /** the meshes a modifier command is for: the one edited, else the selected meshes */
+    const modifierTargets = (): Mesh[] => {
+        const m = editing();
+        return m ? [m] : selection.get().filter(isMesh);
+    };
+    const addMirror = () => {
+        const targets = modifierTargets().filter((m) => !mirrors.has(m));
+        if (!targets.length) return say(modifierTargets().length ? 'It has a mirror already' : 'Select a mesh to mirror');
+        const rigged = targets.find((m) => editMode.editMeshOf(m).vertexLayout.length);
+        if (rigged) return say(`${rigged.name || 'That mesh'} has skin weights or shape keys: mirroring those comes with rigging`);
+        const befores = targets.map((m) => mirrors.get(m) ?? null);
+        editMode.history.push({
+            label: 'Add mirror',
+            apply: () => { for (const m of targets) putMirror(m, { axes: ['x'], clip: false, merge: true }); },
+            revert: () => targets.forEach((m, i) => putMirror(m, befores[i])),
+        });
+        say(`Mirrored ${targets.length === 1 ? targets[0].name || 'the mesh' : plural(targets.length, 'mesh', 'meshes')} across X`);
+    };
+    /** bakes the mirror into the mesh, one undo step */
+    const applyMirror = () => {
+        if (editing()) return say('Tab to object mode to apply a modifier');
+        const targets = modifierTargets().filter((m) => mirrors.has(m));
+        if (!targets.length) return say('Select a mesh with a mirror');
+        const was = targets.map((m) => mirrors.get(m)!);
+        editMode.modifyMeshes(targets, 'Apply mirror', (e) => {
+            const m = targets.find((t) => editMode.editMeshOf(t) === e)!;
+            for (const a of mirrors.get(m)!.axes) e.mirror(AXIS_INDEX[a], mirrors.get(m)!.merge);
+            return true;
+        }, {
+            apply: () => { for (const m of targets) putMirror(m, null); },
+            revert: () => targets.forEach((m, i) => putMirror(m, was[i])),
+        });
+        say(`Applied the mirror to ${targets.length === 1 ? targets[0].name || 'the mesh' : plural(targets.length, 'mesh', 'meshes')}`);
+    };
+    const removeMirror = () => {
+        const targets = modifierTargets().filter((m) => mirrors.has(m));
+        if (!targets.length) return say('Select a mesh with a mirror');
+        const was = targets.map((m) => mirrors.get(m)!);
+        editMode.history.push({
+            label: 'Remove mirror',
+            apply: () => { for (const m of targets) putMirror(m, null); },
+            revert: () => targets.forEach((m, i) => putMirror(m, was[i])),
+        });
+    };
+    /** runs `work` (an export) with the mirrors applied to the meshes, as they look */
+    const withModifiers = async <T,>(work: () => Promise<T> | T): Promise<T> => {
+        const doc = model.get();
+        const swapped: { mesh: Mesh; geometry: Mesh['geometry'] }[] = [];
+        try {
+            for (const [mesh, m] of mirrors) {
+                if (!doc || !isUnder(mesh, doc.root)) continue;
+                const applied = editMode.editMeshOf(mesh).clone();
+                for (const a of m.axes) applied.mirror(AXIS_INDEX[a], m.merge);
+                swapped.push({ mesh, geometry: mesh.geometry });
+                mesh.geometry = applied.toGeometry();
+            }
+            return await work();
+        } finally {
+            for (const { mesh, geometry } of swapped) {
+                mesh.geometry.dispose();
+                mesh.geometry = geometry;
+            }
+        }
+    };
     const extrude = () => { const why = editMode.extrude(); if (why) say(why); };
     const inset = () => { const why = editMode.inset(); if (why) say(why); };
     const bevel = () => { const why = editMode.bevel(); if (why) say(why); };
@@ -555,6 +653,15 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             'separator',
             { label: 'Duplicate', shortcut: 'Shift+D', title: 'Copies with meshes of their own, then moves them', onSelect: guard(duplicateObjects), disabled: off },
             { label: 'Delete', shortcut: 'X', onSelect: guard(deleteObjects), disabled: off },
+            'separator',
+            { label: 'Mirror modifier', disabled: !modifierTargets().length, items: () => {
+                const has = modifierTargets().some((m) => mirrors.has(m));
+                return [
+                    { label: 'Add mirror', title: 'Mirrors the mesh across its X axis as you edit it (change the axes in the properties)', onSelect: guard(addMirror), disabled: modifierTargets().every((m) => mirrors.has(m)) },
+                    { label: 'Apply mirror', title: 'Makes the mirrored half real', onSelect: guard(applyMirror), disabled: !has || !!editing() },
+                    { label: 'Remove mirror', onSelect: guard(removeMirror), disabled: !has },
+                ];
+            } },
         ];
     };
     const editMenu = (): MenuEntry[] => [
@@ -766,6 +873,39 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             </div>
         ) as HTMLElement;
     };
+    /** a mesh's modifiers in the properties: the mirror's axes, clipping and merging */
+    const modifierSection = (mesh: Mesh) => {
+        const m = mirrors.get(mesh);
+        if (!m) {
+            return section('Modifiers', <button type="button" className="modeler-button" title="Mirrors the mesh across its X axis as you edit it" onClick={guard(addMirror)}>Add mirror</button> as HTMLElement);
+        }
+        const change = (next: MirrorSettings, label: string) => setMirror(mesh, next, label);
+        const axisButton = (a: Axis) => {
+            const on = m.axes.includes(a);
+            return <button type="button" className="modeler-button" aria-pressed={String(on)} title={`Mirror across ${a.toUpperCase()}`}
+                onClick={() => {
+                    const axes = (['x', 'y', 'z'] as Axis[]).filter((x) => (x === a ? !on : m.axes.includes(x)));
+                    if (!axes.length) return say('A mirror needs an axis: remove it instead');
+                    change({ ...m, axes }, `Mirror ${a.toUpperCase()} ${on ? 'off' : 'on'}`);
+                }}>{a.toUpperCase()}</button> as HTMLElement;
+        };
+        const check = (key: 'clip' | 'merge', label: string, title: string) => {
+            const input = <input type="checkbox" /> as HTMLInputElement;
+            input.checked = m[key];
+            input.addEventListener('change', () => change({ ...m, [key]: input.checked }, `${label} ${input.checked ? 'on' : 'off'}`));
+            return <label className="modeler-check" title={title}>{input}<span>{label}</span></label> as HTMLElement;
+        };
+        return section('Modifiers',
+            <div className="modeler-modifier">
+                <div className="modeler-modifier-head"><span>Mirror</span><span className="modeler-axes">{axisButton('x')}{axisButton('y')}{axisButton('z')}</span></div>
+                {check('clip', 'Clipping', 'In edit mode, vertices on the mirror plane stay on it, and none cross it')}
+                {check('merge', 'Merge', 'Joins the vertices on the mirror plane with their mirror, when applied or exported')}
+                <div className="modeler-modifier-actions">
+                    <button type="button" className="modeler-button" title="Makes the mirrored half real" disabled={!!editing()} onClick={guard(applyMirror)}>Apply</button>
+                    <button type="button" className="modeler-button" onClick={guard(removeMirror)}>Remove</button>
+                </div>
+            </div> as HTMLElement);
+    };
     const renderProps = () => {
         const doc = model.get();
         if (!doc) {
@@ -803,6 +943,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
                 row('Scale', o.scale.toArray().map(fmt).join(', ')),
                 <p className="modeler-muted modeler-small">{describeStats(modelStats(o))}</p> as HTMLElement));
         }
+        if (isMesh(activeObject)) parts.push(modifierSection(activeObject));
         parts.push(section('Model', row('Name', doc.name), <p className="modeler-muted modeler-small">{describeStats(modelStats(doc.root, true))}</p> as HTMLElement));
 
         const mats = new Set<Material>();
@@ -1010,6 +1151,13 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         if (e.key === ' ' && model.get()?.clips.length) return run(() => viewport.play(viewport.playing.get() ? null : model.get()!.clips[0]));
         if (e.key === 'Escape' && selection.get().length) return run(() => selection.set([]));
     };
+    // a menu command clicked with the mouse gives the keys back to the view (Tab, G…), not to the
+    // menu's button; chosen with the keyboard, the focus stays in the menus
+    const onMenuClick = (e: MouseEvent) => {
+        if (!e.detail || !(e.target as Element).closest('.smoke-menu-item:not([aria-haspopup])')) return;
+        setTimeout(() => { if (document.activeElement?.matches('.smoke-menu-button')) (document.activeElement as HTMLElement).blur(); });
+    };
+    root.addEventListener('click', onMenuClick);
     /** Shift+A: opens the Add menu, its first shape ready for the arrow keys */
     const openAddMenu = () => {
         const button = [...root.querySelectorAll<HTMLButtonElement>('.smoke-menu-button')].find((b) => b.textContent?.startsWith('Add'));
@@ -1041,6 +1189,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             root.removeEventListener('dragover', onDragOver);
             root.removeEventListener('dragleave', onDragLeave);
             root.removeEventListener('drop', onDrop);
+            root.removeEventListener('click', onMenuClick);
             for (const off of offs) off();
             viewport.dispose();
             library.dispose();

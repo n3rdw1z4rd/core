@@ -1,5 +1,5 @@
 import {
-    AnimationMixer, Box3, BoxHelper, DirectionalLight, GridHelper, Group, HemisphereLight, LineBasicMaterial, Mesh,
+    AnimationMixer, Box3, BoxHelper, Matrix4, DirectionalLight, GridHelper, Group, HemisphereLight, LineBasicMaterial, Mesh,
     MeshBasicMaterial, MeshStandardMaterial, PMREMGenerator, Raycaster, Scene, Sphere, Vector2, Vector3, WebGLRenderer,
     BufferGeometry, Float32BufferAttribute, LineSegments, type AnimationAction, type AnimationClip, type Material, type Object3D,
 } from 'three';
@@ -82,6 +82,9 @@ export class ModelViewport {
     private readonly overlay = new Scene();
     private readonly grid = new Group();
     private readonly outlines = new Map<Object3D, BoxHelper>();
+    /** a mirror modifier's mirrored copies of a mesh, drawn (and picked) as part of it */
+    private readonly mirrored = new Map<Mesh, Mesh[]>();
+    private readonly mirrors = new Group();
     private readonly solid = new MeshStandardMaterial({ color: 0xb8bcc6, roughness: 0.65, metalness: 0 });
     private readonly wire = new MeshBasicMaterial({ color: 0x9aa4ba, wireframe: true });
     private readonly raycaster = new Raycaster();
@@ -119,6 +122,7 @@ export class ModelViewport {
         const sun = new DirectionalLight(0xffffff, 1.6);
         sun.position.set(3, 5, 4);
         this.scene.add(sun, new HemisphereLight(0xdde6ff, 0x30333a, 0.5));
+        this.scene.add(this.mirrors);
 
         // the ground grid, with the X axis red and the Z axis blue
         const grid = new GridHelper(20, 20, 0x4a4f5c, 0x3a3e48);
@@ -239,10 +243,50 @@ export class ModelViewport {
         this.setEdit(null);
         this.play(null);
         if (this.doc) this.scene.remove(this.doc.root);
+        for (const mesh of [...this.mirrored.keys()]) this.setMirror(mesh, []);
         this.doc = doc;
         this.mixer = doc ? new AnimationMixer(doc.root) : null;
         if (doc) this.scene.add(doc.root);
         this.select([]);
+    }
+
+    /**
+     * Draws a mesh mirrored across its own axes (a mirror modifier's result, as you edit): a copy
+     * for each mix of them, following the mesh, its geometry and its material. None: no mirror.
+     */
+    setMirror(mesh: Mesh, axes: ('x' | 'y' | 'z')[]): void {
+        for (const copy of this.mirrored.get(mesh) ?? []) copy.removeFromParent();
+        this.mirrored.delete(mesh);
+        if (!axes.length) return;
+        const copies: Mesh[] = [];
+        // each mix of the axes: X; Y; X and Y…
+        for (let mask = 1; mask < 1 << axes.length; mask++) {
+            const scale = { x: 1, y: 1, z: 1 };
+            axes.forEach((a, i) => { if (mask & (1 << i)) scale[a] = -1; });
+            const copy = new Mesh(mesh.geometry, mesh.material);
+            copy.matrixAutoUpdate = false;
+            copy.userData.mirrorOf = mesh;
+            copy.userData.mirrorScale = new Matrix4().makeScale(scale.x, scale.y, scale.z);
+            copies.push(copy);
+            this.mirrors.add(copy);
+        }
+        this.mirrored.set(mesh, copies);
+    }
+
+    /** keeps the mirrored copies on their meshes: where they are, what they're made of, if shown */
+    private updateMirrors(): void {
+        for (const [mesh, copies] of this.mirrored) {
+            let inModel = false;
+            for (let at: Object3D | null = mesh; at; at = at.parent) if (at === this.doc?.root) inModel = true;
+            mesh.updateWorldMatrix(true, false);
+            for (const copy of copies) {
+                copy.visible = inModel && visible(mesh);
+                copy.geometry = mesh.geometry;
+                copy.material = mesh.material;
+                copy.matrix.multiplyMatrices(mesh.matrixWorld, copy.userData.mirrorScale as Matrix4);
+                copy.matrixWorld.copy(copy.matrix);
+            }
+        }
     }
 
     /** Outlines these objects. */
@@ -297,6 +341,7 @@ export class ModelViewport {
         this.flyStep(dt);
         this.tweenStep(dt);
         this.mixer?.update(dt);
+        this.updateMirrors();
         const r = this.renderer;
         const cam = this.view.camera;
         r.clear();
@@ -332,8 +377,11 @@ export class ModelViewport {
         if (!this.doc) return null;
         const ndc = new Vector2((x / this.width) * 2 - 1, -(y / this.height) * 2 + 1);
         this.raycaster.setFromCamera(ndc, this.view.camera);
-        const hits = this.raycaster.intersectObject(this.doc.root, true).filter((h) => (h.object as Mesh).isMesh && visible(h.object));
-        return hits[0]?.object ?? null;
+        this.updateMirrors();
+        const hits = this.raycaster.intersectObjects([this.doc.root, this.mirrors], true).filter((h) => (h.object as Mesh).isMesh && visible(h.object));
+        // a mirrored copy is picked as its mesh
+        const o = hits[0]?.object;
+        return (o?.userData.mirrorOf as Object3D | undefined) ?? o ?? null;
     }
 
     /** Moves the camera, smoothly, to frame these objects (default: the whole model), clear of the panels. */
@@ -341,6 +389,12 @@ export class ModelViewport {
         const box = new Box3();
         const list = objects?.length ? objects : this.doc ? [this.doc.root] : [];
         for (const o of list) box.expandByObject(o, true);
+        // mirrored copies are part of what they mirror
+        this.updateMirrors();
+        for (const [mesh, copies] of this.mirrored) {
+            if (!list.some((o) => { for (let at: Object3D | null = mesh; at; at = at.parent) if (at === o) return true; return false; })) continue;
+            for (const c of copies) if (c.visible) box.expandByObject(c, true);
+        }
         this.frameSphere(box.isEmpty() ? new Sphere(new Vector3(0, 0.5, 0), 1) : box.getBoundingSphere(new Sphere()), animate);
     }
 
