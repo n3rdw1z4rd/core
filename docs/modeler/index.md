@@ -10,12 +10,23 @@ See the [design](https://github.com/n3rdw1z4rd/core/blob/main/src/modeler/DESIGN
 
 ## Opening models
 
-Drop files on the window, or use **File → Open…** (Ctrl+O):
+Drop files on the window, or use **File → Open…** (Ctrl+O). The files a model uses come with it: a `.gltf`'s `.bin`, an `.obj`'s `.mtl`, and textures (`.png`, `.jpg`, `.webp`, `.tga`). Models open as `.glb`, `.gltf`, `.fbx` and `.obj` files. A file a model refers to is found next to it, or else by its name, since exporters often write paths from the machine the model was made on.
 
-- **Model files:** `.glb`, `.gltf`, `.fbx` and `.obj`. Drop the files a model uses with it: a `.gltf`'s `.bin`, an `.obj`'s `.mtl`, and textures (`.png`, `.jpg`, `.webp`, `.tga`). A file a model refers to is found next to it, or else by its name, since exporters often write paths from the machine the model was made on.
-- **Unity packages** (`.unitypackage`): the Package panel lists the package's prefabs and models, in its folders, with a search. Double-click one, or pick it and press **Open**, to open it as the model. **Add to model** puts it beside what's open. A prefab comes with its materials and textures, as Unity shows it; a model file alone comes at the scale Unity imports it with, with the materials in the file. Nested prefabs and prefab variants aren't read yet: the Notes section lists them, and anything else the import couldn't bring across.
+With a model open, dropping more files asks whether to open them as a model of their own or add them to this one.
 
-With a model open, dropping more files asks whether to open them as a model of their own or add them to this one. **File → Import into this model…** adds them too.
+## The Asset Library
+
+The Asset Library keeps what you import, between visits, so a pack only needs importing once. **File → Import asset…** (or the library's **Import…** button) saves files into it without touching the model open; dropping a `.unitypackage` on the window does the same.
+
+- **Unity packages** (`.unitypackage`): the library lists the package's prefabs and models in its folders.
+- **Model files:** the files picked together are kept together as one import, with their textures.
+- **Duplicates:** importing the same files again asks whether to skip them or keep both. Other files of a name already in the library ask whether to replace the old import, keep both (the new one gets " (2)"), or skip it.
+
+**File → Asset Library…** or **Add → From Asset Library…** opens it: the imports and their folders on the left, and what's in the folder picked on the right. Double-click an asset, or pick it and press **Add to model**, to put it beside what's open (or start a model with it). **Open as model** opens it in place of the model open. **Remove import…** takes the import picked on the left out of the library.
+
+A prefab comes with its materials and textures, as Unity shows it; a model file alone comes at the scale Unity imports it with, with the materials in the file. Nested prefabs and prefab variants aren't read yet: the Notes section lists them, and anything else the import couldn't bring across.
+
+The library lives in the browser's storage for the site (IndexedDB); the desktop app keeps its own. Clearing the site's data empties it.
 
 ## Adding and arranging objects
 

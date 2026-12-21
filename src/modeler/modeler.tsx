@@ -4,7 +4,7 @@ import { unmount } from '../smoke-ui/cleanup';
 import { Choices } from '../smoke-ui/components/Choices';
 import { pickFiles } from '../smoke-ui/components/files';
 import { Menu, type MenuEntry } from '../smoke-ui/components/Menu';
-import { alertBox, ask, busyBox, promptBox } from '../smoke-ui/components/Sheet';
+import { alertBox, ask, busyBox, confirmBox, promptBox } from '../smoke-ui/components/Sheet';
 import { injectStyle } from '../smoke-ui/components/style';
 import { ensureTheme } from '../smoke-ui/components/theme';
 import { toast } from '../smoke-ui/components/Toast';
@@ -13,7 +13,7 @@ import { ASSET_TYPES } from '../engine/assets';
 import type { UnityAsset } from '../engine/unity';
 import { exportGlb, exportGltf, exportObj, exportStl, fileNameOf, type ExportFiles, type ExportFormat } from './export';
 import { mergeModel, ModelLibrary, type ModelerFile, type OpenedPackage, type UnityPick } from './library';
-import { MODEL_FILES } from './load';
+import { isModelFile, MODEL_FILES } from './load';
 import { describeStats, emptyModel, materialsOf, modelStats, texturesOf, type ModelDoc } from './model';
 import { buildPrimitive, PRIMITIVE_NAMES, type PrimitiveKind } from './primitives';
 import { saveFiles } from './save';
@@ -31,11 +31,20 @@ interface MirrorSettings {
     merge: boolean;
 }
 import { ModelViewport, type Shading, type ViewSide } from './viewport';
+import { deferredLibraryStore, indexedDbLibraryStore, memoryLibraryStore, ModelerAssetLibrary, sha256, type LibraryAsset, type LibraryStore } from './asset-library';
+import { librarySheet } from './library-sheet';
 
 /** Options for {@link createModeler}. @category Modeler */
 export interface ModelerOptions {
     /** shown at the left of the status bar and in the About box, e.g. the app's version */
     version?: string;
+    /** where the Asset Library is kept; default: this browser's IndexedDB (memory if it has none) */
+    libraryStore?: LibraryStore;
+    /**
+     * Shows a Unity package in a Package panel when one is opened, as before the Asset Library
+     * (which then doesn't take packages from Open or a drop). Off by default; kept for now.
+     */
+    packagePanel?: boolean;
 }
 
 /** How files are opened: as the model (replacing the one open), or added to the model open. @category Modeler */
@@ -54,8 +63,16 @@ export interface Modeler {
     readonly package: Signal<OpenedPackage | null>;
     /** edit mode: the mesh edited, its selection, and the undo history */
     readonly edit: EditMode;
-    /** Opens files: model files (with the files they use) and Unity packages. */
+    /** Opens files: model files (with the files they use); Unity packages go to the Asset Library. */
     openFiles(files: (File | ModelerFile)[], mode?: OpenMode): Promise<void>;
+    /** the Asset Library: Unity packages and model files imported into it, kept between visits */
+    readonly assets: ModelerAssetLibrary;
+    /** Imports files into the Asset Library (asking about ones already in it), and shows it. */
+    importAssets(files: (File | ModelerFile)[]): Promise<void>;
+    /** Adds assets of the library to the model open (a new one if none), or opens them as the model. */
+    useAssets(assets: LibraryAsset[], mode?: OpenMode): Promise<void>;
+    /** Opens the Asset Library window. */
+    showLibrary(): void;
     /** Opens prefabs and models of the open Unity package. */
     openFromPackage(pick: UnityPick, mode?: OpenMode): Promise<void>;
     /** Exports the model (or the selected objects); asks for options where the format has them. */
@@ -63,7 +80,11 @@ export interface Modeler {
     dispose(): void;
 }
 
-const OPENABLE = [...MODEL_FILES, '.unitypackage', '.bin', '.mtl', ...ASSET_TYPES.texture];
+/** what Open… offers: models and the files they use */
+const OPENABLE = [...MODEL_FILES, '.bin', '.mtl', ...ASSET_TYPES.texture];
+/** what Import asset… offers: those, and Unity packages */
+const IMPORTABLE = [...OPENABLE, '.unitypackage'];
+const isPackage = (name: string) => name.toLowerCase().endsWith('.unitypackage');
 const isTyping = (t: EventTarget | null) =>
     t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 const mod = (e: KeyboardEvent) => e.ctrlKey || e.metaKey;
@@ -168,6 +189,12 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     let batch = 0;
     const openFiles = async (files: (File | ModelerFile)[], mode: OpenMode = 'open') => {
         if (!files.length) return;
+        // packages go to the Asset Library (unless the Package panel is on)
+        if (!options.packagePanel && files.some((f) => isPackage(f.name))) {
+            const rest = files.filter((f) => !isPackage(f.name));
+            if (rest.length) await openFiles(rest, mode);
+            return importAssets(files.filter((f) => isPackage(f.name)));
+        }
         // (says why nothing opened, once the Loading box has gone)
         const nothing = await loading(`Loading ${files.length === 1 ? files[0].name : plural(files.length, 'file')}…`, () => readAndOpen(files, mode));
         if (nothing) await alertBox('Nothing to open', nothing);
@@ -215,9 +242,150 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
 
     /** asks for files to open */
     const openAction = (mode: OpenMode) => guard(async () => {
-        const files = await pickFiles({ accept: OPENABLE, multiple: true });
+        const files = await pickFiles({ accept: options.packagePanel ? IMPORTABLE : OPENABLE, multiple: true });
         if (files.length) await openFiles(files, mode);
     });
+
+    /* ── the Asset Library ─────────────────────────────────────── */
+
+    const assets = new ModelerAssetLibrary(options.libraryStore ?? deferredLibraryStore(indexedDbLibraryStore().then((s) => s ?? memoryLibraryStore())));
+    void assets.refresh().catch(fail);
+    /** packages read this visit, by import: reading one again takes seconds */
+    const readPackages = new Map<string, Promise<OpenedPackage>>();
+    /** imports of files put into the model library this visit */
+    const loadedImports = new Set<string>();
+    const readImportPackage = (importId: string) => {
+        let p = readPackages.get(importId);
+        if (!p) {
+            p = assets.filesOf(importId).then(([file]) => library.readPackage(file));
+            p.catch(() => readPackages.delete(importId));
+            readPackages.set(importId, p);
+        }
+        return p;
+    };
+    /** what to do with an import like one in the library already; null: skip it */
+    const askDuplicate = async (name: string, hash: string): Promise<{ name: string; replace?: string } | null> => {
+        const dup = assets.findDuplicate(name, hash);
+        if (!dup) return { name };
+        const answer = dup.kind === 'same'
+            ? await ask('Already in the library', `${name} is in the Asset Library already, as “${dup.existing.name}”: the same files.`, [
+                { label: 'Keep both', value: 'both' },
+                { label: 'Skip', value: 'skip', primary: true },
+            ])
+            : await ask('One of that name', `The Asset Library has “${dup.existing.name}” already, with other contents. Replace it, keep both, or skip this one?`, [
+                { label: 'Skip', value: 'skip' },
+                { label: 'Keep both', value: 'both' },
+                { label: 'Replace', value: 'replace', primary: true, danger: true },
+            ]);
+        if (answer === 'replace') return { name: dup.existing.name, replace: dup.existing.id };
+        if (answer === 'both') return { name: assets.freeName(name) };
+        return null;
+    };
+    let persisted = false;
+    const importAssets = async (input: (File | ModelerFile)[]) => {
+        if (!input.length) return;
+        const files = await Promise.all(input.map(async (f): Promise<ModelerFile> => (f instanceof Blob ? { name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) } : f)));
+        // ask the browser to keep the library when the disk fills (a packs' worth is big)
+        if (!persisted) { persisted = true; void (navigator.storage as { persist?: () => Promise<boolean> } | undefined)?.persist?.().catch(() => {}); }
+        const packages = files.filter((f) => isPackage(f.name));
+        const rest = files.filter((f) => !isPackage(f.name));
+        if (rest.length && !rest.some((f) => isModelFile(f.name))) {
+            if (!packages.length) return alertBox('Nothing to import', `Import .unitypackage files, or ${MODEL_FILES.join(', ')} files (with the textures, .bin and .mtl files they use).`);
+            rest.length = 0;
+        }
+        const added: string[] = [];
+        let assetCount = 0;
+        for (const file of packages) {
+            const name = file.name.replace(/\.unitypackage$/i, '');
+            const hash = await loading(`Reading ${file.name}…`, () => sha256(file.bytes));
+            const choice = await askDuplicate(name, hash);
+            if (!choice) continue;
+            const entry = await loading(`Importing ${file.name}…`, async () => {
+                const opened = await library.readPackage(file);
+                step(`Saving ${file.name} into the Asset Library…`);
+                if (choice.replace) { await assets.remove(choice.replace); readPackages.delete(choice.replace); }
+                const e = await assets.addPackage(file, opened.contents, { name: choice.name, hash });
+                readPackages.set(e.id, Promise.resolve(opened));
+                assetCount += opened.contents.prefabs.length + opened.contents.models.length;
+                return e;
+            });
+            added.push(entry.id);
+        }
+        if (rest.length) {
+            const name = ModelerAssetLibrary.filesName(rest);
+            const hash = await ModelerAssetLibrary.filesHash(rest);
+            const choice = await askDuplicate(name, hash);
+            if (choice) {
+                const entry = await loading('Saving into the Asset Library…', async () => {
+                    if (choice.replace) { await assets.remove(choice.replace); loadedImports.delete(choice.replace); }
+                    return assets.addFiles(rest, { name: choice.name, hash });
+                });
+                assetCount += rest.filter((f) => isModelFile(f.name)).length;
+                added.push(entry.id);
+            }
+        }
+        say('');
+        if (!added.length) return;
+        if (!assets.store.lasting) toast('This browser won\'t keep the Asset Library between visits: its storage is off', { kind: 'error', ms: 6000 });
+        say(`Imported ${plural(assetCount, 'asset')} into the Asset Library`);
+        librarySheetView.show(`i:${added[added.length - 1]}`);
+    };
+    const importAction = guard(async () => {
+        const files = await pickFiles({ accept: IMPORTABLE, multiple: true });
+        if (files.length) await importAssets(files);
+    });
+    /** adds assets to the model open (a new one if none), or opens them as the model */
+    const useAssets = async (list: LibraryAsset[], mode: OpenMode = 'add') => {
+        if (!list.length) return;
+        const label = list.length === 1 ? list[0].name : plural(list.length, 'asset');
+        const doc = await loading(`Opening ${label}…`, async () => {
+            const byImport = new Map<string, LibraryAsset[]>();
+            for (const a of list) (byImport.get(a.importId) ?? byImport.set(a.importId, []).get(a.importId)!).push(a);
+            const docs: ModelDoc[] = [];
+            for (const [importId, items] of byImport) {
+                const entry = assets.imports.get().find((i) => i.id === importId);
+                if (!entry) continue;
+                if (entry.kind === 'package') {
+                    const opened = await readImportPackage(importId);
+                    docs.push(await library.openUnity(opened, {
+                        prefabs: items.filter((a) => a.kind === 'prefab').map((a) => a.path),
+                        models: items.filter((a) => a.kind === 'model').map((a) => a.path),
+                    }));
+                } else {
+                    const folder = `library/${importId}`;
+                    if (!loadedImports.has(importId)) {
+                        library.addFiles(await assets.filesOf(importId), folder);
+                        loadedImports.add(importId);
+                    }
+                    for (const a of items) docs.push(await library.openFile(`${folder}/${a.path}`));
+                }
+            }
+            const [first, ...others] = docs;
+            if (!first) throw new Error('Those assets are no longer in the library');
+            for (const d of others) mergeModel(first, d);
+            if (docs.length > 1 || list.length > 1) first.name = list.length === 1 ? list[0].name : first.name;
+            return first;
+        });
+        librarySheetView.open.set(false);
+        take(doc, mode === 'add' && model.get() ? 'add' : 'open');
+    };
+    const removeImport = async (importId: string) => {
+        const entry = assets.imports.get().find((i) => i.id === importId);
+        if (!entry) return;
+        const n = assets.assets.get().filter((a) => a.importId === importId).length;
+        if (!(await confirmBox('Remove import', `Take “${entry.name}” and its ${plural(n, 'asset')} out of the Asset Library? Models opened from it stay as they are.`, 'Remove', 'Cancel', true))) return;
+        await assets.remove(importId);
+        readPackages.delete(importId);
+        loadedImports.delete(importId);
+        librarySheetView.folder.set('all');
+        say(`Removed ${entry.name} from the Asset Library`);
+    };
+    const librarySheetView = librarySheet(assets, {
+        importAssets: async () => { const files = await pickFiles({ accept: IMPORTABLE, multiple: true }); if (files.length) await importAssets(files); },
+        use: (list, mode) => useAssets(list, mode).catch(fail),
+        removeImport: (id) => removeImport(id).catch(fail),
+    });
+    const showLibrary = () => librarySheetView.show();
 
     /* ── exporting ─────────────────────────────────────────────── */
 
@@ -593,7 +761,8 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     const fileMenu = (): MenuEntry[] => [
         { label: 'New', title: 'An empty model, to add shapes to (Shift+A)', onSelect: newModel },
         { label: 'Open…', shortcut: 'Ctrl+O', onSelect: openAction('open') },
-        { label: 'Import into this model…', title: 'Adds the objects of other files to the model open', onSelect: openAction('add'), disabled: !model.get() },
+        { label: 'Import asset…', title: 'Unity packages and model files, into the Asset Library: kept there between visits', onSelect: importAction },
+        { label: 'Asset Library…', title: 'What was imported: add it to the model, or open it', onSelect: showLibrary },
         'separator',
         { label: 'Export', disabled: !model.get(), items: [
             { label: 'glTF binary (.glb)', title: 'One file, with meshes, materials, textures, skins and animations', onSelect: guard(() => exportAs('glb')) },
@@ -603,7 +772,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         ] },
         'separator',
         { label: 'Close model', onSelect: () => setModel(null), disabled: !model.get() },
-        { label: 'Close package', onSelect: () => pkg.set(null), disabled: !pkg.get() },
+        ...(options.packagePanel ? [{ label: 'Close package', onSelect: () => pkg.set(null), disabled: !pkg.get() } as MenuEntry] : []),
         'separator',
         { label: 'About…', onSelect: guard(() => alertBox('Core Modeler', `A small model editor, from @n3rdw1z4rd/core.${options.version ? `\n\n${options.version}` : ''}`)) },
     ];
@@ -639,6 +808,8 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         ];
     };
     const addMenu = (): MenuEntry[] => [
+        { label: 'From Asset Library…', title: editing() ? 'Tab to object mode to add from the Asset Library' : 'Prefabs and models imported into the library', onSelect: showLibrary, disabled: !!editing() },
+        'separator',
         ...(editing() ? [{ note: `Into ${editing()!.name || 'the mesh'}, at the origin` } as MenuEntry] : [{ note: 'A new object, at the origin' } as MenuEntry]),
         ...(Object.keys(PRIMITIVE_NAMES) as PrimitiveKind[]).map((k): MenuEntry => ({
             label: k === 'uv-sphere' ? 'UV sphere' : k === 'ico-sphere' ? 'Ico sphere' : PRIMITIVE_NAMES[k], onSelect: guard(() => addPrimitive(k)),
@@ -851,7 +1022,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
                 <header className="modeler-pane-title"><span>Outliner</span></header>
                 <div className="modeler-pane-body">{outliner}</div>
             </section>
-            {packagePane}
+            {options.packagePanel ? packagePane : []}
         </aside>
     ) as HTMLElement;
 
@@ -972,7 +1143,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
 
     const status = (
         <footer className="modeler-status" role="status">
-            {options.version ? <span className="modeler-status-version" title="Core Modeler version">{options.version}</span> : null}
+            {options.version ? <span className="modeler-status-version" title="Core Modeler version">{options.version}</span> : []}
             <span className="modeler-status-message">{message}</span>
             <span className="modeler-status-hint">{Signal.computed(() => (editMode.mesh.get()
                 ? 'G R S move/rotate/scale · E extrude · I inset · Ctrl+B bevel · Ctrl+R loop cut · F fill · X delete · M merge · Shift+N normals out · click/drag selects · 1 2 3 vertex/edge/face · Alt+Z X-ray · Tab object mode'
@@ -981,8 +1152,12 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     ) as HTMLElement;
     const empty = (
         <div className="modeler-empty">
-            <p>Drop a model here (.glb, .gltf, .fbx, .obj, with the textures it uses) or a Unity package (.unitypackage)</p>
-            <button type="button" className="modeler-button" onClick={openAction('open')}>Open…</button>
+            <p>{options.packagePanel ? 'Drop a model here (.glb, .gltf, .fbx, .obj, with the textures it uses) or a Unity package (.unitypackage)'
+                : 'Drop a model here (.glb, .gltf, .fbx, .obj, with the textures it uses) to open it, or a Unity package (.unitypackage) to import it into the Asset Library'}</p>
+            <div className="modeler-empty-actions">
+                <button type="button" className="modeler-button" onClick={openAction('open')} title="A model file, into the view (Ctrl+O)">Open…</button>
+                <button type="button" className="modeler-button" onClick={showLibrary} title="What was imported: Unity packages and model files">Asset Library…</button>
+            </div>
         </div>
     ) as HTMLElement;
     root.append(toolbar, left, props, empty, status);
@@ -1181,6 +1356,10 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         package: pkg,
         edit: editMode,
         openFiles,
+        assets,
+        importAssets,
+        useAssets,
+        showLibrary,
         openFromPackage,
         exportAs,
         dispose() {
@@ -1192,6 +1371,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             root.removeEventListener('click', onMenuClick);
             for (const off of offs) off();
             viewport.dispose();
+            librarySheetView.dispose();
             library.dispose();
             unmount(root);
         },
