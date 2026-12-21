@@ -16,6 +16,7 @@ import { mergeModel, ModelLibrary, type ModelerFile, type OpenedPackage, type Un
 import { isModelFile, MODEL_FILES } from './load';
 import { describeStats, emptyModel, materialsOf, modelStats, texturesOf, type ModelDoc } from './model';
 import { buildPrimitive, PRIMITIVE_NAMES, type PrimitiveKind } from './primitives';
+import { zip } from '../zip';
 import { saveFiles } from './save';
 import { MODELER_CSS } from './style';
 import { EditMode } from './edit-mode';
@@ -334,32 +335,39 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         const files = await pickFiles({ accept: IMPORTABLE, multiple: true });
         if (files.length) await importAssets(files);
     });
+    /** assets of the library as models: one for the assets of each import, or (`each`) one each */
+    const loadAssets = async (list: LibraryAsset[], each = false): Promise<ModelDoc[]> => {
+        const byImport = new Map<string, LibraryAsset[]>();
+        for (const a of list) (byImport.get(a.importId) ?? byImport.set(a.importId, []).get(a.importId)!).push(a);
+        const docs: ModelDoc[] = [];
+        for (const [importId, items] of byImport) {
+            const entry = assets.imports.get().find((i) => i.id === importId);
+            if (!entry) continue;
+            if (entry.kind === 'package') {
+                const opened = await readImportPackage(importId);
+                const of = (group: LibraryAsset[]) => library.openUnity(opened, {
+                    prefabs: group.filter((a) => a.kind === 'prefab').map((a) => a.path),
+                    models: group.filter((a) => a.kind === 'model').map((a) => a.path),
+                });
+                if (each) for (const a of items) docs.push(await of([a]));
+                else docs.push(await of(items));
+            } else {
+                const folder = `library/${importId}`;
+                if (!loadedImports.has(importId)) {
+                    library.addFiles(await assets.filesOf(importId), folder);
+                    loadedImports.add(importId);
+                }
+                for (const a of items) docs.push(await library.openFile(`${folder}/${a.path}`));
+            }
+        }
+        return docs;
+    };
     /** adds assets to the model open (a new one if none), or opens them as the model */
     const useAssets = async (list: LibraryAsset[], mode: OpenMode = 'add') => {
         if (!list.length) return;
         const label = list.length === 1 ? list[0].name : plural(list.length, 'asset');
         const doc = await loading(`Opening ${label}…`, async () => {
-            const byImport = new Map<string, LibraryAsset[]>();
-            for (const a of list) (byImport.get(a.importId) ?? byImport.set(a.importId, []).get(a.importId)!).push(a);
-            const docs: ModelDoc[] = [];
-            for (const [importId, items] of byImport) {
-                const entry = assets.imports.get().find((i) => i.id === importId);
-                if (!entry) continue;
-                if (entry.kind === 'package') {
-                    const opened = await readImportPackage(importId);
-                    docs.push(await library.openUnity(opened, {
-                        prefabs: items.filter((a) => a.kind === 'prefab').map((a) => a.path),
-                        models: items.filter((a) => a.kind === 'model').map((a) => a.path),
-                    }));
-                } else {
-                    const folder = `library/${importId}`;
-                    if (!loadedImports.has(importId)) {
-                        library.addFiles(await assets.filesOf(importId), folder);
-                        loadedImports.add(importId);
-                    }
-                    for (const a of items) docs.push(await library.openFile(`${folder}/${a.path}`));
-                }
-            }
+            const docs = await loadAssets(list);
             const [first, ...others] = docs;
             if (!first) throw new Error('Those assets are no longer in the library');
             for (const d of others) mergeModel(first, d);
@@ -380,9 +388,65 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         librarySheetView.folder.set('all');
         say(`Removed ${entry.name} from the Asset Library`);
     };
+    /** asks how, then saves assets as files: one asset's, or several in a zip, a folder each */
+    const exportAssets = async (list: LibraryAsset[]) => {
+        if (!list.length) return;
+        const label = list.length === 1 ? list[0].name : plural(list.length, 'asset');
+        const r = await promptBox(`Export ${label}`, {
+            message: list.length > 1 ? 'Each asset as a model of its own, all in one .zip, a folder each.' : undefined,
+            fields: [
+                { name: 'format', label: 'Format', type: 'select', value: 'glb', options: [
+                    { value: 'glb', label: 'glTF binary (.glb)' },
+                    { value: 'gltf', label: 'glTF (.gltf, with its .bin and textures)' },
+                    { value: 'obj', label: 'OBJ (.obj, with its .mtl and textures)' },
+                    { value: 'stl', label: 'STL, for 3D printing (millimetres, Z up, binary)' },
+                ] },
+            ],
+            ok: 'Export',
+        });
+        if (!r) return;
+        const format = r.format as ExportFormat;
+        const files = await loading(`Exporting ${label}…`, async () => {
+            const docs = await loadAssets(list, true);
+            const out: ExportFiles = {};
+            const used = new Set<string>();
+            for (const [i, doc] of docs.entries()) {
+                const name = fileNameOf(list[i]?.name ?? doc.name);
+                step(`Exporting ${name} (${i + 1} of ${docs.length})…`);
+                const one: ExportFiles = format === 'glb' ? { [`${name}.glb`]: await exportGlb(doc) }
+                    : format === 'gltf' ? await exportGltf(doc)
+                    : format === 'obj' ? await exportObj(doc)
+                    : await exportStl(doc, { binary: true, up: 'z', scale: 1000 });
+                if (docs.length === 1) return one;
+                // a folder each; the same name twice (a prefab and its model): "Crate (2)"
+                let dir = name;
+                for (let n = 2; used.has(dir.toLowerCase()); n++) dir = `${name} (${n})`;
+                used.add(dir.toLowerCase());
+                for (const [file, bytes] of Object.entries(one)) out[`${dir}/${file}`] = bytes;
+            }
+            return out;
+        });
+        const names = Object.keys(files);
+        const saved = names.length === 1 || list.length === 1
+            ? await saveFiles(files, `${fileNameOf(list[0].name)}.zip`)
+            : await saveFiles({ 'Assets.zip': zip(files) });
+        say(saved ? `Exported ${label}` : '');
+    };
+    /** asks, then forgets assets (an import left with none goes too) */
+    const removeAssets = async (list: LibraryAsset[]) => {
+        if (!list.length) return;
+        const label = list.length === 1 ? `“${list[0].name}”` : plural(list.length, 'asset');
+        if (!(await confirmBox('Remove from the library', `Take ${label} out of the Asset Library? Models opened from ${list.length === 1 ? 'it' : 'them'} stay as they are. An import left with nothing in it goes too.`, 'Remove', 'Cancel', true))) return;
+        const emptied = await assets.removeAssets(list.map((a) => a.id));
+        for (const id of emptied) { readPackages.delete(id); loadedImports.delete(id); }
+        if (emptied.includes(librarySheetView.folder.get()?.replace(/^[if]:([^:]+).*$/, '$1') ?? '')) librarySheetView.folder.set('all');
+        say(`Removed ${label} from the Asset Library`);
+    };
     const librarySheetView = librarySheet(assets, {
         importAssets: async () => { const files = await pickFiles({ accept: IMPORTABLE, multiple: true }); if (files.length) await importAssets(files); },
         use: (list, mode) => useAssets(list, mode).catch(fail),
+        exportAssets: (list) => exportAssets(list).catch(fail),
+        removeAssets: (list) => removeAssets(list).catch(fail),
         removeImport: (id) => removeImport(id).catch(fail),
     });
     const showLibrary = () => librarySheetView.show();

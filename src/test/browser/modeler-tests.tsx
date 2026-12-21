@@ -156,6 +156,109 @@ export const modelerBrowserTests: TestSuite = {
         }
     },
 
+    async 'modeler: the Asset Library searches, filters and sorts; picks several (Ctrl, Shift, Ctrl+A); a compact view is kept; Remove… takes picked assets out'() {
+        // (where the test page has no localStorage, the view just isn't kept)
+        const storage = (() => { try { return globalThis.localStorage; } catch { return null; } })();
+        storage?.removeItem('n3rdw1z4rd-modeler-library-view');
+        const { modeler, done } = mount();
+        const answer = async (label: string) => {
+            await wait(() => !!document.querySelector('dialog.smoke-ask[open]'));
+            [...document.querySelector('dialog.smoke-ask')!.querySelectorAll<HTMLButtonElement>('.smoke-ask-button')].find((b) => b.textContent === label)!.click();
+        };
+        try {
+            const glb = triangleGlb();
+            await modeler.importAssets([{ name: 'Rock_A.glb', bytes: glb }, { name: 'Rock_B.glb', bytes: glb }]);
+            await modeler.importAssets([{ name: 'Crate.glb', bytes: new Uint8Array([...glb, 0, 0, 0, 0]) }]);
+            const sheet = document.querySelector<HTMLElement>('.modeler-library-sheet')!;
+            row(sheet, 'all')!.click();
+            const names = () => [...sheet.querySelectorAll('.modeler-library-card .modeler-library-name')].map((n) => n.textContent);
+            const card = (name: string) => [...sheet.querySelectorAll<HTMLElement>('.modeler-library-card')].find((c) => c.querySelector('.modeler-library-name')!.textContent === name)!;
+            const view = (change: Record<string, string>) => {
+                for (const [label, value] of Object.entries(change)) {
+                    const select = sheet.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
+                    select.value = value;
+                    select.dispatchEvent(new Event('change'));
+                }
+            };
+            const search = sheet.querySelector<HTMLInputElement>('.modeler-library-search')!;
+            const find = (q: string) => { search.value = q; search.dispatchEvent(new Event('input')); };
+            assert.deepEqual(names(), ['Crate', 'Rock_A', 'Rock_B']); // by name
+            view({ Order: 'name-desc' });
+            assert.deepEqual(names(), ['Rock_B', 'Rock_A', 'Crate']);
+            view({ Order: 'name' });
+            find('rock');
+            assert.deepEqual(names(), ['Rock_A', 'Rock_B']);
+            assert.ok(sheet.querySelector('.modeler-library-count')!.textContent!.startsWith('2 of 3'), 'the count says what the search leaves');
+            find('rock -*_b');
+            assert.deepEqual(names(), ['Rock_A']);
+            find('/^c/');
+            assert.deepEqual(names(), ['Crate']);
+            find('/(/');
+            assert.ok(sheet.querySelector('.modeler-library-empty')!.textContent!.includes('regular expression'), 'a broken regular expression says so');
+            find('');
+            view({ Kind: 'prefab' });
+            assert.deepEqual(names(), []);
+            view({ Kind: 'all', Format: 'glb' });
+            assert.equal(names().length, 3);
+            view({ Format: 'all' });
+
+            // the compact view, kept for next time
+            [...sheet.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Compact')!.click();
+            assert.ok(sheet.querySelector('.modeler-library-grid')!.classList.contains('modeler-library-compact'), 'rows');
+            if (storage) assert.equal(JSON.parse(storage.getItem('n3rdw1z4rd-modeler-library-view')!).compact, true);
+
+            // picking: a click, Ctrl + click, Shift + click, Ctrl + A
+            const picked = () => [...sheet.querySelectorAll<HTMLElement>('.modeler-library-card[aria-selected="true"]')].map((c) => c.querySelector('.modeler-library-name')!.textContent);
+            card('Crate').click();
+            card('Rock_B').dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+            assert.deepEqual(picked(), ['Crate', 'Rock_B']);
+            card('Crate').click();
+            card('Rock_B').dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }));
+            assert.deepEqual(picked(), ['Crate', 'Rock_A', 'Rock_B']);
+            card('Rock_A').click();
+            sheet.querySelector('.modeler-library-grid')!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, code: 'KeyA', key: 'a', ctrlKey: true }));
+            assert.deepEqual(picked(), ['Crate', 'Rock_A', 'Rock_B']);
+            assert.ok(sheet.querySelector('.modeler-library-picks')!.textContent!.includes('3 picked'), 'the bar counts them');
+
+            // Remove… takes the picked ones out; an import left empty goes too
+            card('Crate').click();
+            card('Rock_A').dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+            [...sheet.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Remove…')!.click();
+            await answer('Remove');
+            await wait(() => modeler.assets.assets.get().length === 1);
+            assert.deepEqual(names(), ['Rock_B']);
+            assert.deepEqual(modeler.assets.imports.get().map((i) => i.name), ['2 models']);
+        } finally {
+            done();
+            storage?.removeItem('n3rdw1z4rd-modeler-library-view');
+        }
+    },
+
+    async 'modeler: exporting several assets from the library saves one zip, a folder each'() {
+        const { modeler, done } = mount();
+        try {
+            const glb = triangleGlb();
+            await modeler.importAssets([{ name: 'Rock.glb', bytes: glb }, { name: 'Tree.glb', bytes: glb }]);
+            const sheet = document.querySelector<HTMLElement>('.modeler-library-sheet')!;
+            const cards = [...sheet.querySelectorAll<HTMLElement>('.modeler-library-card')];
+            cards[0].click();
+            cards[1].dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+            const saved = await captureSave(async () => {
+                [...sheet.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Export…')!.click();
+                await wait(() => !!document.querySelector('dialog.smoke-ask[open]'));
+                [...document.querySelectorAll<HTMLButtonElement>('dialog.smoke-ask .smoke-ask-button')].find((b) => b.textContent === 'Export')!.click();
+                await wait(() => modeler.root.querySelector('.modeler-status')!.textContent!.includes('Exported 2 assets'), SLOW);
+            });
+            // a zip (stored, so its names can be read as they are)
+            const text = new TextDecoder('latin1').decode(saved);
+            assert.equal(text.slice(0, 2), 'PK');
+            assert.ok(text.includes('Rock/Rock.glb') && text.includes('Tree/Tree.glb'), 'a folder for each');
+            assert.equal(modeler.model.get(), null); // the open model isn't touched
+        } finally {
+            done();
+        }
+    },
+
     async 'modeler: a click in the view selects the mesh under it; Shift+click takes it away again'() {
         const { modeler, done } = mount();
         try {

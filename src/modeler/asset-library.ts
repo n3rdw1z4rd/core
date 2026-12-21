@@ -62,6 +62,8 @@ export interface LibraryStore {
     file(importId: string, name: string): Promise<Uint8Array | undefined>;
     /** forgets an import, with its assets and files */
     removeImport(id: string): Promise<void>;
+    /** forgets some assets (their import's files stay, for the others) */
+    removeAssets(ids: string[]): Promise<void>;
 }
 
 /** The Asset Library kept in memory, for this visit only (and for tests). @category Modeler */
@@ -83,6 +85,10 @@ export function memoryLibraryStore(): LibraryStore {
             imports.delete(id);
             assets.delete(id);
             for (const key of [...files.keys()]) if (key.startsWith(`${id}/`)) files.delete(key);
+        },
+        removeAssets: async (ids) => {
+            const gone = new Set(ids);
+            for (const [id, list] of assets) assets.set(id, list.filter((a) => !gone.has(a.id)));
         },
     };
 }
@@ -145,6 +151,11 @@ export async function indexedDbLibraryStore(): Promise<LibraryStore | null> {
             for (const a of ids) tx.objectStore(STORES.assets).delete(a);
             // (its files: every key from "<id>/" up to "<id>0", the next character after "/")
             tx.objectStore(STORES.files).delete(IDBKeyRange.bound(`${id}/`, `${id}0`, false, true));
+            await done(tx);
+        },
+        removeAssets: async (ids) => {
+            const tx = db.transaction(STORES.assets, 'readwrite');
+            for (const id of ids) tx.objectStore(STORES.assets).delete(id);
             await done(tx);
         },
     };
@@ -316,6 +327,21 @@ export class ModelerAssetLibrary {
         await this.store.removeImport(importId);
         await this.refresh();
     }
+
+    /**
+     * Forgets some assets. An import left with none goes too, with its files; resolves to the ids
+     * of the imports that went.
+     */
+    async removeAssets(ids: string[]): Promise<string[]> {
+        const gone = new Set(ids);
+        const left = new Map<string, number>();
+        for (const a of this.assets.get()) left.set(a.importId, (left.get(a.importId) ?? 0) + (gone.has(a.id) ? 0 : 1));
+        const emptied = [...left].filter(([, n]) => n === 0).map(([id]) => id);
+        await this.store.removeAssets(this.assets.get().filter((a) => gone.has(a.id) && !emptied.includes(a.importId)).map((a) => a.id));
+        for (const id of emptied) await this.store.removeImport(id);
+        await this.refresh();
+        return emptied;
+    }
 }
 
 /**
@@ -334,5 +360,6 @@ export function deferredLibraryStore(made: Promise<LibraryStore>): LibraryStore 
         putImport: async (entry, assets, files) => (await made).putImport(entry, assets, files),
         file: async (id, name) => (await made).file(id, name),
         removeImport: async (id) => (await made).removeImport(id),
+        removeAssets: async (ids) => (await made).removeAssets(ids),
     };
 }

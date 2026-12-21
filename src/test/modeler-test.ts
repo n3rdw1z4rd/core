@@ -4,7 +4,7 @@ import { Box3, Mesh, MeshStandardMaterial, Vector3 } from 'three';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { assert, type TestSuite } from './assert';
-import { describeStats, exportObj, exportStl, findReferenced, memoryLibraryStore, mergeModel, modelStats, ModelerAssetLibrary, ModelLibrary, sha256Js } from '../modeler';
+import { describeStats, exportObj, exportStl, findReferenced, memoryLibraryStore, mergeModel, modelStats, ModelerAssetLibrary, ModelLibrary, parseLibraryQuery, sha256Js } from '../modeler';
 import { triangleFbx, triangleGlb, triangleGltf } from './gltf-fixture';
 import { unityPackageBytes } from './unity-fixture';
 
@@ -217,5 +217,32 @@ export const modelerTests: TestSuite = {
         assert.equal(hex(sha256Js(new Uint8Array())), 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
         assert.equal(hex(sha256Js(new TextEncoder().encode('abc'))), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
         assert.equal(hex(sha256Js(new TextEncoder().encode('abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq'))), '248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1');
+    },
+    'asset library: the search: words, wildcards, -word, /regex/; a broken one says why'() {
+        const m = (q: string, ...texts: string[]) => { const p = parseLibraryQuery(q); if (!('match' in p)) throw new Error(p.error); return p.match(texts); };
+        assert.ok(m('', 'anything'), 'empty matches all');
+        assert.ok(m('crate prop', 'SM_Prop_Crate_01'), 'words in any order, any case');
+        assert.ok(!m('crate rock', 'SM_Prop_Crate_01'), 'every word');
+        assert.ok(m('rock', 'Tree', 'Pack/Rocks/Tree.prefab'), 'any of its texts');
+        assert.ok(m('sm_*_01', 'SM_Prop_Crate_01') && !m('sm_*_02', 'SM_Prop_Crate_01'), 'a wildcard matches the whole text');
+        assert.ok(m('crate_0?', 'crate_01') && !m('crate_0?', 'crate_012'), '? is one character');
+        assert.ok(!m('crate -lod', 'Crate_LOD1') && m('crate -lod', 'Crate'), '-word leaves out');
+        assert.ok(m('/^sm_.*01$/', 'SM_Prop_Crate_01') && !m('/^SM/s', 'sm_x'), 'a regular expression, case-insensitive unless flags are given');
+        const bad = parseLibraryQuery('/(/');
+        assert.ok('error' in bad, 'a broken regular expression gives the reason');
+    },
+
+    async 'asset library: removing assets keeps their import; removing its last one removes the import'() {
+        let clock = 1;
+        const lib = new ModelerAssetLibrary(memoryLibraryStore(), () => clock++);
+        const glb = triangleGlb();
+        const a = await lib.addFiles([{ name: 'A.glb', bytes: glb }, { name: 'B.glb', bytes: glb }]);
+        const [first, second] = lib.assets.get();
+        assert.deepEqual(await lib.removeAssets([first.id]), []);
+        assert.deepEqual(lib.assets.get().map((x) => x.id), [second.id]);
+        assert.equal(lib.imports.get().length, 1);
+        assert.deepEqual(await lib.removeAssets([second.id]), [a.id]);
+        assert.equal(lib.imports.get().length, 0);
+        assert.equal(await lib.store.file(a.id, 'A.glb'), undefined);
     },
 };
