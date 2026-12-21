@@ -75,6 +75,11 @@ on the left, a grid of the folder's assets on the right, as in voxel-editor's li
    - normals and smoothing
    - primitives
    - a mirror modifier
+
+   Then, before milestone 4: the Asset Library (below), and **model tabs**: several models open
+   at once, one per tab in the modeler, each with its own undo history, selection and edit-mode
+   state. The Asset Library can then open a prefab into a new tab and leave the current model as
+   it is.
 4. **Materials and UVs:** PBR materials, textures, a material per face, unwrapping and a UV view, then UV editing.
 5. **Armature and skinning:** bones, parenting a mesh to the armature, and automatic weights, then weight painting.
 6. **Animation:** a timeline, keyframes on bones and objects, several clips per model, a dope sheet, then curves and shape keys.
