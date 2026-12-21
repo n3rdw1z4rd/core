@@ -27,3 +27,4 @@ export * from './modeler';
 export * from './viewport';
 export { buildPrimitive, PRIMITIVE_NAMES, type PrimitiveKind, type PrimitiveOptions } from './primitives';
 export * from './asset-library';
+export * from './library-search';

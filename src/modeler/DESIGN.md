@@ -62,8 +62,14 @@ on the left, a grid of the folder's assets on the right, as in voxel-editor's li
   Skip. `crypto.subtle` is only there in secure contexts, so a plain-JS SHA-256 stands in.
 - **Opening an asset** reads its import's files again (a package once a session) and opens the
   prefab or model as before.
-- **Still to come:** search, filters, sorting, a compact view and picking several (part 2);
-  thumbnails rendered in the background (part 3).
+- **Browsing (part 2):** a search with voxel-editor's rules (`library-search.ts`), filters by kind
+  and format, an order, a compact view (kept in localStorage, the search isn't), picking several,
+  and exporting them (a zip, a folder each) or removing them. Removing an import's last asset
+  removes the import, with its files.
+- **Still to come:** thumbnails rendered in the background (part 3).
+- **Later:** one library shared with the Core Editor (on the web the two apps are on one site,
+  so one IndexedDB; the desktop apps keep separate data), and an "Edit in modeler" button in the
+  editor's inspector that adds the model to the library and opens it in the modeler.
 
 ## Milestones
 
@@ -84,7 +90,8 @@ on the left, a grid of the folder's assets on the right, as in voxel-editor's li
 5. **Armature and skinning:** bones, parenting a mesh to the armature, and automatic weights, then weight painting.
 6. **Animation:** a timeline, keyframes on bones and objects, several clips per model, a dope sheet, then curves and shape keys.
 
-After these: subdivision and array modifiers, LODs, sculpting, and other export formats.
+After these: subdivision and array modifiers, LODs, sculpting, other export formats, a right-click
+menu, and the Asset Library shared with the Core Editor (with "Edit in modeler" in its inspector).
 
 Undo and redo run through every milestone, following `src/editor/history.ts`.
 

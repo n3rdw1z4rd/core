@@ -22,7 +22,14 @@ The Asset Library keeps what you import, between visits, so a pack only needs im
 - **Model files:** the files picked together are kept together as one import, with their textures.
 - **Duplicates:** importing the same files again asks whether to skip them or keep both. Other files of a name already in the library ask whether to replace the old import, keep both (the new one gets " (2)"), or skip it.
 
-**File → Asset Library…** or **Add → From Asset Library…** opens it: the imports and their folders on the left, and what's in the folder picked on the right. Double-click an asset, or pick it and press **Add to model**, to put it beside what's open (or start a model with it). **Open as model** opens it in place of the model open. **Remove import…** takes the import picked on the left out of the library.
+**File → Asset Library…** or **Add → From Asset Library…** opens it: the imports and their folders on the left, and what's in the folder picked on the right.
+
+- **Search:** words must all be found, in an asset's name, its path or its import's name. `*` and `?` are wildcards (`rock*`, `crate_0?`), `-word` leaves out what matches (`-lod`), and `/…/` is a regular expression.
+- **Filters and order:** prefabs or models, a file format, and name, date added or size. **Compact** shows rows instead of cards. The filters, order and layout are kept for next time.
+- **Picking:** a click picks one asset. Ctrl+click (⌘+click on a Mac) adds or takes one away, Shift+click picks a run, and Ctrl+A picks everything shown.
+- **Add to model** (or a double-click) puts what's picked beside what's open, or starts a model with it. **Open as model** opens it in place of the model open.
+- **Export…** saves what's picked as `.glb`, `.gltf`, `.obj` or `.stl`. Several assets come as one `.zip`, with a folder for each.
+- **Remove…** (or Delete) takes what's picked out of the library; an import left with nothing in it goes too. **Remove import…** takes out the import picked on the left.
 
 A prefab comes with its materials and textures, as Unity shows it; a model file alone comes at the scale Unity imports it with, with the materials in the file. Nested prefabs and prefab variants aren't read yet: the Notes section lists them, and anything else the import couldn't bring across.
 
