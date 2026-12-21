@@ -85,7 +85,12 @@ export interface LibrarySheet {
  * and an order. Double-click a card to add it to the model; pick several to add, export or remove
  * them together.
  */
-export function librarySheet(library: ModelerAssetLibrary, actions: LibrarySheetActions): LibrarySheet {
+export function librarySheet(library: ModelerAssetLibrary, actions: LibrarySheetActions, extras: {
+    /** pictures of the assets, by id (object URLs), as they're made */
+    thumbnails?: Signal<ReadonlyMap<string, string>>;
+    /** what's being done in the background ("Making thumbnails: 3 of 40") */
+    status?: Signal<string>;
+} = {}): LibrarySheet {
     injectStyle('n3rdw1z4rd-modeler-library', LIBRARY_CSS);
     const open = new Signal(false);
     const folder = new Signal<string | null>('all');
@@ -95,6 +100,8 @@ export function librarySheet(library: ModelerAssetLibrary, actions: LibrarySheet
     const grid = <div className="modeler-library-grid" role="listbox" aria-label="Assets" aria-multiselectable="true" tabIndex={-1} /> as HTMLElement;
     const count = <span className="modeler-library-count" /> as HTMLElement;
     const picks = <span className="modeler-library-count modeler-library-picks" /> as HTMLElement;
+    const background = <span className="modeler-library-count modeler-library-background" role="status" /> as HTMLElement;
+    const thumbnails = extras.thumbnails ?? new Signal<ReadonlyMap<string, string>>(new Map());
     const note = <p className="modeler-library-note" /> as HTMLElement;
     const busy = new Signal(false);
     const run = (fn: () => Promise<void>) => async () => {
@@ -221,6 +228,7 @@ export function librarySheet(library: ModelerAssetLibrary, actions: LibrarySheet
                 {compact ? <span className="modeler-library-size">{formatBytes(a.size)}</span> : []}
             </div>
         ) as HTMLElement;
+        showThumb(el, thumbnails.get().get(a.id));
         el.addEventListener('click', (e) => pick(a.id, e));
         el.addEventListener('dblclick', run(() => actions.use([a], 'add')));
         el.addEventListener('keydown', (e) => {
@@ -229,6 +237,20 @@ export function librarySheet(library: ModelerAssetLibrary, actions: LibrarySheet
         });
         return el;
     };
+
+    /** a card's picture, once it's made (the format's name until then) */
+    const showThumb = (el: HTMLElement, url: string | undefined) => {
+        if (!url) return;
+        const thumb = el.querySelector<HTMLElement>('.modeler-library-thumb')!;
+        if (thumb.querySelector('img')?.getAttribute('src') === url) return;
+        const img = <img src={url} alt="" draggable={false} decoding="async" /> as HTMLImageElement;
+        thumb.replaceChildren(img, <span className="modeler-library-badge">{el.querySelector('.modeler-library-thumb span')?.textContent ?? ''}</span> as HTMLElement);
+        thumb.classList.add('modeler-library-thumb-image');
+    };
+    const offThumbs = thumbnails.subscribe((map) => {
+        for (const el of grid.querySelectorAll<HTMLElement>('.modeler-library-card')) showThumb(el, map.get(el.dataset.id!));
+    });
+    const offStatus = extras.status?.subscribe((text) => { background.textContent = text; background.hidden = !text; });
 
     /** a click on a card: picks it alone; Ctrl or ⌘ adds or takes it away; Shift picks the run from the last one */
     let anchor: string | null = null;
@@ -307,7 +329,7 @@ export function librarySheet(library: ModelerAssetLibrary, actions: LibrarySheet
     const sheet = (
         <Sheet title="Asset Library" open={open} width="76rem">
             <div className="modeler-library">
-                <div className="modeler-library-bar">{importButton}{count}{picks}<span className="modeler-library-actions">{addButton}{openButton}{exportButton}{removeButton}{removeImportButton}</span></div>
+                <div className="modeler-library-bar">{importButton}{count}{picks}{background}<span className="modeler-library-actions">{addButton}{openButton}{exportButton}{removeButton}{removeImportButton}</span></div>
                 <div className="modeler-library-body">
                     <nav className="modeler-library-tree" aria-label="Imports and folders">
                         <Tree label="Imports" nodes={nodes} selected={folder} filter={true} maxRows={4000} />
@@ -330,6 +352,8 @@ export function librarySheet(library: ModelerAssetLibrary, actions: LibrarySheet
         dispose() {
             open.set(false);
             for (const off of offs) off();
+            offThumbs();
+            offStatus?.();
             sheet.remove();
         },
     };
@@ -353,6 +377,8 @@ const LIBRARY_CSS = `
 .modeler-library-grid.modeler-library-compact { grid-template-columns: 1fr; gap: 2px; }
 .modeler-library-compact .modeler-library-card { flex-direction: row; align-items: center; gap: 10px; padding: 3px 8px; }
 .modeler-library-compact .modeler-library-thumb { aspect-ratio: auto; width: 4.5em; flex: 0 0 auto; margin: 0; padding: 2px 0; font-size: 0.75em; }
+.modeler-library-compact .modeler-library-thumb-image { width: 2.2em; height: 2.2em; padding: 0; font-size: 1em; }
+.modeler-library-compact .modeler-library-badge { display: none; }
 .modeler-library-compact .modeler-library-name { flex: 1 1 40%; }
 .modeler-library-compact .modeler-library-info { flex: 1 1 40%; }
 .modeler-library-size { color: var(--smoke-fg-muted); font-size: 0.85em; flex: 0 0 auto; font-variant-numeric: tabular-nums; }
@@ -369,6 +395,11 @@ const LIBRARY_CSS = `
     aspect-ratio: 1; display: flex; align-items: center; justify-content: center; margin-bottom: 4px;
     background: var(--smoke-bg); border-radius: var(--smoke-radius-sm); color: var(--smoke-fg-muted); font-size: 0.85em; letter-spacing: 0.08em;
 }
+.modeler-library-thumb-image { position: relative; overflow: hidden; }
+.modeler-library-thumb-image img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.modeler-library-badge { position: absolute; right: 4px; bottom: 3px; font-size: 0.7em; padding: 0 3px; border-radius: 2px; background: rgb(0 0 0 / 0.45); }
+.modeler-library-background { margin-left: 4px; font-style: italic; }
+.modeler-library-background[hidden] { display: none; }
 .modeler-library-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .modeler-library-info { color: var(--smoke-fg-muted); font-size: 0.85em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .modeler-library-empty { color: var(--smoke-fg-muted); grid-column: 1 / -1; max-width: 40rem; }

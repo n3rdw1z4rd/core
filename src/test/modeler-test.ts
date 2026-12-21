@@ -1,10 +1,10 @@
 // The modeler's library, in Node: opening model files and Unity prefabs as models, and exporting
 // OBJ and STL (glTF export needs a browser: see browser/modeler-tests.tsx).
-import { Box3, Mesh, MeshStandardMaterial, Vector3 } from 'three';
+import { Box3, BoxGeometry, DataTexture, Group, Mesh, MeshStandardMaterial, PlaneGeometry, Vector3 } from 'three';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { assert, type TestSuite } from './assert';
-import { describeStats, exportObj, exportStl, findReferenced, memoryLibraryStore, mergeModel, modelStats, ModelerAssetLibrary, ModelLibrary, parseLibraryQuery, sha256Js } from '../modeler';
+import { describeStats, exportObj, exportStl, findReferenced, memoryLibraryStore, mergeModel, modelStats, ModelerAssetLibrary, ModelLibrary, parseLibraryQuery, sha256Js, facing, texturesArrived } from '../modeler';
 import { triangleFbx, triangleGlb, triangleGltf } from './gltf-fixture';
 import { unityPackageBytes } from './unity-fixture';
 
@@ -244,5 +244,31 @@ export const modelerTests: TestSuite = {
         assert.deepEqual(await lib.removeAssets([second.id]), [a.id]);
         assert.equal(lib.imports.get().length, 0);
         assert.equal(await lib.store.file(a.id, 'A.glb'), undefined);
+    },
+    'thumbnails: they look at the side the faces point to (closed models from the front); they wait for textures to arrive'() {
+        const box = new Group();
+        box.add(new Mesh(new BoxGeometry(1, 1, 1), new MeshStandardMaterial()));
+        assert.equal(facing(box), 1);
+        const plane = new Group();
+        plane.add(new Mesh(new PlaneGeometry(1, 1), new MeshStandardMaterial()));
+        assert.equal(facing(plane), 1);
+        plane.children[0].rotation.y = Math.PI; // turned to face -Z, as a mirrored Unity prefab's
+        assert.equal(facing(plane), -1);
+    },
+
+    async 'thumbnails: a texture still loading is waited for, a while at most'() {
+        const tex = new DataTexture(null as unknown as Uint8Array, 1, 1); // as a TGA's is, before it loads
+        const root = new Group();
+        root.add(new Mesh(new PlaneGeometry(1, 1), new MeshStandardMaterial({ map: tex })));
+        const t0 = Date.now();
+        setTimeout(() => { tex.image = { data: new Uint8Array(4), width: 1, height: 1 }; tex.needsUpdate = true; }, 60);
+        await texturesArrived(root, 2000);
+        const waited = Date.now() - t0;
+        assert.ok(waited >= 50 && waited < 1000, `waited until it arrived (${waited} ms)`);
+        const never = new Group();
+        never.add(new Mesh(new PlaneGeometry(1, 1), new MeshStandardMaterial({ map: new DataTexture(null as unknown as Uint8Array, 1, 1) })));
+        const t1 = Date.now();
+        await texturesArrived(never, 100);
+        assert.ok(Date.now() - t1 < 500, 'and gives up');
     },
 };

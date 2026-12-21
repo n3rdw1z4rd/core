@@ -23,8 +23,8 @@ function mount(options: ModelerOptions = {}) {
     const host = document.createElement('div');
     host.style.cssText = 'position:fixed;inset:0;width:1100px;height:700px';
     document.body.append(host);
-    // (a library of its own for each test, in memory)
-    const modeler = createModeler(host, { libraryStore: memoryLibraryStore(), ...options });
+    // (a library of its own for each test, in memory; thumbnails only where a test asks for them)
+    const modeler = createModeler(host, { libraryStore: memoryLibraryStore(), thumbnails: false, ...options });
     modeler.viewport.stop();
     return { modeler, host, done: () => { modeler.dispose(); host.remove(); } };
 }
@@ -254,6 +254,43 @@ export const modelerBrowserTests: TestSuite = {
             assert.equal(text.slice(0, 2), 'PK');
             assert.ok(text.includes('Rock/Rock.glb') && text.includes('Tree/Tree.glb'), 'a folder for each');
             assert.equal(modeler.model.get(), null); // the open model isn't touched
+        } finally {
+            done();
+        }
+    },
+
+    async 'modeler: the Asset Library makes a thumbnail of each asset in the background, keeps it, and shows it on its card'() {
+        const store = memoryLibraryStore();
+        let { modeler, done } = mount({ libraryStore: store, thumbnails: true });
+        try {
+            await modeler.importAssets([{ name: 'tri.glb', bytes: triangleGlb() }]);
+            const img = () => document.querySelector<HTMLImageElement>('.modeler-library-sheet[open] .modeler-library-card .modeler-library-thumb img');
+            await wait(() => !!img(), SLOW);
+            await img()!.decode();
+            assert.equal(img()!.naturalWidth, 256);
+            // something was drawn: not every pixel is clear
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = 256;
+            const ctx = canvas.getContext('2d')!;
+            ctx.drawImage(img()!, 0, 0);
+            const data = ctx.getImageData(0, 0, 256, 256).data;
+            let drawn = 0;
+            for (let i = 3; i < data.length; i += 4) if (data[i] > 0) drawn++;
+            assert.ok(drawn > 500, `the triangle is in the picture (${drawn} pixels)`);
+            const [asset] = modeler.assets.assets.get();
+            assert.ok((await store.thumbs()).has(asset.id), 'it is kept');
+            await wait(() => !document.querySelector('.modeler-library-background:not([hidden])') || !document.querySelector('.modeler-library-background')!.textContent);
+            done();
+
+            // next visit: the picture kept is shown, with no thumbnails to make
+            ({ modeler, done } = mount({ libraryStore: store, thumbnails: true }));
+            await modeler.assets.refresh();
+            modeler.showLibrary();
+            await wait(() => !!img(), SLOW);
+
+            // taking the asset out takes its picture with it
+            await store.removeAssets([asset.id]);
+            assert.equal((await store.thumbs()).size, 0);
         } finally {
             done();
         }

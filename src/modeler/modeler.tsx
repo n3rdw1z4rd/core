@@ -17,6 +17,7 @@ import { isModelFile, MODEL_FILES } from './load';
 import { describeStats, emptyModel, materialsOf, modelStats, texturesOf, type ModelDoc } from './model';
 import { buildPrimitive, PRIMITIVE_NAMES, type PrimitiveKind } from './primitives';
 import { zip } from '../zip';
+import { ThumbnailRenderer } from './thumbnails';
 import { saveFiles } from './save';
 import { MODELER_CSS } from './style';
 import { EditMode } from './edit-mode';
@@ -46,6 +47,8 @@ export interface ModelerOptions {
      * (which then doesn't take packages from Open or a drop). Off by default; kept for now.
      */
     packagePanel?: boolean;
+    /** makes pictures of the Asset Library's assets in the background, once it's opened (default true; needs WebGL) */
+    thumbnails?: boolean;
 }
 
 /** How files are opened: as the model (replacing the one open), or added to the model open. @category Modeler */
@@ -335,8 +338,16 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         const files = await pickFiles({ accept: IMPORTABLE, multiple: true });
         if (files.length) await importAssets(files);
     });
+    /** one use of the model library at a time: the thumbnails' and the user's take turns */
+    let turn: Promise<unknown> = Promise.resolve();
+    const exclusive = <T,>(fn: () => Promise<T>): Promise<T> => {
+        const r = turn.then(fn);
+        turn = r.catch(() => undefined);
+        return r;
+    };
     /** assets of the library as models: one for the assets of each import, or (`each`) one each */
-    const loadAssets = async (list: LibraryAsset[], each = false): Promise<ModelDoc[]> => {
+    const loadAssets = (list: LibraryAsset[], each = false) => exclusive(() => loadAssetsNow(list, each));
+    const loadAssetsNow = async (list: LibraryAsset[], each = false): Promise<ModelDoc[]> => {
         const byImport = new Map<string, LibraryAsset[]>();
         for (const a of list) (byImport.get(a.importId) ?? byImport.set(a.importId, []).get(a.importId)!).push(a);
         const docs: ModelDoc[] = [];
@@ -442,13 +453,71 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         if (emptied.includes(librarySheetView.folder.get()?.replace(/^[if]:([^:]+).*$/, '$1') ?? '')) librarySheetView.folder.set('all');
         say(`Removed ${label} from the Asset Library`);
     };
+    /* ── the Asset Library's thumbnails ─────────────────────────── */
+
+    /** pictures of the assets, by id, as object URLs */
+    const thumbUrls = new Signal<ReadonlyMap<string, string>>(new Map());
+    const libraryStatus = new Signal('');
+    const thumbFailed = new Set<string>();
+    const thumbRenderer = new ThumbnailRenderer();
+    let thumbsRead: Promise<void> | null = null;
+    let thumbing = false;
+    let disposed = false;
+    const setThumbs = (change: (m: Map<string, string>) => void) => { const m = new Map(thumbUrls.get()); change(m); thumbUrls.set(m); };
+    /** the pictures kept from earlier visits */
+    const readThumbs = () => (thumbsRead ??= assets.store.thumbs().then((kept) => setThumbs((m) => {
+        for (const [id, blob] of kept) if (!m.has(id)) m.set(id, URL.createObjectURL(blob));
+    })).catch(() => undefined));
+    /** makes the pictures that are missing, one at a time, giving way to anything the user does */
+    const makeThumbs = async () => {
+        if (thumbing || options.thumbnails === false) return;
+        thumbing = true;
+        try {
+            await readThumbs();
+            let made = 0;
+            for (;;) {
+                if (disposed) return;
+                const todo = assets.assets.get().filter((a) => !thumbUrls.get().has(a.id) && !thumbFailed.has(a.id));
+                if (!todo.length) break;
+                libraryStatus.set(`Making thumbnails: ${made.toLocaleString('en')} of ${(made + todo.length).toLocaleString('en')}`);
+                const a = todo[0];
+                try {
+                    const blob = await exclusive(async () => {
+                        const [doc] = await loadAssetsNow([a], true);
+                        if (!doc) throw new Error('no longer in the library');
+                        return thumbRenderer.render(doc);
+                    });
+                    // (it may have been removed meanwhile)
+                    if (disposed || !assets.assets.get().some((x) => x.id === a.id)) continue;
+                    await assets.store.putThumb(a.id, blob);
+                    setThumbs((m) => m.set(a.id, URL.createObjectURL(blob)));
+                    made++;
+                } catch {
+                    thumbFailed.add(a.id); // shown by its format's name; tried again next visit
+                }
+                await new Promise((r) => setTimeout(r, 0));
+            }
+        } finally {
+            thumbing = false;
+            libraryStatus.set('');
+            thumbRenderer.release();
+        }
+    };
+    // pictures of assets taken out of the library are let go
+    const offThumbAssets = assets.assets.subscribe((list) => {
+        const ids = new Set(list.map((a) => a.id));
+        if (![...thumbUrls.get().keys()].some((id) => !ids.has(id))) return;
+        setThumbs((m) => { for (const [id, url] of m) if (!ids.has(id)) { URL.revokeObjectURL(url); m.delete(id); } });
+    });
+
     const librarySheetView = librarySheet(assets, {
         importAssets: async () => { const files = await pickFiles({ accept: IMPORTABLE, multiple: true }); if (files.length) await importAssets(files); },
         use: (list, mode) => useAssets(list, mode).catch(fail),
         exportAssets: (list) => exportAssets(list).catch(fail),
         removeAssets: (list) => removeAssets(list).catch(fail),
         removeImport: (id) => removeImport(id).catch(fail),
-    });
+    }, { thumbnails: thumbUrls, status: libraryStatus });
+    const offLibraryOpen = librarySheetView.open.subscribe((shown) => { if (shown) void makeThumbs(); });
     const showLibrary = () => librarySheetView.show();
 
     /* ── exporting ─────────────────────────────────────────────── */
@@ -1436,6 +1505,11 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             for (const off of offs) off();
             viewport.dispose();
             librarySheetView.dispose();
+            disposed = true;
+            offThumbAssets();
+            offLibraryOpen();
+            for (const url of thumbUrls.get().values()) URL.revokeObjectURL(url);
+            thumbRenderer.release();
             library.dispose();
             unmount(root);
         },
