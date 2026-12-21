@@ -3,7 +3,7 @@
 import { Vector3, type Mesh, type MeshStandardMaterial, type Object3D } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { assert, type TestSuite } from '../assert';
-import { createModeler, exportGlb, exportGltf, exportObj } from '../../modeler';
+import { createModeler, exportGlb, exportGltf, exportObj, memoryLibraryStore, type ModelerOptions } from '../../modeler';
 import { triangleGlb } from '../gltf-fixture';
 import { unityPackageBytes } from '../unity-fixture';
 
@@ -11,7 +11,7 @@ const frame = () => new Promise((r) => requestAnimationFrame(() => r(undefined))
 const wait = async (until: () => boolean, ms = 4000) => {
     const end = Date.now() + ms;
     while (!until()) {
-        if (Date.now() > end) throw new Error('timed out');
+        if (Date.now() > end) throw new Error(`timed out waiting for ${until.toString().slice(0, 120)}`);
         await frame();
     }
 };
@@ -19,11 +19,12 @@ const wait = async (until: () => boolean, ms = 4000) => {
 const SLOW = 8_000;
 const meshes = (o: Object3D) => { const out: Mesh[] = []; o.traverse((x) => { if ((x as Mesh).isMesh) out.push(x as Mesh); }); return out; };
 
-function mount() {
+function mount(options: ModelerOptions = {}) {
     const host = document.createElement('div');
     host.style.cssText = 'position:fixed;inset:0;width:1100px;height:700px';
     document.body.append(host);
-    const modeler = createModeler(host);
+    // (a library of its own for each test, in memory)
+    const modeler = createModeler(host, { libraryStore: memoryLibraryStore(), ...options });
     modeler.viewport.stop();
     return { modeler, host, done: () => { modeler.dispose(); host.remove(); } };
 }
@@ -58,20 +59,25 @@ async function cube() {
 const row = (root: Element, id: string) => root.querySelector<HTMLElement>(`.smoke-tree-row[data-id="${id}"]`);
 
 export const modelerBrowserTests: TestSuite = {
-    async 'modeler: a dropped .unitypackage lists its prefabs and models; a double-click opens one, with its material'() {
+    async 'modeler: a dropped .unitypackage goes into the Asset Library, which shows its prefabs and models; a double-click adds one, with its material'() {
         const { modeler, host, done } = mount();
         try {
             assert.ok(!host.querySelector<HTMLElement>('.modeler-empty')!.hidden, 'the empty view asks for a file');
+            assert.equal(host.querySelector('.modeler-package'), null); // no Package panel
             drop(modeler.root, [new File([await unityPackageBytes() as Uint8Array<ArrayBuffer>], 'PolygonTest.unitypackage')]);
-            await wait(() => !!modeler.package.get() && !!host.querySelector('.modeler-package .smoke-tree-row'), SLOW);
-            const pane = host.querySelector('.modeler-package')!;
-            assert.ok(!(pane as HTMLElement).hidden, 'the package panel shows');
-            const prefab = row(pane, 'Assets/PolygonTest/Prefabs/SM_Prop_Crate_01.prefab');
-            assert.ok(prefab, pane.textContent!);
-            assert.ok(row(pane, 'Assets/PolygonTest/Models/SM_Prop_Crate_01.fbx'), 'and the model');
+            await wait(() => !!document.querySelector('.modeler-library-sheet[open] .modeler-library-card'), SLOW);
+            assert.equal(modeler.model.get(), null); // it isn't opened
+            const sheet = document.querySelector('.modeler-library-sheet')!;
+            const imp = modeler.assets.imports.get()[0];
+            assert.equal(imp.name, 'PolygonTest');
+            await wait(() => row(sheet, `i:${imp.id}`)?.getAttribute('aria-selected') === 'true'); // the library shows the import
+            const cards = [...sheet.querySelectorAll<HTMLElement>('.modeler-library-card')];
+            assert.deepEqual(cards.map((c) => c.querySelector('.modeler-library-name')!.textContent).sort(), ['SM_Prop_Crate_01', 'SM_Prop_Crate_01']);
+            const prefab = cards.find((c) => modeler.assets.assets.get().find((a) => a.id === c.dataset.id)!.kind === 'prefab')!;
 
-            prefab!.click();
-            prefab!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+            prefab.click();
+            prefab.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+            await wait(() => !document.querySelector('.modeler-library-sheet[open]'), SLOW);
             await wait(() => modeler.model.get()?.name === 'SM_Prop_Crate_01', SLOW);
             await wait(() => !!host.querySelector('.modeler-outliner .smoke-tree-row'), SLOW);
             assert.ok(host.querySelector<HTMLElement>('.modeler-empty')!.hidden, 'the empty view goes');
@@ -97,6 +103,54 @@ export const modelerBrowserTests: TestSuite = {
             assert.ok(modeler.selection.get().includes(mesh), 'A selects the mesh');
             dispatchEvent(new KeyboardEvent('keydown', { key: 'a', altKey: true }));
             assert.deepEqual(modeler.selection.get(), []);
+        } finally {
+            done();
+        }
+    },
+
+    async 'modeler: importing the same files again asks (Skip or Keep both); a name in use asks to replace; Remove import takes it out'() {
+        const { modeler, done } = mount();
+        const answer = async (label: string) => {
+            await wait(() => !!document.querySelector('dialog.smoke-ask[open]'));
+            const d = document.querySelector('dialog.smoke-ask')!;
+            const title = d.querySelector('h2')!.textContent!;
+            [...d.querySelectorAll<HTMLButtonElement>('.smoke-ask-button')].find((b) => b.textContent === label)!.click();
+            return title;
+        };
+        try {
+            const tri = { name: 'tri.glb', bytes: triangleGlb() };
+            await modeler.importAssets([tri]);
+            assert.deepEqual(modeler.assets.imports.get().map((i) => i.name), ['tri']);
+            assert.equal(modeler.model.get(), null); // the open model isn't touched
+            // the same file again: asked, and Skip keeps one
+            let again = modeler.importAssets([tri]);
+            assert.equal(await answer('Skip'), 'Already in the library');
+            await again;
+            assert.equal(modeler.assets.imports.get().length, 1);
+            // Keep both: a second, with a free name
+            again = modeler.importAssets([tri]);
+            await answer('Keep both');
+            await again;
+            assert.deepEqual(modeler.assets.imports.get().map((i) => i.name), ['tri (2)', 'tri']);
+            // another file of that name: Replace takes the old one's place
+            const other = { name: 'tri.glb', bytes: new Uint8Array([...triangleGlb(), 0, 0, 0, 0]) };
+            const old = modeler.assets.imports.get().find((i) => i.name === 'tri')!;
+            again = modeler.importAssets([other]);
+            assert.equal(await answer('Replace'), 'One of that name');
+            await again;
+            const names = modeler.assets.imports.get().map((i) => i.name).sort();
+            assert.deepEqual(names, ['tri', 'tri (2)']);
+            assert.ok(!modeler.assets.imports.get().some((i) => i.id === old.id), 'the old one went');
+
+            // Remove import… in the library, for the import picked on the left
+            const sheet = document.querySelector('.modeler-library-sheet')!;
+            assert.ok(sheet.matches('[open]'), 'the library is showing what came in');
+            const picked = modeler.assets.imports.get()[0];
+            await wait(() => row(sheet, `i:${picked.id}`)?.getAttribute('aria-selected') === 'true');
+            [...sheet.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Remove import…')!.click();
+            assert.equal(await answer('Remove'), 'Remove import');
+            await wait(() => modeler.assets.imports.get().length === 1);
+            assert.ok(!modeler.assets.imports.get().some((i) => i.id === picked.id), 'the picked import went');
         } finally {
             done();
         }
@@ -217,8 +271,8 @@ export const modelerBrowserTests: TestSuite = {
         }
     },
 
-    async 'modeler: the Package title folds the panel and brings it back, keeping the package'() {
-        const { modeler, host, done } = mount();
+    async 'modeler: (the Package panel, kept behind an option) its title folds the panel and brings it back, keeping the package'() {
+        const { modeler, host, done } = mount({ packagePanel: true });
         try {
             const opened = await modeler.library.readPackage({ name: 'PolygonTest.unitypackage', bytes: await unityPackageBytes() });
             modeler.package.set(opened);

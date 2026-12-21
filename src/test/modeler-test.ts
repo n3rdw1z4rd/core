@@ -4,7 +4,7 @@ import { Box3, Mesh, MeshStandardMaterial, Vector3 } from 'three';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { assert, type TestSuite } from './assert';
-import { describeStats, exportObj, exportStl, findReferenced, mergeModel, modelStats, ModelLibrary } from '../modeler';
+import { describeStats, exportObj, exportStl, findReferenced, memoryLibraryStore, mergeModel, modelStats, ModelerAssetLibrary, ModelLibrary, sha256Js } from '../modeler';
 import { triangleFbx, triangleGlb, triangleGltf } from './gltf-fixture';
 import { unityPackageBytes } from './unity-fixture';
 
@@ -165,5 +165,57 @@ export const modelerTests: TestSuite = {
         // only what's selected
         assert.equal(read(exportStl(doc, { objects: [twice] })['quad.stl']).attributes.position.count, 6);
         lib.dispose();
+    },
+
+    async 'asset library: a package is kept with its prefabs and models; files with their models; duplicates are found by contents and by name'() {
+        let clock = 1000;
+        const lib = new ModelerAssetLibrary(memoryLibraryStore(), () => clock++);
+        const reader = new ModelLibrary();
+        const bytes = await unityPackageBytes();
+        const file = { name: 'PolygonTest.unitypackage', bytes };
+        const opened = await reader.readPackage(file);
+        const pkg = await lib.addPackage(file, opened.contents);
+        assert.matchObject(pkg, { name: 'PolygonTest', kind: 'package', files: ['PolygonTest.unitypackage'], size: bytes.length });
+        const prefab = lib.assets.get().find((a) => a.kind === 'prefab')!;
+        assert.matchObject(prefab, { importId: pkg.id, name: 'SM_Prop_Crate_01', format: 'prefab', path: 'Assets/PolygonTest/Prefabs/SM_Prop_Crate_01.prefab' });
+        assert.ok(lib.assets.get().some((a) => a.kind === 'model' && a.format === 'fbx'), 'and its model file');
+        // its bytes come back as they went in
+        const [back] = await lib.filesOf(pkg.id);
+        assert.ok(back.name === file.name && back.bytes.length === bytes.length && back.bytes.every((b, i) => b === bytes[i]), 'the package, kept whole');
+        // the same contents, under any name; another of the same name
+        assert.matchObject(lib.findDuplicate('Other name', pkg.hash), { kind: 'same' });
+        assert.matchObject(lib.findDuplicate('polygontest', 'another hash'), { kind: 'name' });
+        assert.equal(lib.findDuplicate('New', 'another hash'), null);
+        assert.equal(lib.freeName('PolygonTest'), 'PolygonTest (2)');
+
+        // files: a model and the texture it uses, one import; its model is the asset
+        const glb = { name: 'Tri.glb', bytes: triangleGlb() };
+        const png = { name: 'tex.png', bytes: new Uint8Array([137, 80, 78, 71]) };
+        const files = await lib.addFiles([glb, png]);
+        assert.matchObject(files, { name: 'Tri', kind: 'files', files: ['Tri.glb', 'tex.png'] });
+        assert.deepEqual(lib.assets.get().filter((a) => a.importId === files.id).map((a) => [a.name, a.kind, a.format, a.path]), [['Tri', 'model', 'glb', 'Tri.glb']]);
+        assert.equal(await ModelerAssetLibrary.filesHash([png, glb]), files.hash);
+        assert.deepEqual(lib.imports.get().map((i) => i.name), ['Tri', 'PolygonTest']); // newest first
+
+        // what's kept opens as it came
+        const lib2 = new ModelLibrary();
+        lib2.addFiles(await lib.filesOf(files.id), 'library/x');
+        const doc = await lib2.openFile('library/x/Tri.glb');
+        assert.ok(meshes(doc.root).length === 1, 'the model opens from the library');
+
+        // removing an import takes its assets and files
+        await lib.remove(pkg.id);
+        assert.deepEqual(lib.imports.get().map((i) => i.name), ['Tri']);
+        assert.ok(lib.assets.get().every((a) => a.importId === files.id), 'its assets went');
+        assert.equal(await lib.store.file(pkg.id, file.name), undefined);
+        reader.dispose();
+        lib2.dispose();
+    },
+
+    'asset library: the plain-JS SHA-256 (for pages outside a secure context) gives the standard digests'() {
+        const hex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+        assert.equal(hex(sha256Js(new Uint8Array())), 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
+        assert.equal(hex(sha256Js(new TextEncoder().encode('abc'))), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+        assert.equal(hex(sha256Js(new TextEncoder().encode('abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq'))), '248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1');
     },
 };

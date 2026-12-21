@@ -45,6 +45,26 @@ This is the plan agreed before any code. Change this file when a decision change
 
 `./modeler` is ESM-only, like `./editor`. Core's main entry point doesn't import it.
 
+## The Asset Library
+
+What's imported (File → Import asset…, or a dropped `.unitypackage`) is kept between visits in
+`asset-library.ts`, and shown in a large modal (`library-sheet.tsx`): the imports and their folders
+on the left, a grid of the folder's assets on the right, as in voxel-editor's library.
+
+- **Storage:** IndexedDB `n3rdw1z4rd-modeler-library`, with three stores: `imports` (one per
+  package or set of files picked together), `assets` (the prefabs and models in them, indexed by
+  import) and `files` (each import's bytes, keyed `<importId>/<fileName>`). The details are apart
+  from the bytes so the list opens quickly. It's behind `LibraryStore`, with an in-memory store
+  for tests and for browsers without storage. Modeler-only for now; the Core Editor could read the
+  same database later.
+- **Duplicates:** each import has a SHA-256 of its contents (of each file, for loose files). The
+  same hash asks Skip or Keep both; the same name with other contents asks Replace, Keep both or
+  Skip. `crypto.subtle` is only there in secure contexts, so a plain-JS SHA-256 stands in.
+- **Opening an asset** reads its import's files again (a package once a session) and opens the
+  prefab or model as before.
+- **Still to come:** search, filters, sorting, a compact view and picking several (part 2);
+  thumbnails rendered in the background (part 3).
+
 ## Milestones
 
 1. **App shell, import, view and export.** Details below.
@@ -55,6 +75,11 @@ This is the plan agreed before any code. Change this file when a decision change
    - normals and smoothing
    - primitives
    - a mirror modifier
+
+   Then, before milestone 4: the Asset Library (below), and **model tabs**: several models open
+   at once, one per tab in the modeler, each with its own undo history, selection and edit-mode
+   state. The Asset Library can then open a prefab into a new tab and leave the current model as
+   it is.
 4. **Materials and UVs:** PBR materials, textures, a material per face, unwrapping and a UV view, then UV editing.
 5. **Armature and skinning:** bones, parenting a mesh to the armature, and automatic weights, then weight painting.
 6. **Animation:** a timeline, keyframes on bones and objects, several clips per model, a dope sheet, then curves and shape keys.
@@ -249,11 +274,10 @@ How the edits work (`EditMesh` and `EditMode.modify`):
   `.mtl`. Dropped or opened together, so that relative paths resolve.
 - **`.unitypackage`:**
   1. `readUnityPackage`, then `unityContents`.
-  2. The modeler's own Package panel lists the prefabs and models in the package's folders,
-     with search. Double-click or Open opens one as the model (the view is the preview);
-     **Add to model** puts it beside what's open.
-     The editor's `chooseUnityImport` dialog stays in the editor, because this is a different
-     UI.
+  2. The package is saved into the Asset Library (below) rather than opened. Its prefabs and
+     models are opened from there; the view is the preview. The old Package panel stays in the
+     code, behind `ModelerOptions.packagePanel`, in case it's wanted again. The editor's
+     `chooseUnityImport` dialog stays in the editor, because this is a different UI.
   3. `importUnity` gives assets and `PrefabDoc`s.
   4. A headless engine `Runtime` builds them, so the engine's model and material loading
      (`.mat` → material, FBX unit scale, mirrored Z) is reused rather than written again. It

@@ -98,4 +98,5 @@ export const MODELER_CSS = /* css */ `
     content: ''; position: absolute; inset: 4px; border: 2px dashed var(--smoke-accent); border-radius: var(--smoke-radius-md);
     pointer-events: none; z-index: 10;
 }
+.modeler-empty-actions { display: flex; gap: 8px; justify-content: center; }
 `;
