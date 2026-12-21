@@ -4,6 +4,7 @@ import { Vector3, type Mesh, type MeshStandardMaterial, type Object3D } from 'th
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { assert, type TestSuite } from '../assert';
 import { createModeler, exportGlb, exportGltf, exportObj, memoryLibraryStore, type ModelerOptions } from '../../modeler';
+import { loadTexture } from '../../modeler/materials-panel';
 import { triangleGlb } from '../gltf-fixture';
 import { unityPackageBytes } from '../unity-fixture';
 
@@ -88,7 +89,7 @@ export const modelerBrowserTests: TestSuite = {
             // picking it in the outliner selects it, and the properties show it
             row(host.querySelector('.modeler-outliner')!, mesh.uuid)!.click();
             assert.deepEqual(modeler.selection.get(), [mesh]);
-            await wait(() => host.querySelector('.modeler-props')!.textContent!.includes('Materials (selected)'), SLOW);
+            await wait(() => !!host.querySelector('.modeler-props .modeler-slot'), SLOW);
             const props = host.querySelector('.modeler-props')!.textContent!;
             assert.ok(props.includes('Tri') && props.includes('Atlas_Mat'), props);
 
@@ -942,6 +943,96 @@ export const modelerBrowserTests: TestSuite = {
             assert.equal(doc.root.getObjectByName('Plane'), undefined);
             key('z', 'KeyZ', { ctrlKey: true });
             assert.equal(edit.faceCount, 6);
+        } finally {
+            done();
+        }
+    },
+    async 'modeler: the Material section edits the colour (a run of changes one undo step), adds and removes slots, assigns faces in edit mode; the export keeps both'() {
+        const { modeler, host, done } = mount();
+        try {
+            const settle = async () => { await frame(); await frame(); };
+            const section = () => host.querySelector<HTMLElement>('.modeler-props .modeler-materials')!;
+            const fieldInput = (label: string) => [...section().querySelectorAll<HTMLLabelElement>('.modeler-field')]
+                .find((l) => l.querySelector('span')!.textContent === label)!.querySelector('input')!;
+            const button = (label: string) => [...section().querySelectorAll<HTMLButtonElement>('.modeler-button')].find((b) => b.textContent === label)!;
+            const undo = () => key('z', 'KeyZ', { ctrlKey: true });
+            [...host.querySelectorAll<HTMLButtonElement>('.smoke-menu-button')].find((b) => b.textContent?.startsWith('Add'))!.click();
+            [...host.querySelectorAll<HTMLButtonElement>('.smoke-menu-item')].find((x) => x.textContent?.startsWith('Cube'))!.click();
+            (document.activeElement as HTMLElement | null)?.blur();
+            const cube = modeler.model.get()!.root.getObjectByName('Cube') as Mesh;
+            await wait(() => !!section());
+            const first = cube.material as MeshStandardMaterial;
+            assert.equal(first.name, 'Material');
+            // the colour, in two changes: one undo step back to where it was
+            const before = first.color.getHex();
+            const color = fieldInput('Color');
+            for (const v of ['#808080', '#c03030']) { color.value = v; color.dispatchEvent(new Event('input')); }
+            assert.equal(first.color.getHex(), 0xc03030);
+            undo();
+            assert.equal(first.color.getHex(), before);
+            key('z', 'KeyZ', { ctrlKey: true, shiftKey: true });
+            assert.equal(first.color.getHex(), 0xc03030);
+            // roughness from its number box
+            const rough = fieldInput('Roughness');
+            const num = rough.parentElement!.querySelector<HTMLInputElement>('.modeler-number')!;
+            num.value = '0.2';
+            num.dispatchEvent(new Event('change'));
+            assert.ok(Math.abs(first.roughness - 0.2) < 1e-9, `roughness ${first.roughness}`);
+            // + adds a slot with a new material, which the section then shows
+            button('+').click();
+            await settle();
+            const slots = () => cube.material as MeshStandardMaterial[];
+            assert.ok(Array.isArray(cube.material) && slots().length === 2, 'two slots');
+            assert.equal(slots()[1].name, 'Material.001');
+            assert.equal(section().querySelector('.modeler-slot[aria-selected="true"]')!.getAttribute('data-slot'), '1');
+            fieldInput('Color').value = '#3060d0';
+            fieldInput('Color').dispatchEvent(new Event('input'));
+            // in edit mode: two faces get the second slot; Select picks them again
+            key('Tab');
+            await settle();
+            const edit = modeler.edit.edit!;
+            key('3', 'Digit3');
+            edit.selectOnly([0, 2]);
+            button('Assign').click();
+            await settle();
+            assert.deepEqual(cube.geometry.groups.map((g) => [g.start, g.count, g.materialIndex]), [[0, 24, 0], [24, 12, 1]]);
+            assert.ok(section().textContent!.includes('2 faces'), section().textContent!);
+            key('a', 'KeyA', { altKey: true });
+            button('Select').click();
+            assert.deepEqual([...edit.selectedFaces].sort(), [0, 2]);
+            undo(); // Select
+            undo(); // Alt+A
+            undo(); // the assign
+            await settle();
+            assert.ok(edit.faceMaterial.every((m) => m === 0), 'undo: all faces back on the first slot');
+            for (let k = 0; k < 3; k++) key('z', 'KeyZ', { ctrlKey: true, shiftKey: true });
+            assert.deepEqual([...edit.selectedFaces].sort(), [0, 2]);
+            key('Tab');
+            await settle();
+            // the export keeps both materials
+            const glb = await exportGlb(modeler.model.get()!);
+            const back = await new GLTFLoader().parseAsync(glb.buffer.slice(glb.byteOffset, glb.byteOffset + glb.byteLength) as ArrayBuffer, '');
+            const names = new Set<string>();
+            const colors = new Set<string>();
+            for (const m of meshes(back.scene)) for (const x of [m.material].flat() as MeshStandardMaterial[]) { names.add(x.name); colors.add(x.color.getHexString()); }
+            assert.deepEqual([...names].sort(), ['Material', 'Material.001']);
+            assert.equal(colors.size, 2);
+            // a texture from a file: sRGB for colour, linear for the rest
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = 4;
+            const png = await new Promise<Blob>((r) => canvas.toBlob((b) => r(b!), 'image/png'));
+            const tex = await loadTexture(new File([png], 'checker.png'), true);
+            assert.ok(tex.image && tex.colorSpace === 'srgb' && tex.name === 'checker.png', `the texture: ${tex.colorSpace} ${tex.name}`);
+            assert.equal((await loadTexture(new File([png], 'n.png'), false)).colorSpace, '');
+            // − takes the picked slot out; its faces go to the slot before; undo puts it back
+            button('−').click();
+            await settle();
+            assert.ok(!Array.isArray(cube.material) || (cube.material as unknown[]).length === 1, 'one slot');
+            assert.ok(modeler.edit.editMeshOf(cube).faceMaterial.every((m) => m === 0), 'the faces on the first slot');
+            undo();
+            await settle();
+            assert.equal(slots().length, 2);
+            assert.deepEqual([...modeler.edit.editMeshOf(cube).faceMaterial.entries()].filter(([, m]) => m === 1).map(([f]) => f), [0, 2]);
         } finally {
             done();
         }

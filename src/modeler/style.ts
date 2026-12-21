@@ -116,4 +116,30 @@ export const MODELER_CSS = /* css */ `
     background: none; color: inherit; font: inherit; cursor: pointer; opacity: 0.6;
 }
 .modeler-tab-close:hover { opacity: 1; background: color-mix(in srgb, var(--smoke-fg) 12%, transparent); }
+.modeler-slots { display: flex; flex-direction: column; gap: 1px; margin-bottom: 6px; }
+.modeler-slot { display: flex; align-items: center; gap: 6px; padding: 3px 6px; border-radius: var(--smoke-radius-sm); cursor: pointer; }
+.modeler-slot:hover { background: var(--smoke-bg-elevated); }
+.modeler-slot[aria-selected="true"] { background: color-mix(in srgb, var(--smoke-accent) 22%, transparent); }
+.modeler-slot:focus-visible { outline: 2px solid var(--smoke-accent); outline-offset: -2px; }
+.modeler-slot-name { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.modeler-slot-actions { display: flex; gap: 4px; margin-bottom: 6px; }
+.modeler-slot-actions .smoke-select { flex: 1 1 auto; min-width: 0; }
+.modeler-material-editor { display: flex; flex-direction: column; gap: 4px; padding-top: 6px; border-top: 1px solid var(--smoke-border); }
+.modeler-field { display: flex; align-items: center; gap: 8px; }
+.modeler-field > span:first-child { flex: none; width: 70px; color: var(--smoke-fg-muted); }
+.modeler-field > :last-child { flex: 1 1 auto; min-width: 0; }
+.modeler-field input[type="color"] { height: 22px; padding: 0; border: 1px solid var(--smoke-border); border-radius: var(--smoke-radius-sm); background: none; cursor: pointer; }
+.modeler-slider { display: flex; align-items: center; gap: 6px; }
+.modeler-slider input[type="range"] { flex: 1 1 auto; min-width: 0; accent-color: var(--smoke-accent); }
+.modeler-number, .modeler-text {
+    font: inherit; color: var(--smoke-fg); background: var(--smoke-bg-elevated);
+    border: 1px solid var(--smoke-border); border-radius: var(--smoke-radius-sm); padding: 2px 4px;
+}
+.modeler-number { width: 4.2em; flex: none; }
+.modeler-text { width: 100%; box-sizing: border-box; }
+.modeler-textures { display: flex; flex-direction: column; gap: 3px; margin-top: 4px; }
+.modeler-texture { display: flex; align-items: center; gap: 4px; }
+.modeler-texture-label { flex: none; width: 70px; color: var(--smoke-fg-muted); font-size: var(--smoke-font-size-sm); }
+.modeler-texture-name { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--smoke-font-size-sm); }
+.modeler-texture .modeler-button { height: 22px; padding: 0 6px; }
 `;

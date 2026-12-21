@@ -18,6 +18,7 @@ import { describeStats, emptyModel, materialsOf, modelStats, texturesOf, type Mo
 import { buildPrimitive, PRIMITIVE_NAMES, type PrimitiveKind } from './primitives';
 import { zip } from '../zip';
 import { ThumbnailRenderer } from './thumbnails';
+import { materialPanel } from './materials-panel';
 import { saveFiles } from './save';
 import { MODELER_CSS } from './style';
 import { EditMode, type EditModeState } from './edit-mode';
@@ -719,8 +720,35 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     /* ── objects: adding, transforming, duplicating, deleting ──── */
 
     /** the material new shapes get (one, shared, as Blender's default) */
-    let shapeMaterial: MeshStandardMaterial | null = null;
-    const newMaterial = () => (shapeMaterial ??= new MeshStandardMaterial({ name: 'Material', color: 0xa0a0a0, roughness: 0.5 }));
+    /** the material shapes added to a model share (each model its own, so changing it changes only that model's) */
+    const shapeMaterials = new WeakMap<ModelDoc, Material>();
+    const newMaterial = () => {
+        const doc = model.get();
+        if (!doc) return freshMaterial();
+        let m = shapeMaterials.get(doc);
+        if (!m) shapeMaterials.set(doc, (m = freshMaterial()));
+        return m;
+    };
+    /** a new material, with a name none of the model's has: Material, then Material.001 */
+    const freshMaterial = () => {
+        const taken = new Set(modelMaterials().map((m) => m.name));
+        let name = 'Material';
+        for (let i = 1; taken.has(name); i++) name = `Material.${String(i).padStart(3, '0')}`;
+        return new MeshStandardMaterial({ name, color: 0xa0a0a0, roughness: 0.5 });
+    };
+    const modelMaterials = () => {
+        const out = new Set<Material>();
+        model.get()?.root.traverse((o) => { if ((o as Mesh).isMesh) for (const m of materialsOf(o as Mesh)) out.add(m); });
+        return [...out];
+    };
+    const materials = materialPanel({
+        editMode,
+        materials: modelMaterials,
+        newMaterial: freshMaterial,
+        changed: (rebuild) => { if (rebuild) bump(); },
+        say,
+        fail,
+    });
     /** a name no object of the model has: Cube, then Cube.001, as Blender's */
     const uniqueName = (base: string) => {
         const taken = new Set(objects().map((o) => o.name));
@@ -1383,12 +1411,12 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
                 row('Scale', o.scale.toArray().map(fmt).join(', ')),
                 <p className="modeler-muted modeler-small">{describeStats(modelStats(o))}</p> as HTMLElement));
         }
-        if (isMesh(activeObject)) parts.push(modifierSection(activeObject));
+        if (isMesh(activeObject)) parts.push(materials.section(activeObject), modifierSection(activeObject));
         parts.push(section('Model', row('Name', doc.name), <p className="modeler-muted modeler-small">{describeStats(modelStats(doc.root, true))}</p> as HTMLElement));
 
         const mats = new Set<Material>();
         (activeObject ? sel : [doc.root]).forEach((s) => s.traverse((o) => { if ((o as Mesh).isMesh) for (const m of materialsOf(o as Mesh)) mats.add(m); }));
-        if (mats.size) parts.push(section(activeObject ? 'Materials (selected)' : 'Materials', ...[...mats].map(materialRow)));
+        if (mats.size && !isMesh(activeObject)) parts.push(section(activeObject ? 'Materials (selected)' : 'Materials', ...[...mats].map(materialRow)));
 
         if (doc.clips.length) {
             const playing = viewport.playing.get();

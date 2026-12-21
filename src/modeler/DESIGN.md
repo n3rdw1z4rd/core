@@ -257,6 +257,25 @@ How the edits work (`EditMesh` and `EditMode.modify`):
   sizes the modeler is for; a 24k-triangle mesh is a few MB a step.
 - **Skinned meshes** are edited in their rest pose: the vertices move in the mesh's own space.
 
+### Materials (milestone 4, part 1)
+
+`materials-panel.tsx` draws the properties' Material section and makes its changes.
+
+- **Slots** are three's: a mesh's `material` is one material, or an array of them, and the
+  geometry's groups say which triangles draw with which. The edit mesh keeps a slot per face
+  (`faceMaterial`); once a mesh has more than one slot it's written `grouped`, a group per slot.
+- **Undo:** adding and removing slots go through `EditMode.modifyMeshes`, so the faces and the
+  `material` array change in one step. Assign is an edit-mode `modify`, Select a selection
+  `change`. A property change is a `PropertyChange` command; changes with the same label to the
+  same material merge, so a slider's drag is one step.
+- **New materials** are `MeshStandardMaterial`s named as Blender names them (Material,
+  Material.001, …), unique in the model. Shapes added with Shift+A share one per model, as Blender's
+  default material.
+- **Textures** load with three's `TextureLoader`, or `TGALoader` for `.tga`, in sRGB for colour
+  maps and linear for the rest, repeating, and flipped as the model's other textures are (glTF's
+  aren't, FBX's are), so both kinds of model take them the right way up.
+- Materials that aren't PBR (Phong, Lambert, from FBX and OBJ) show what they have.
+
 ## Milestone 1 in detail
 
 ### The app
