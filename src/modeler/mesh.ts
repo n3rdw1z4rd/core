@@ -1,4 +1,4 @@
-import { BufferAttribute, BufferGeometry, Matrix3, Vector3, type Matrix4, type TypedArray } from 'three';
+import { BufferAttribute, BufferGeometry, Matrix3, Matrix4, Vector3, type TypedArray } from 'three';
 
 /**
  * How `EditMesh` holds one attribute of the geometry it came from: its name, how many numbers
@@ -447,10 +447,65 @@ export class EditMesh {
             }
             return out;
         };
-        for (let f = 0; f < other.faceCount; f++) this.addFace(other.faceLoops[f].map((l) => verts[other.loopVert[l]]), other.faceLoops[f].map(data), 0);
+        // a mirroring matrix turns the faces inside out: go round them the other way
+        const flip = !!matrix && matrix.determinant() < 0;
+        for (let f = 0; f < other.faceCount; f++) {
+            const loops = flip ? [...other.faceLoops[f]].reverse() : other.faceLoops[f];
+            this.addFace(loops.map((l) => verts[other.loopVert[l]]), loops.map(data), other.faceMaterial[f]);
+        }
         this.source = { vertices: [], triangleFace: [] };
         this.selectRegion(verts);
         return verts;
+    }
+
+    /**
+     * Mirrors the mesh across a plane through its origin (as applying Blender's Mirror
+     * modifier): adds a mirrored copy, and with `merge`, joins each vertex within `distance` of the
+     * plane with its copy, on the plane. Faces that lie in the plane aren't doubled. The selection
+     * is cleared. Needs no skin weights or shape keys, as {@link append}.
+     */
+    mirror(axis: 0 | 1 | 2, merge = true, distance = 0.001): void {
+        const half = this.clone();
+        const n = this.vertexCount;
+        const scale = [1, 1, 1];
+        scale[axis] = -1;
+        this.append(half, new Matrix4().makeScale(scale[0], scale[1], scale[2]));
+        this.clearSelection();
+        if (!merge) return;
+        const into = new Map<number, number>();
+        for (let v = 0; v < n; v++) {
+            if (Math.abs(this.positions[v * 3 + axis]) > distance) continue;
+            this.positions[v * 3 + axis] = 0;
+            into.set(n + v, v);
+        }
+        if (!into.size) return;
+        const to = (v: number) => into.get(v) ?? v;
+        const seen = new Set<string>();
+        const specs = this.faceSpecs().map((f) => ({ ...f, verts: f.verts.map(to) })).filter((f) => {
+            // a face in the plane comes back as itself, turned over: keep the first
+            const key = [...f.verts].sort((a, b) => a - b).join();
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+        });
+        const map = this.rebuild(specs);
+        // smooth corners at the seam: their normal lies along the plane, so the two halves meet
+        // smoothly (a flat face's corners keep its normal)
+        const normal = this.loopLayout.find((l) => l.name === 'normal' && l.itemSize === 3);
+        if (!normal) return;
+        const o = normal.offset;
+        for (const v of new Set(into.values())) {
+            const at = map.get(v);
+            if (at === undefined) continue;
+            for (const l of this.vertLoops(at)) {
+                const d = this.loopData[l];
+                const f = this.faceNormal(this.loopFace[l]);
+                if (Math.abs(d[o] * f[0] + d[o + 1] * f[1] + d[o + 2] * f[2] - 1) < 1e-5) continue;
+                d[o + axis] = 0;
+                const len = Math.hypot(d[o], d[o + 1], d[o + 2]);
+                if (len > 1e-9) for (let k = 0; k < 3; k++) d[o + k] /= len;
+            }
+        }
     }
 
     /** Becomes a copy of another edit mesh (for undo, and for edits that build a new one). */

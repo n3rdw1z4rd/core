@@ -31,6 +31,11 @@ export const MODELER_CSS = /* css */ `
 .modeler-button:hover:not(:disabled) { border-color: var(--smoke-accent); }
 .modeler-button:disabled { opacity: 0.4; cursor: default; }
 .modeler-button[aria-pressed="true"] { color: var(--smoke-accent); border-color: var(--smoke-accent); }
+.modeler-modifier { display: flex; flex-direction: column; gap: 6px; }
+.modeler-modifier-head { display: flex; align-items: center; justify-content: space-between; }
+.modeler-axes, .modeler-modifier-actions { display: flex; gap: 4px; }
+.modeler-axes .modeler-button { padding: 0 8px; }
+.modeler-check { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .modeler-left {
     top: 52px; left: 8px; bottom: 40px; width: var(--modeler-panel-w); z-index: 2;
     display: flex; flex-direction: column; overflow: hidden;

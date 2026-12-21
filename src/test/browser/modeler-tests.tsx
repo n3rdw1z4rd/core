@@ -1,6 +1,6 @@
 // The modeler in a real page: opening a Unity package and one of its prefabs, picking in the
 // outliner and the view, hiding, and exporting glTF (which needs a browser) that reads back.
-import type { Mesh, MeshStandardMaterial, Object3D } from 'three';
+import { Vector3, type Mesh, type MeshStandardMaterial, type Object3D } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { assert, type TestSuite } from '../assert';
 import { createModeler, exportGlb, exportGltf, exportObj } from '../../modeler';
@@ -15,8 +15,8 @@ const wait = async (until: () => boolean, ms = 4000) => {
         await frame();
     }
 };
-/** for reading a package and its FBX: CI's machines can take several seconds */
-const SLOW = 20_000;
+/** for reading a package and its FBX: CI's machines can take several seconds (each test has 10 s in all) */
+const SLOW = 8_000;
 const meshes = (o: Object3D) => { const out: Mesh[] = []; o.traverse((x) => { if ((x as Mesh).isMesh) out.push(x as Mesh); }); return out; };
 
 function mount() {
@@ -673,7 +673,102 @@ export const modelerBrowserTests: TestSuite = {
             done();
         }
     },
+    async 'modeler: a mirror modifier on half a sphere: shown whole, clipping keeps the seam on the plane, export has it whole, Apply makes it real; undo each'() {
+        const { modeler, host, done } = mount();
+        try {
+            const item = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('.smoke-menu-item')].find((x) => x.textContent?.startsWith(label));
+            const menu = (name: string, ...path: string[]) => {
+                [...host.querySelectorAll<HTMLButtonElement>('.smoke-menu-button')].find((b) => b.textContent?.startsWith(name))!.click();
+                for (const label of path) {
+                    assert.ok(item(label) && !item(label)!.disabled, `${name} → ${path.join(' → ')}`);
+                    item(label)!.click();
+                }
+                (document.activeElement as HTMLElement | null)?.blur();
+            };
+            const settle = async () => { await frame(); await frame(); };
+            menu('Add', 'UV sphere');
+            const sphere = modeler.model.get()!.root.getObjectByName('Sphere') as Mesh;
+            // half of it: the faces on -X go
+            key('Tab');
+            const edit = modeler.edit.edit!;
+            key('3', 'Digit3');
+            edit.selectOnly(range(edit.faceCount).filter((f) => edit.faceCenter(f)[0] < 0));
+            key('x');
+            assert.equal(edit.counts().boundaryEdges, 32);
+            key('Tab');
+            menu('Object', 'Mirror modifier', 'Add mirror');
+            await settle();
+            assert.ok(host.querySelector('.modeler-modifier'), 'the properties show the mirror');
+            // the mirrored half is picked as the sphere: click on -X, from the front
+            const v = modeler.viewport;
+            v.viewFrom('front');
+            v.frame(undefined, false);
+            v.step(0);
+            modeler.selection.set([]);
+            const rect = v.canvas.getBoundingClientRect();
+            const p = new Vector3(-0.6, 0, 0.6).project(v.view.camera);
+            assert.equal(v.pick((p.x + 1) / 2 * rect.width, (1 - p.y) / 2 * rect.height), sphere);
+            modeler.selection.set([sphere]);
+            await settle();
+            // clipping: a seam vertex moved along X stays on the plane
+            const clip = [...host.querySelectorAll<HTMLLabelElement>('.modeler-check')].find((l) => l.textContent === 'Clipping')!.querySelector('input')!;
+            clip.checked = true;
+            clip.dispatchEvent(new Event('change'));
+            key('Tab');
+            key('1', 'Digit1');
+            const seam = range(edit.vertexCount).find((i) => Math.abs(edit.position(i)[0]) < 1e-9 && Math.abs(edit.position(i)[1]) < 0.5)!;
+            assert.ok(seam !== undefined, 'a vertex on the seam');
+            const [, y0, z0] = edit.position(seam);
+            edit.selectOnly([seam]);
+            key('g');
+            for (const k of ['x', '5', 'Enter']) key(k, k === '5' ? 'Digit5' : k === 'Enter' ? 'Enter' : undefined);
+            assert.deepEqual(edit.position(seam), [0, y0, z0]);
+            key('z', 'KeyZ', { ctrlKey: true });
+            key('Tab');
+            // the export has it whole (with nothing selected: no "only the selected?" question)
+            modeler.selection.set([]);
+            const exported = await exportWithModifiers(modeler);
+            assert.equal(exported, 960);
+            assert.equal(modeler.edit.editMeshOf(sphere).counts().faces, 256); // still half until applied
+            // Apply: the edit mesh is the whole sphere, and the mirror is gone; undo brings both back
+            modeler.selection.set([sphere]);
+            menu('Object', 'Mirror modifier', 'Apply mirror');
+            const whole = modeler.edit.editMeshOf(sphere).counts();
+            assert.ok(whole.faces === 512 && whole.vertices === 482 && whole.boundaryEdges === 0, `whole: ${JSON.stringify(whole)}`);
+            await settle();
+            assert.equal(host.querySelector('.modeler-modifier'), null);
+            key('z', 'KeyZ', { ctrlKey: true });
+            await settle();
+            assert.equal(modeler.edit.editMeshOf(sphere).counts().faces, 256);
+            assert.ok(host.querySelector('.modeler-modifier'), 'the mirror is back');
+        } finally {
+            done();
+        }
+    },
 };
 
 const range = (n: number) => Array.from({ length: n }, (_, i) => i);
 
+/** exports the model as .glb (with its modifiers, as the File menu does) and counts its triangles */
+async function exportWithModifiers(modeler: ReturnType<typeof createModeler>): Promise<number> {
+    const saved = await captureSave(() => modeler.exportAs('glb'));
+    const back = await new GLTFLoader().parseAsync(saved.buffer as ArrayBuffer, '');
+    return meshes(back.scene).reduce((n, m) => n + m.geometry.index!.count / 3, 0);
+}
+
+/** runs `work`, catching the one file it saves (through the save dialog, stubbed) */
+async function captureSave(work: () => Promise<unknown>): Promise<Uint8Array> {
+    const g = globalThis as { showSaveFilePicker?: unknown };
+    const had = Object.prototype.hasOwnProperty.call(g, 'showSaveFilePicker');
+    const real = g.showSaveFilePicker;
+    let saved: Uint8Array | null = null;
+    g.showSaveFilePicker = async () => ({ createWritable: async () => ({ write: async (b: Uint8Array) => { saved = b; }, close: async () => {} }) });
+    try {
+        await work();
+    } finally {
+        if (had) g.showSaveFilePicker = real;
+        else delete g.showSaveFilePicker;
+    }
+    if (!saved) throw new Error('nothing was saved');
+    return saved;
+}

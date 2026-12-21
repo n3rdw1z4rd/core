@@ -52,6 +52,11 @@ export class EditMode {
     readonly status = new Signal('');
     /** bumped when a mesh's geometry is written (its counts may have changed) */
     readonly written = new Signal(0);
+    /**
+     * The axes (0 X, 1 Y, 2 Z) a mesh's mirror modifier clips on, if any: a vertex on the mirror
+     * plane stays on it as it moves, and none crosses it.
+     */
+    clipAxes: ((mesh: Mesh) => (0 | 1 | 2)[]) | null = null;
 
     private readonly cache = new WeakMap<BufferGeometry, EditMesh>();
 
@@ -169,9 +174,10 @@ export class EditMode {
     /**
      * Changes whole meshes, not in edit mode (Shade Smooth in object mode): `fn` edits each one's
      * edit mesh and returns whether it changed. Meshes sharing a geometry are changed once. One
-     * undo step for them all. Returns how many changed.
+     * undo step for them all, with `also` (done after the meshes change, undone before they go
+     * back). Returns how many changed.
      */
-    modifyMeshes(meshes: Mesh[], label: string, fn: (edit: EditMesh) => boolean): number {
+    modifyMeshes(meshes: Mesh[], label: string, fn: (edit: EditMesh) => boolean, also?: { apply(): void; revert(): void }): number {
         const steps: { mesh: Mesh; edit: EditMesh; before: EditMesh; after: EditMesh }[] = [];
         const done = new Set<BufferGeometry>();
         for (const mesh of meshes) {
@@ -188,8 +194,8 @@ export class EditMode {
         if (!steps.length) return 0;
         this.history.push({
             label,
-            apply: () => { for (const s of steps) { s.edit.copyFrom(s.after); this.write(s.mesh, s.edit); } },
-            revert: () => { for (const s of steps) { s.edit.copyFrom(s.before); this.write(s.mesh, s.edit); } },
+            apply: () => { for (const s of steps) { s.edit.copyFrom(s.after); this.write(s.mesh, s.edit); } also?.apply(); },
+            revert: () => { also?.revert(); for (const s of steps) { s.edit.copyFrom(s.before); this.write(s.mesh, s.edit); } },
         });
         return steps.length;
     }
@@ -216,9 +222,16 @@ export class EditMode {
         const tool = new PointTransform(kind, verts.map((i) => edit.position(i)), mesh.matrixWorld, v.view.camera, v.size.width, v.size.height, v.pointerAt, options.normal);
         const input: TransformInput = { axis: options.normal && !options.free ? 'normal' : null, plane: false, typed: '', snap: false };
         const label = options.label ?? (kind === 'move' ? 'Move' : kind === 'rotate' ? 'Rotate' : 'Scale');
+        const clip = this.clipAxes?.(mesh) ?? [];
         this.runModal(input, {
             update: (at) => {
                 const points = tool.apply(at, input);
+                for (const c of clip) {
+                    points.forEach((p, k) => {
+                        const from = tool.original[k][c];
+                        if (Math.abs(from) <= 1e-6 || Math.sign(p[c]) !== Math.sign(from)) p[c] = 0;
+                    });
+                }
                 verts.forEach((i, k) => { for (let c = 0; c < 3; c++) edit.positions[i * 3 + c] = points[k][c]; });
                 writePositions(mesh, edit, verts);
                 v.updateEditPositions(verts);
