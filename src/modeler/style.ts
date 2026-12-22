@@ -142,4 +142,13 @@ export const MODELER_CSS = /* css */ `
 .modeler-texture-label { flex: none; width: 70px; color: var(--smoke-fg-muted); font-size: var(--smoke-font-size-sm); }
 .modeler-texture-name { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--smoke-font-size-sm); }
 .modeler-texture .modeler-button { height: 22px; padding: 0 6px; }
+.modeler-uv {
+    position: absolute; top: 52px; bottom: 40px; z-index: 2; display: flex; flex-direction: column; overflow: hidden;
+    background: var(--modeler-glass); backdrop-filter: blur(8px);
+    border: 1px solid var(--smoke-border); border-radius: var(--smoke-radius-md);
+}
+.modeler-uv[hidden] { display: none; }
+.modeler-uv-head { display: flex; align-items: center; gap: 6px; }
+.modeler-uv-title { text-transform: none; letter-spacing: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.modeler-uv-canvas { flex: 1; min-height: 0; width: 100%; display: block; outline: none; touch-action: none; background: #121316; }
 `;

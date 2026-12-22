@@ -5,7 +5,7 @@ Core Modeler is a small model editor: one model at a time (a few meshes, their a
 **[Open Core Modeler](https://n3rdw1z4rd.github.io/core/modeler/)** in your browser: nothing to install.
 
 ::: info Still being built
-See the [design](https://github.com/n3rdw1z4rd/core/blob/main/src/modeler/DESIGN.md) for what's built. Import, view, export, editing meshes and editing materials work now; UVs, rigs and animations come in the milestones after it.
+See the [design](https://github.com/n3rdw1z4rd/core/blob/main/src/modeler/DESIGN.md) for what's built. Import, view, export, editing meshes and materials, and unwrapping UVs work now; editing UVs by hand, rigs and animations come next.
 :::
 
 ## Opening models
@@ -138,6 +138,26 @@ The Material section of the properties shows the selected mesh's material slots,
 - **A material per face:** in edit mode, Assign gives the selected faces the slot picked; Select and Deselect pick its faces. Each slot shows how many faces have it.
 
 Each change is one step of undo; dragging a slider is one step, not one per move. A material used by several meshes changes on all of them. Exports keep every slot: glTF and OBJ write a material each.
+
+## UVs
+
+In edit mode, the UV menu (or U) gives the selected faces UVs:
+
+| Tool | What it does |
+|---|---|
+| Unwrap | flattens the faces, cut open along seams and the selection's edge, keeping their angles (least squares conformal maps, as Blender's Conformal) |
+| Smart UV project | projects faces along the ways they face (66° apart at most); each set of faces that touch is an island |
+| Cube projection | projects each face along the side of a cube it faces most |
+| Project from view | the faces as the view sees them, fitted to the square |
+| Pack islands | fits the selected faces' islands into the square, each turned to take the least room, keeping their sizes to one another |
+
+All but Project from view pack the islands into the 0–1 square, with a small margin between them.
+
+**Seams:** select edges, then UV → Mark seam (or Clear seam). Seams are drawn red, and Unwrap cuts along them: a cube needs seams around its lid and down one side to open flat. A closed part with no seam can't be flattened, so Unwrap projects it as Smart UV project does, and the status bar says so. UV → Seams from islands marks seams where the selected faces' islands meet. Seams are kept with the mesh.
+
+**The UV view** (UV → Show the UV view, or the same in View; each UV tool opens it) shows the edited mesh's UVs beside the 3D view, over the base colour texture of the selected faces' material. The selected faces are orange, the others faint. The wheel zooms, a middle drag (or Shift and a drag) pans, and Home or Frame shows the whole square.
+
+Each tool is one step of undo, and exports have the UVs.
 
 ## Exporting
 

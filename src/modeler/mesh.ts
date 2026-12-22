@@ -58,6 +58,8 @@ export interface FaceSpec {
 }
 
 const VERTEX_ATTRIBUTES = new Set(['position', 'skinIndex', 'skinWeight']);
+/** where a geometry keeps its edit mesh's seams (pairs of its vertices) */
+const SEAMS = 'modelerSeams';
 
 /**
  * An editable mesh, made like Blender's BMesh: vertices, edges, faces, and a **loop** for each
@@ -132,6 +134,8 @@ export class EditMesh {
     readonly selectedVerts = new Set<number>();
     readonly selectedEdges = new Set<number>();
     readonly selectedFaces = new Set<number>();
+    /** the edges marked as UV seams: unwrapping cuts the mesh open along them */
+    readonly seams = new Set<number>();
 
     private readonly edgeIndex = new Map<string, number>();
 
@@ -269,6 +273,16 @@ export class EditMesh {
                 m.source.triangleFace.push(-1);
             } else m.source.triangleFace.push(m.addFace(verts, data, materialAt[t]));
         }
+        // the seams, kept as pairs of the geometry's vertices
+        const seams = m.userData[SEAMS];
+        delete m.userData[SEAMS];
+        if (Array.isArray(seams)) {
+            for (let i = 0; i + 1 < seams.length; i += 2) {
+                const [a, b] = [seams[i], seams[i + 1]];
+                const e = a < count && b < count ? m.findEdge(vertOf[a], vertOf[b]) : undefined;
+                if (e !== undefined) m.seams.add(e);
+            }
+        }
         return m;
     }
 
@@ -339,6 +353,7 @@ export class EditMesh {
         const vertices: number[][] = Array.from({ length: this.vertexCount }, () => []);
         out.forEach((c, i) => vertices[c.vert].push(i));
         this.source = { vertices, triangleFace };
+        if (this.seams.size) geometry.userData[SEAMS] = [...this.seams].flatMap((e) => this.edgeVerts[e].map((v) => vertices[v][0] ?? 0));
         geometry.setIndex(new BufferAttribute(out.length > 65535 ? new Uint32Array(indices) : new Uint16Array(indices), 1));
         geometry.computeBoundingBox();
         geometry.computeBoundingSphere();
@@ -536,6 +551,8 @@ export class EditMesh {
         this.userData = structuredClone(o.userData);
         this.source = { vertices: o.source.vertices.map((x) => [...x]), triangleFace: [...o.source.triangleFace] };
         this.setSelection(o.selection());
+        this.seams.clear();
+        for (const e of o.seams) this.seams.add(e);
         this.edgeIndex.clear();
         this.edgeVerts.forEach(([a, b], e) => this.edgeIndex.set(`${a},${b}`, e));
     }
@@ -590,7 +607,12 @@ export class EditMesh {
         }
         // the selection, as the mode has it
         const edges = [...this.selectedEdges].map((e) => this.edgeVerts[e]);
+        const seams = [...this.seams].map((e) => this.edgeVerts[e]);
         this.copyFrom(n);
+        for (const [a, b] of seams) {
+            const e = map.has(a) && map.has(b) ? this.findEdge(map.get(a)!, map.get(b)!) : undefined;
+            if (e !== undefined) this.seams.add(e);
+        }
         this.source = { vertices: [], triangleFace: [] };
         this.mode = n.mode;
         if (this.mode === 'face') {
@@ -1289,16 +1311,25 @@ export class EditMesh {
 
     /* ── normals ──────────────────────────────────────────────── */
 
+    /** Adds a corner attribute, 0 on every corner (degenerate triangles' too), and returns its layout. */
+    addLoopAttribute(name: string, itemSize: number): AttributeLayout {
+        const offset = this.loopLayout.reduce((n, l) => n + l.itemSize, 0);
+        const layout: AttributeLayout = { name, itemSize, normalized: false, array: 'Float32Array', offset };
+        this.loopLayout = [...this.loopLayout, layout];
+        const zeros = Array<number>(itemSize).fill(0);
+        for (const d of this.loopData) d.push(...zeros);
+        for (const d of this.degenerate) for (const c of d.data) c.push(...zeros);
+        return layout;
+    }
+
+    /** Where the loops' UVs are in their data, adding a `uv` attribute if there's none. */
+    ensureUVs(): number {
+        return (this.loopLayout.find((l) => l.name === 'uv' && l.itemSize === 2) ?? this.addLoopAttribute('uv', 2)).offset;
+    }
+
     /** Where the loops' normals are in their data, adding a `normal` attribute if there's none. */
     ensureNormals(): number {
-        let layout = this.loopLayout.find((l) => l.name === 'normal' && l.itemSize === 3);
-        if (!layout) {
-            const offset = this.loopLayout.reduce((n, l) => n + l.itemSize, 0);
-            layout = { name: 'normal', itemSize: 3, normalized: false, array: 'Float32Array', offset };
-            this.loopLayout = [...this.loopLayout, layout];
-            for (const d of this.loopData) d.push(0, 0, 0);
-        }
-        return layout.offset;
+        return (this.loopLayout.find((l) => l.name === 'normal' && l.itemSize === 3) ?? this.addLoopAttribute('normal', 3)).offset;
     }
 
     /**
