@@ -5,7 +5,7 @@ Core Modeler is a small model editor: one model at a time (a few meshes, their a
 **[Open Core Modeler](https://n3rdw1z4rd.github.io/core/modeler/)** in your browser: nothing to install.
 
 ::: info Still being built
-See the [design](https://github.com/n3rdw1z4rd/core/blob/main/src/modeler/DESIGN.md) for what's built. Import, view, export, editing meshes and materials, and unwrapping UVs work now; editing UVs by hand, rigs and animations come next.
+See the [design](https://github.com/n3rdw1z4rd/core/blob/main/src/modeler/DESIGN.md) for what's built. Import, view, export, editing meshes and materials, and UVs work now; rigs and animations come next.
 :::
 
 ## Opening models
@@ -155,9 +155,25 @@ All but Project from view pack the islands into the 0–1 square, with a small m
 
 **Seams:** select edges, then UV → Mark seam (or Clear seam). Seams are drawn red, and Unwrap cuts along them: a cube needs seams around its lid and down one side to open flat. A closed part with no seam can't be flattened, so Unwrap projects it as Smart UV project does, and the status bar says so. UV → Seams from islands marks seams where the selected faces' islands meet. Seams are kept with the mesh.
 
-**The UV view** (UV → Show the UV view, or the same in View; each UV tool opens it) shows the edited mesh's UVs beside the 3D view, over the base colour texture of the selected faces' material. The selected faces are orange, the others faint. The wheel zooms, a middle drag (or Shift and a drag) pans, and Home or Frame shows the whole square.
+**The UV view** (UV → Show the UV view, or the same in View; each UV tool opens it) shows the edited mesh's UVs beside the 3D view, over the base colour texture of the selected faces' material. The wheel zooms, a middle drag (or Alt and a drag, on a touchpad) pans, and Home or Frame shows the whole square.
 
-Each tool is one step of undo, and exports have the UVs.
+### Editing UVs
+
+The faces selected in the 3D view are the ones the UV view edits; the others are drawn faintly. Their corners are selected in the UV view, apart from the mesh's selection, and with the pointer over the view its keys are the UV view's:
+
+| To | Do |
+|---|---|
+| Select a corner (or a face) | click it; Shift + click adds or takes away |
+| Select in a box | drag; Shift adds, Ctrl takes away |
+| All, none, invert | A, Alt + A, Ctrl + I |
+| Select an island | L (the one under the pointer), Ctrl + L (those with something selected) |
+| Move, rotate, scale | G, R, S: X or Y keeps to an axis, a typed number is the amount (UV units, degrees, a factor), Ctrl snaps; a click or Enter applies, Esc or a right click cancels |
+| Pin, unpin | P, Alt + P |
+| Frame the square | Home |
+
+A corner selected picks the others at the same point, so islands stay joined as they move. Pinned corners are red: Unwrap keeps them where they are, fitting the island between them (with one pin, the island is moved to it), and doesn't pack their islands. The 3D view shows a change as it happens.
+
+Each change is one step of undo, a UV selection too, and exports have the UVs.
 
 ## Exporting
 

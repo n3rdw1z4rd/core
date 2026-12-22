@@ -299,7 +299,26 @@ degenerate triangles' too). `uv-view.ts` draws it.
   margin is of the square that comes out, so it packs twice.
 - **The UV view** is a 2D canvas. v goes up, or down for a texture that isn't flipped (glTF's), so
   the texture is the right way up. It draws again when the edit mesh, its selection or the undo
-  history changes. Selecting and moving UVs in it is part 3.
+  history changes.
+
+### Editing UVs (milestone 4, part 3)
+
+`uv-edit.ts` (`UVEditor`) selects and transforms UVs in the UV view.
+
+- **The UV selection** is a set of corners (loops) on the edit mesh, `uvSelected`, apart from the
+  mesh's selection, as Blender's UV editor has it with sync off. It's part of `MeshSelection`, so
+  `EditMode.change` makes each change an undo step. Only the faces selected in the 3D view are
+  edited. Picking a corner picks the others at the same point (same vertex, same UV), so islands
+  stay joined.
+- **Pins** are corners too, `uvPinned`. A rebuild keeps both sets, finding the corners again by
+  their vertex and UV. Unwrap with two pins or more on an island solves with all of them fixed
+  (and doesn't turn, scale or pack it); with one, the island is unwrapped as usual and moved to it.
+- **G, R, S** take the pointer over the window until a click, Enter, Escape or a right click (the
+  other keys wait, as with the 3D view's tools). While it runs, `EditMode.preview` writes the
+  geometry with no undo step, so the 3D view shows it; at the end, the corners go back and
+  `EditMode.modify` makes the change, one step.
+- **Keys** go to the UV view while the pointer is over it (as Blender sends keys to the area under
+  the pointer); the others (Tab, U, undo) go on to the modeler.
 
 ## Milestone 1 in detail
 

@@ -17,6 +17,8 @@ export interface UVResult {
     islands: number;
     /** islands that were closed (no seam or open edge to cut them along), projected instead */
     closed: number;
+    /** islands with pins, left where the pins hold them (not packed) */
+    pinned?: number;
 }
 
 /** A face's area (Newell's normal, halved). */
@@ -164,10 +166,13 @@ function averageNormal(edit: EditMesh, faces: number[]): V3 {
  * angles as well as it can, two points pinned. Solved by conjugate gradients on the normal
  * equations, from a flat projection.
  */
-function lscm(edit: EditMesh, faces: number[], cut: (e: number) => boolean): boolean {
+function lscm(edit: EditMesh, faces: number[], cut: (e: number) => boolean): 'pinned' | boolean {
     const { point, count, boundary } = islandPoints(edit, faces, cut);
-    if (!boundary) return false;
     const o = edit.ensureUVs();
+    // points pinned in the UV view stay where they are (two or more: the map is fitted to them)
+    const pinned = new Map<number, UV>();
+    for (const [l, i] of point) if (edit.uvPinned.has(l)) pinned.set(i, [edit.loopData[l][o], edit.loopData[l][o + 1]]);
+    if (!boundary && pinned.size < 2) return false;
     // start from a flat projection along the island's normal
     const [au, av] = axesAcross(averageNormal(edit, faces));
     const start = new Float64Array(count * 2);
@@ -189,12 +194,15 @@ function lscm(edit: EditMesh, faces: number[], cut: (e: number) => boolean): boo
     const [xl, xh, xs] = ext(0), [yl, yh, ys] = ext(1);
     let [p0, p1] = xs >= ys ? [xl, xh] : [yl, yh];
     if (p0 === p1) p1 = (p0 + 1) % count;
+    const fitted = pinned.size >= 2;
+    const pins = fitted ? new Set(pinned.keys()) : new Set([p0, p1]);
+    if (fitted) for (const [i, [u, v]] of pinned) { start[i * 2] = u; start[i * 2 + 1] = v; }
 
     // the rows: two per triangle (real and imaginary parts), over the free points' u and v
     const col = new Int32Array(count * 2).fill(-1);
     let free = 0;
     for (let i = 0; i < count; i++) {
-        if (i === p0 || i === p1) continue;
+        if (pins.has(i)) continue;
         col[i * 2] = free++;
         col[i * 2 + 1] = free++;
     }
@@ -279,6 +287,10 @@ function lscm(edit: EditMesh, faces: number[], cut: (e: number) => boolean): boo
     const uv = new Float64Array(start);
     for (let i = 0; i < count; i++) if (col[i * 2] >= 0) { uv[i * 2] = x[col[i * 2]]; uv[i * 2 + 1] = x[col[i * 2 + 1]]; }
     if (!uv.every(Number.isFinite)) return false;
+    if (fitted) {
+        for (const [l, i] of point) { edit.loopData[l][o] = uv[i * 2]; edit.loopData[l][o + 1] = uv[i * 2 + 1]; }
+        return 'pinned';
+    }
     // facing the right way (the map may come out mirrored), at the island's size
     let signed = 0, area3 = 0;
     for (const f of faces) {
@@ -292,11 +304,14 @@ function lscm(edit: EditMesh, faces: number[], cut: (e: number) => boolean): boo
     if (Math.abs(signed) < 1e-14) return false;
     const flip = signed < 0 ? -1 : 1;
     const scale = Math.sqrt(area3 / Math.abs(signed));
+    // one pin: the island is moved so that point stays where it was
+    const [pin] = pinned;
+    const [du, dv] = pin ? [pin[1][0] - uv[pin[0] * 2] * flip * scale, pin[1][1] - uv[pin[0] * 2 + 1] * scale] : [0, 0];
     for (const [l, i] of point) {
-        edit.loopData[l][o] = uv[i * 2] * flip * scale;
-        edit.loopData[l][o + 1] = uv[i * 2 + 1] * scale;
+        edit.loopData[l][o] = uv[i * 2] * flip * scale + du;
+        edit.loopData[l][o + 1] = uv[i * 2 + 1] * scale + dv;
     }
-    return true;
+    return pin ? 'pinned' : true;
 }
 
 /** The faces to work on: the selected ones, or a reason there are none. */
@@ -317,14 +332,18 @@ export function unwrap(edit: EditMesh, margin = 0.02): UVResult | string {
     const islands = faceIslands(edit, faces, (e) => !cut(e));
     let closed = 0;
     const packed: number[][] = [];
+    let pinned = 0;
     for (const island of islands) {
-        if (lscm(edit, island, cut)) { packed.push(island); continue; }
+        const done = lscm(edit, island, cut);
+        // islands with pins stay where the pins hold them
+        if (done === 'pinned') { pinned++; continue; }
+        if (done) { packed.push(island); continue; }
         closed++;
         const [dirs, best] = smartDirections(edit, island, 66);
         packed.push(...projectIslands(edit, island, dirs, best));
     }
     pack(edit, packed, margin);
-    return { faces: faces.length, islands: packed.length, closed };
+    return { faces: faces.length, islands: packed.length + pinned, closed, pinned };
 }
 
 /**

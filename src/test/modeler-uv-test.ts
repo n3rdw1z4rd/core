@@ -178,4 +178,50 @@ export const modelerUVTests: TestSuite = {
         assert.ok(uv && uv.itemSize === 2, 'a uv attribute');
         for (let i = 0; i < uv.count; i++) assert.ok(Number.isFinite(uv.getX(i)) && Number.isFinite(uv.getY(i)), `uv ${i} is a number`);
     },
+
+    'uv: pinned corners stay where they are when unwrapping (two or more: fitted to them; one: the island moved to it), and aren\'t packed'() {
+        const plane = all(buildPrimitive('plane'));
+        const o = plane.ensureUVs();
+        const [a, b, c, d] = plane.faceLoops[0];
+        // pin two opposite corners far apart: the square comes out fitted between them
+        plane.loopData[a][o] = 2; plane.loopData[a][o + 1] = 2;
+        plane.loopData[c][o] = 4; plane.loopData[c][o + 1] = 4;
+        plane.uvPinned.add(a).add(c);
+        const r = unwrap(plane);
+        assert.ok(typeof r !== 'string' && r.pinned === 1, JSON.stringify(r));
+        assert.deepEqual([plane.loopData[a][o], plane.loopData[a][o + 1], plane.loopData[c][o], plane.loopData[c][o + 1]], [2, 2, 4, 4]);
+        // the other two corners make the square (a conformal map between the pins)
+        const [p, q] = [b, d].map((l) => [plane.loopData[l][o], plane.loopData[l][o + 1]].map((x) => +x.toFixed(4)));
+        assert.deepEqual([p, q].map((x) => x.join(',')).sort(), ['2,4', '4,2']);
+        // one pin: the island is unwrapped as usual, then moved so the pin stays
+        plane.uvPinned.clear();
+        plane.uvPinned.add(b);
+        const before = [plane.loopData[b][o], plane.loopData[b][o + 1]];
+        unwrap(plane);
+        assert.deepEqual([plane.loopData[b][o], plane.loopData[b][o + 1]].map((x) => +x.toFixed(9)), before.map((x) => +x.toFixed(9)));
+    },
+
+    'uv: the UV selection and pins go with clones and undo snapshots, and through a rebuild by their vertex and UV'() {
+        const cube = all(buildPrimitive('cube'));
+        cubeProject(cube);
+        const top = range(6).find((f) => cube.faceCenter(f)[1] > 0.9)!;
+        const loops = cube.faceLoops[top];
+        for (const l of loops) cube.uvSelected.add(l);
+        cube.uvPinned.add(loops[0]);
+        const s = cube.selection();
+        assert.deepEqual(s.uv, loops);
+        const copy = cube.clone();
+        assert.equal(copy.uvPinned.size, 1);
+        copy.uvSelected.clear();
+        copy.setSelection(s);
+        assert.equal(copy.uvSelected.size, 4);
+        // deleting the bottom face rebuilds the mesh: the top's corners are found again
+        const o = cube.ensureUVs();
+        const uvOf = (m: typeof cube, set: Set<number>) => [...set].map((l) => `${m.position(m.loopVert[l]).join(',')}|${m.loopData[l][o]},${m.loopData[l][o + 1]}`).sort();
+        const [want, pinned] = [uvOf(cube, cube.uvSelected), uvOf(cube, cube.uvPinned)];
+        cube.selectOnly([range(6).find((f) => cube.faceCenter(f)[1] < -0.9)!]);
+        cube.deleteSelected('face');
+        assert.deepEqual(uvOf(cube, cube.uvSelected), want);
+        assert.deepEqual(uvOf(cube, cube.uvPinned), pinned);
+    },
 };

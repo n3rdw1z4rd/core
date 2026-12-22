@@ -1,5 +1,5 @@
-// The UV view: the edited mesh's UVs over its texture, in a pane beside the 3D view. It draws;
-// editing UVs in it comes later.
+// The UV view: the edited mesh's UVs over its texture, in a pane beside the 3D view. It draws,
+// and pans and zooms; `uv-edit.ts` selects and moves the UVs in it.
 import type { Texture } from 'three';
 import type { EditMesh } from './mesh';
 
@@ -45,8 +45,10 @@ function drawable(texture: Texture): CanvasImageSource | null {
 }
 
 /**
- * The UV view. Wheel zooms (about the pointer), a middle drag pans, Home (or the Frame button)
- * shows the whole square. All faces' UVs are drawn faintly, the selected ones over them.
+ * The UV view. Wheel zooms (about the pointer), a middle drag (or Alt and a drag) pans, Home (or
+ * the Frame button) shows the whole square. All faces' UVs are drawn faintly; the faces selected
+ * in the 3D view are the ones to edit, with their corners as points: selected ones orange,
+ * pinned ones red.
  *
  * @category Modeler
  */
@@ -60,6 +62,14 @@ export class UVView {
     private zoom = 0.9;
     private queued = false;
     private readonly resize: ResizeObserver;
+    /** whether the pointer is over the view (keys then go to it, as in Blender) */
+    hovered = false;
+    /** where the pointer is, in CSS px on the canvas */
+    pointer = { x: 0, y: 0 };
+    /** a box being dragged, to draw (CSS px on the canvas) */
+    box: { x0: number; y0: number; x1: number; y1: number } | null = null;
+    /** a left button press (not with Alt), for selecting: given the point on the canvas */
+    onLeft: ((e: PointerEvent, x: number, y: number) => void) | null = null;
 
     constructor(onClose: () => void) {
         this.canvas = document.createElement('canvas');
@@ -87,6 +97,10 @@ export class UVView {
         this.element.append(head, this.canvas);
         this.canvas.addEventListener('wheel', this.onWheel, { passive: false });
         this.canvas.addEventListener('pointerdown', this.onPointerDown);
+        this.canvas.addEventListener('pointermove', (e) => { this.pointer = this.local(e); });
+        this.canvas.addEventListener('pointerenter', (e) => { this.hovered = true; this.pointer = this.local(e); });
+        this.canvas.addEventListener('pointerleave', () => { this.hovered = false; });
+        this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
         this.canvas.addEventListener('keydown', (e) => { if (e.key === 'Home') { e.preventDefault(); e.stopPropagation(); this.frame(); } });
         this.resize = new ResizeObserver(() => this.draw());
         this.resize.observe(this.canvas);
@@ -124,6 +138,24 @@ export class UVView {
     toScreen(u: number, v: number): [number, number] {
         const { size, x0, y0, up } = this.view();
         return [x0 + u * size, y0 + (up ? 1 - v : v) * size];
+    }
+
+    /** The UV point at a place on the canvas (CSS px). */
+    toUV(x: number, y: number): [number, number] {
+        const { size, x0, y0, up } = this.view();
+        const v = (y - y0) / size;
+        return [(x - x0) / size, up ? 1 - v : v];
+    }
+
+    /** a pointer event's place on the canvas, in CSS px */
+    local(e: { clientX: number; clientY: number }): { x: number; y: number } {
+        const r = this.canvas.getBoundingClientRect();
+        return { x: e.clientX - r.left, y: e.clientY - r.top };
+    }
+
+    /** What the view shows. */
+    get shown(): UVViewSource | null {
+        return this.source;
     }
 
     drawNow(): void {
@@ -188,18 +220,63 @@ export class UVView {
             for (let i = 1; i < loops.length; i++) { const [px, py] = at(loops[i]); g.lineTo(px, py); }
             g.closePath();
         };
-        // every face faintly, then the selected faces filled, with their edges
-        g.strokeStyle = 'rgba(210,215,225,0.35)';
+        // the faces not selected in the 3D view faintly
+        g.strokeStyle = 'rgba(210,215,225,0.22)';
         g.beginPath();
         for (let f = 0; f < edit.faceCount; f++) if (!edit.selectedFaces.has(f)) path(f);
         g.stroke();
         if (edit.selectedFaces.size) {
+            // the faces to edit: filled, orange where all their corners are selected
+            const picked = edit.uvSelected;
+            g.beginPath();
+            for (const f of edit.selectedFaces) if (!edit.faceLoops[f].every((l) => picked.has(l))) path(f);
+            g.fillStyle = 'rgba(255,255,255,0.07)';
+            g.fill();
+            g.beginPath();
+            for (const f of edit.selectedFaces) if (edit.faceLoops[f].every((l) => picked.has(l))) path(f);
+            g.fillStyle = 'rgba(255,160,64,0.22)';
+            g.fill();
             g.beginPath();
             for (const f of edit.selectedFaces) path(f);
-            g.fillStyle = 'rgba(255,160,64,0.18)';
-            g.fill();
-            g.strokeStyle = 'rgba(255,170,80,0.95)';
+            g.strokeStyle = 'rgba(225,230,240,0.85)';
             g.stroke();
+            // edges with both ends selected
+            g.beginPath();
+            for (const f of edit.selectedFaces) {
+                const loops = edit.faceLoops[f];
+                loops.forEach((l, i) => {
+                    const n = loops[(i + 1) % loops.length];
+                    if (!picked.has(l) || !picked.has(n)) return;
+                    const [ax, ay] = at(l), [bx, by] = at(n);
+                    g.moveTo(ax, ay); g.lineTo(bx, by);
+                });
+            }
+            g.strokeStyle = 'rgba(255,170,80,1)';
+            g.lineWidth = 1.5;
+            g.stroke();
+            g.lineWidth = 1;
+            // the corners: unselected dark, selected orange, pinned red
+            const dot = (l: number, r: number) => { const [x, y] = at(l); g.rect(x - r, y - r, r * 2, r * 2); };
+            for (const [style, test, r] of [
+                ['#101114', (l: number) => !picked.has(l) && !edit.uvPinned.has(l), 2],
+                ['#ffa040', (l: number) => picked.has(l) && !edit.uvPinned.has(l), 2.5],
+                ['#e03a2a', (l: number) => edit.uvPinned.has(l), 3],
+            ] as const) {
+                g.beginPath();
+                for (const f of edit.selectedFaces) for (const l of edit.faceLoops[f]) if (test(l)) dot(l, r);
+                g.fillStyle = style;
+                g.fill();
+            }
+        }
+        if (this.box) {
+            const b = this.box;
+            g.setLineDash([4, 3]);
+            g.strokeStyle = 'rgba(255,255,255,0.8)';
+            g.fillStyle = 'rgba(255,255,255,0.06)';
+            const [x, y, bw, bh] = [Math.min(b.x0, b.x1), Math.min(b.y0, b.y1), Math.abs(b.x1 - b.x0), Math.abs(b.y1 - b.y0)];
+            g.fillRect(x, y, bw, bh);
+            g.strokeRect(x + 0.5, y + 0.5, bw, bh);
+            g.setLineDash([]);
         }
     }
 
@@ -217,10 +294,16 @@ export class UVView {
     };
 
     private readonly onPointerDown = (e: PointerEvent) => {
-        // a middle drag (or Shift and a left one) pans
-        if (e.button !== 1 && !(e.button === 0 && e.shiftKey)) return;
+        this.canvas.focus({ preventScroll: true });
+        // a middle drag (or Alt and a left one, for a touchpad) pans; a left press selects
+        if (e.button === 0 && !e.altKey) {
+            const at = this.local(e);
+            this.onLeft?.(e, at.x, at.y);
+            return;
+        }
+        if (e.button !== 1 && !(e.button === 0 && e.altKey)) return;
         e.preventDefault();
-        this.canvas.setPointerCapture(e.pointerId);
+        try { this.canvas.setPointerCapture(e.pointerId); } catch { /* a pointer that is already gone */ }
         let [lx, ly] = [e.clientX, e.clientY];
         const move = (m: PointerEvent) => {
             this.pan = [this.pan[0] + m.clientX - lx, this.pan[1] + m.clientY - ly];

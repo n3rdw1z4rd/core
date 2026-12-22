@@ -38,6 +38,7 @@ import { deferredLibraryStore, indexedDbLibraryStore, memoryLibraryStore, Modele
 import { librarySheet } from './library-sheet';
 import { cubeProject, markSeams, packIslands, projectFromView, seamsFromIslands, smartProject, unwrap, type UVResult } from './uv';
 import { UVView } from './uv-view';
+import { UVEditor } from './uv-edit';
 
 /** Options for {@link createModeler}. @category Modeler */
 export interface ModelerOptions {
@@ -89,7 +90,7 @@ export interface Modeler {
     /** edit mode: the mesh edited, its selection, and the undo history */
     readonly edit: EditMode;
     /** the UV view, and whether it shows (View → UV view) */
-    readonly uv: { readonly view: UVView; readonly shown: Signal<boolean> };
+    readonly uv: { readonly view: UVView; readonly shown: Signal<boolean>; readonly editor: UVEditor };
     /** Opens files: model files (with the files they use); Unity packages go to the Asset Library. */
     openFiles(files: (File | ModelerFile)[], mode?: OpenMode): Promise<void>;
     /** the Asset Library: Unity packages and model files imported into it, kept between visits */
@@ -1050,6 +1051,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     const showUV = new Signal(false);
     const uvView = new UVView(() => showUV.set(false));
     uvView.element.hidden = true;
+    const uvEditor = new UVEditor(uvView, { editMode, say });
     /** the base colour texture of the material the selected faces (or the first) draw with */
     const uvTexture = (mesh: Mesh, edit: EditMesh) => {
         const slots = [mesh.material].flat() as Material[];
@@ -1106,6 +1108,12 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             { label: 'Mark seam', title: 'Unwrap cuts the mesh open along the selected edges', onSelect: guard(() => seams(true)), disabled: off },
             { label: 'Clear seam', onSelect: guard(() => seams(false)), disabled: off },
             { label: 'Seams from islands', title: 'Marks seams where the selected faces\' UV islands meet', onSelect: guard(() => seams('islands')), disabled: off },
+            'separator',
+            { note: 'In the UV view: click, Shift+click or drag to select; G R S move, rotate, scale' },
+            { label: 'Select all UVs', shortcut: 'A', onSelect: () => uvEditor.selectAll(), disabled: off || !showUV.get() },
+            { label: 'Select linked UVs', shortcut: 'Ctrl+L', title: 'The whole islands of what is selected (L: the island under the pointer)', onSelect: () => uvEditor.selectLinked(), disabled: off || !showUV.get() },
+            { label: 'Pin', shortcut: 'P', title: 'Unwrap keeps pinned UVs where they are', onSelect: () => uvEditor.pin(true), disabled: off || !showUV.get() },
+            { label: 'Unpin', shortcut: 'Alt+P', onSelect: () => uvEditor.pin(false), disabled: off || !showUV.get() },
             'separator',
             { label: showUV.get() ? 'Hide the UV view' : 'Show the UV view', title: 'The edited mesh\'s UVs over its texture, beside the 3D view', onSelect: () => showUV.set(!showUV.get()) },
         ];
@@ -1659,7 +1667,9 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     // Blender's keys, where they mean something here
     const cycle: Shading[] = ['material', 'solid', 'wireframe'];
     const onKey = (e: KeyboardEvent) => {
-        if (isTyping(e.target) || document.querySelector('.smoke-sheet-backdrop, dialog[open]') || viewport.flying || viewport.modalActive) return;
+        if (isTyping(e.target) || document.querySelector('.smoke-sheet-backdrop, dialog[open]') || viewport.flying || viewport.modalActive || uvEditor.busy) return;
+        // with the pointer over the UV view, its keys go to it
+        if (uvEditor.handleKey(e)) return;
         const run = (fn: () => unknown) => { e.preventDefault(); guard(fn)(); };
         // letters by the key pressed, not what it types: on a Mac, Alt+A types å
         const k = /^Key[A-Z]$/.test(e.code) ? e.code.slice(3).toLowerCase() : e.key.toLowerCase();
@@ -1748,7 +1758,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         selection,
         package: pkg,
         edit: editMode,
-        uv: { view: uvView, shown: showUV },
+        uv: { view: uvView, shown: showUV, editor: uvEditor },
         openFiles,
         assets,
         importAssets,
