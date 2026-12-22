@@ -1037,6 +1037,100 @@ export const modelerBrowserTests: TestSuite = {
             done();
         }
     },
+    async 'modeler: U opens the UV menu in edit mode; seams mark and clear (undo each); Unwrap gives the mesh UVs and shows them in the UV view'() {
+        const { modeler, host, done } = mount();
+        try {
+            const settle = async () => { await frame(); await frame(); };
+            const item = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('.smoke-menu-item')].find((x) => x.textContent?.startsWith(label));
+            const undo = () => key('z', 'KeyZ', { ctrlKey: true });
+            const status = () => host.querySelector('.modeler-status-message')!.textContent!;
+            key('A', 'KeyA', { shiftKey: true });
+            await frame();
+            item('Cube')!.click();
+            (document.activeElement as HTMLElement | null)?.blur();
+            const cube = modeler.model.get()!.root.getObjectByName('Cube') as Mesh;
+            const uv = modeler.uv;
+            assert.equal(uv.shown.get(), false);
+            key('Tab');
+            const edit = modeler.edit.edit!;
+            // seams: the top's four edges and one upright edge cut a lid that opens
+            key('2', 'Digit2');
+            const at = (v: number) => edit.position(v).map(Math.round);
+            const cut = range(edit.edgeCount).filter((e) => {
+                const [a, b] = edit.edgeVerts[e].map(at);
+                return (a[1] === 1 && b[1] === 1) || (a[1] !== b[1] && a[0] === 1 && a[2] === 1);
+            });
+            assert.equal(cut.length, 5);
+            edit.selectOnly(cut);
+            key('u');
+            await frame();
+            assert.ok(item('Mark seam'), 'U opens the UV menu');
+            item('Mark seam')!.click();
+            (document.activeElement as HTMLElement | null)?.blur();
+            assert.equal(edit.seams.size, 5);
+            assert.ok(status().startsWith('Mark seam: 5 edges'), status());
+            undo();
+            assert.equal(edit.seams.size, 0);
+            key('z', 'KeyZ', { ctrlKey: true, shiftKey: true });
+            assert.equal(edit.seams.size, 5);
+            // Unwrap all the faces: two islands (the lid and the rest), UVs in the geometry, the UV view shown
+            key('3', 'Digit3');
+            key('a');
+            const shapeUVs = [...cube.geometry.getAttribute('uv').array]; // shapes come with UVs
+            key('u');
+            await frame();
+            item('Unwrap')!.click();
+            (document.activeElement as HTMLElement | null)?.blur();
+            assert.ok(status().startsWith('Unwrap: 6 faces, 2 islands'), status());
+            assert.ok(cube.geometry.getAttribute('uv'), 'the geometry has UVs');
+            assert.equal(uv.shown.get(), true);
+            await settle();
+            const pane = host.querySelector<HTMLElement>('.modeler-uv')!;
+            assert.ok(!pane.hidden && pane.getBoundingClientRect().width > 100, 'the UV view is on screen');
+            assert.ok(pane.textContent!.includes('UV · Cube'), pane.textContent!);
+            assert.ok(modeler.viewport.insets.l >= pane.getBoundingClientRect().right - host.getBoundingClientRect().left, 'the 3D view moves over for it');
+            // it draws the islands: some of the square's pixels are the selection's orange
+            uv.view.drawNow();
+            const c = uv.view.canvas;
+            const [x, y] = uv.view.toScreen(0, 0);
+            const [x1, y1] = uv.view.toScreen(1, 1);
+            const px = c.getContext('2d')!.getImageData(Math.min(x, x1) * devicePixelRatio, Math.min(y, y1) * devicePixelRatio, Math.abs(x1 - x) * devicePixelRatio, Math.abs(y1 - y) * devicePixelRatio).data;
+            let orange = 0;
+            for (let i = 0; i < px.length; i += 4) if (px[i] > 200 && px[i + 1] > 120 && px[i + 1] < 200 && px[i + 2] < 140) orange++;
+            assert.ok(orange > 100, `the islands are drawn (${orange} orange pixels)`);
+            // one undo step: the shape's own UVs come back
+            const unwrapped = [...cube.geometry.getAttribute('uv').array];
+            assert.notDeepEqual(unwrapped, shapeUVs);
+            undo();
+            assert.deepEqual([...cube.geometry.getAttribute('uv').array], shapeUVs);
+            key('z', 'KeyZ', { ctrlKey: true, shiftKey: true });
+            assert.deepEqual([...cube.geometry.getAttribute('uv').array], unwrapped);
+            // the seams stay with the mesh: out of edit mode and back
+            (document.activeElement as HTMLElement | null)?.blur();
+            key('Tab');
+            assert.ok(modeler.edit.edit === null, `out of edit mode (focus: ${document.activeElement?.className})`);
+            key('Tab');
+            assert.ok(modeler.edit.edit, `back in edit mode (selection: ${modeler.selection.get().map((o) => o.name)})`);
+            assert.equal(modeler.edit.edit!.seams.size, 5);
+            // × closes the view
+            [...pane.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === '×')!.click();
+            assert.equal(uv.shown.get(), false);
+            await settle();
+            assert.ok(pane.hidden, 'closed');
+            // a closed mesh with no seams is projected, and the status says why
+            const e2 = modeler.edit.edit!;
+            e2.seams.clear();
+            key('3', 'Digit3');
+            key('a');
+            key('u');
+            await frame();
+            item('Unwrap')!.click();
+            (document.activeElement as HTMLElement | null)?.blur();
+            assert.ok(status().includes('mark seams to unwrap it'), status());
+        } finally {
+            done();
+        }
+    },
     async 'modeler: a mirror modifier on half a sphere: shown whole, clipping keeps the seam on the plane, export has it whole, Apply makes it real; undo each'() {
         const { modeler, host, done } = mount();
         try {

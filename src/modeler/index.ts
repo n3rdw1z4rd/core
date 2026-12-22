@@ -29,3 +29,5 @@ export { buildPrimitive, PRIMITIVE_NAMES, type PrimitiveKind, type PrimitiveOpti
 export * from './asset-library';
 export * from './library-search';
 export * from './thumbnails';
+export * from './uv';
+export * from './uv-view';

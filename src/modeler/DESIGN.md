@@ -276,6 +276,31 @@ How the edits work (`EditMesh` and `EditMode.modify`):
   aren't, FBX's are), so both kinds of model take them the right way up.
 - Materials that aren't PBR (Phong, Lambert, from FBX and OBJ) show what they have.
 
+### UVs (milestone 4, part 2)
+
+`uv.ts` works on the edit mesh's `uv` corner attribute (`ensureUVs` adds it, 0 on every corner,
+degenerate triangles' too). `uv-view.ts` draws it.
+
+- **Seams** are a set of edges on the edit mesh. They go through clones (undo), rebuilds (kept by
+  their vertices) and the geometry: `toGeometry` writes them in `userData.modelerSeams`, as pairs
+  of the geometry's vertices, and `fromGeometry` reads them back, so leaving edit mode keeps them.
+- **Islands:** faces joined across edges that aren't seams. Inside an island, corners are joined
+  into points across edges that don't cut it, so a seam that goes only part way (a dart) opens
+  the island along it.
+- **Unwrap** is least squares conformal maps (Lévy et al. 2002): two rows per triangle, two points
+  pinned (the furthest apart), solved by conjugate gradients on the normal equations with a Jacobi
+  preconditioner, starting from a flat projection. The result is turned the right way (it can
+  come out mirrored) and scaled to the island's area, so islands keep their sizes to one another.
+  An island with no open edge or seam is projected as Smart UV project does.
+- **Smart UV project:** directions from the largest faces' normals, each 66° from the others,
+  then averaged over the faces nearest each, twice. **Cube projection** uses the six axes.
+- **Packing:** each island turned to its smallest box (from its hull's edges), lying wide, then
+  put in rows, tallest first, at the width (of a few tried) that leaves the smallest square. The
+  margin is of the square that comes out, so it packs twice.
+- **The UV view** is a 2D canvas. v goes up, or down for a texture that isn't flipped (glTF's), so
+  the texture is the right way up. It draws again when the edit mesh, its selection or the undo
+  history changes. Selecting and moving UVs in it is part 3.
+
 ## Milestone 1 in detail
 
 ### The app

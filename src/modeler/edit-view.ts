@@ -8,6 +8,8 @@ import type { EditMesh, SelectMode } from './mesh';
 const SELECTED = new Color(0xffa040);
 const VERTEX = new Color(0x101114);
 const EDGE = new Color(0x101114);
+/** a UV seam, as Blender draws it */
+const SEAM = new Color(0xe03a2a);
 
 /** A screen rectangle, CSS px on the canvas. @category Modeler */
 export interface ScreenRect {
@@ -132,7 +134,7 @@ export class EditView {
 
         const lc = this.lines.geometry.getAttribute('color') as Float32BufferAttribute;
         for (let e = 0; e < edit.edgeCount; e++) {
-            const c = edit.selectedEdges.has(e) ? SELECTED : EDGE;
+            const c = edit.selectedEdges.has(e) ? SELECTED : edit.seams.has(e) ? SEAM : EDGE;
             c.toArray(lc.array, e * 6);
             c.toArray(lc.array, e * 6 + 3);
         }

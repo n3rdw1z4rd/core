@@ -36,6 +36,8 @@ interface MirrorSettings {
 import { ModelViewport, type ModelViewState, type Shading, type ViewSide } from './viewport';
 import { deferredLibraryStore, indexedDbLibraryStore, memoryLibraryStore, ModelerAssetLibrary, sha256, type LibraryAsset, type LibraryStore } from './asset-library';
 import { librarySheet } from './library-sheet';
+import { cubeProject, markSeams, packIslands, projectFromView, seamsFromIslands, smartProject, unwrap, type UVResult } from './uv';
+import { UVView } from './uv-view';
 
 /** Options for {@link createModeler}. @category Modeler */
 export interface ModelerOptions {
@@ -86,6 +88,8 @@ export interface Modeler {
     readonly package: Signal<OpenedPackage | null>;
     /** edit mode: the mesh edited, its selection, and the undo history */
     readonly edit: EditMode;
+    /** the UV view, and whether it shows (View → UV view) */
+    readonly uv: { readonly view: UVView; readonly shown: Signal<boolean> };
     /** Opens files: model files (with the files they use); Unity packages go to the Asset Library. */
     openFiles(files: (File | ModelerFile)[], mode?: OpenMode): Promise<void>;
     /** the Asset Library: Unity packages and model files imported into it, kept between visits */
@@ -1041,6 +1045,72 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         'separator',
         { label: 'About…', onSelect: guard(() => alertBox('Core Modeler', `A small model editor, from @n3rdw1z4rd/core.${options.version ? `\n\n${options.version}` : ''}`)) },
     ];
+    /* ── UVs ───────────────────────────────────────────────────── */
+
+    const showUV = new Signal(false);
+    const uvView = new UVView(() => showUV.set(false));
+    uvView.element.hidden = true;
+    /** the base colour texture of the material the selected faces (or the first) draw with */
+    const uvTexture = (mesh: Mesh, edit: EditMesh) => {
+        const slots = [mesh.material].flat() as Material[];
+        const first = edit.selectedFaces.values().next().value;
+        const slot = first !== undefined ? Math.max(0, edit.faceMaterial[first]) : 0;
+        return (slots[slot] as MeshStandardMaterial | undefined)?.map ?? slots.map((m) => (m as MeshStandardMaterial).map).find((t) => t) ?? null;
+    };
+    const drawUV = () => {
+        if (!showUV.get()) return;
+        const mesh = editing();
+        const edit = editMode.edit;
+        uvView.show(mesh && edit ? { edit, name: mesh.name, texture: uvTexture(mesh, edit) } : null);
+    };
+    const uvSay = (label: string, r: UVResult) => {
+        const closed = r.closed ? `; ${plural(r.closed, 'island')} had nothing to cut ${r.closed > 1 ? 'them' : 'it'} open along, so ${r.closed > 1 ? 'they were' : 'it was'} projected: mark seams to unwrap ${r.closed > 1 ? 'them' : 'it'}` : '';
+        say(`${label}: ${plural(r.faces, 'face')}, ${plural(r.islands, 'island')}${closed}`, r.closed ? 8000 : 4000);
+    };
+    /** runs a UV tool on the edit mesh, one undo step; shows the UV view, which is where to see it */
+    const uvTool = (label: string, fn: (e: EditMesh) => UVResult | string) => {
+        if (!editing()) return say(`${label}: Tab into a mesh first`);
+        let result: UVResult | string = '';
+        editMode.modify(label, (e) => { result = fn(e); return typeof result !== 'string'; });
+        if (typeof result === 'string') return say(result);
+        uvSay(label, result);
+        showUV.set(true);
+    };
+    const fromView = (e: EditMesh) => {
+        const mesh = editing()!;
+        const camera = viewport.view.camera as { aspect?: number; left?: number; right?: number; top?: number; bottom?: number } & typeof viewport.view.camera;
+        camera.updateMatrixWorld();
+        mesh.updateMatrixWorld();
+        const toClip = new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(mesh.matrixWorld);
+        const aspect = camera.aspect ?? ((camera.right! - camera.left!) / (camera.top! - camera.bottom!) || 1);
+        return projectFromView(e, toClip, aspect);
+    };
+    const seams = (on: boolean | 'islands') => {
+        if (!editing()) return;
+        let n = 0;
+        const label = on === 'islands' ? 'Seams from islands' : on ? 'Mark seam' : 'Clear seam';
+        editMode.modify(label, (e) => { n = on === 'islands' ? seamsFromIslands(e) : markSeams(e, on); return n > 0; });
+        if (n) return say(`${label}: ${plural(n, 'edge')}`);
+        say(on === 'islands' ? 'Seams from islands: select faces whose UV islands meet' : editMode.edit?.selectedEdges.size ? `${label}: those edges ${on ? 'are seams already' : 'aren\'t seams'}` : `${label}: select edges first`);
+    };
+    const uvMenu = (): MenuEntry[] => {
+        const off = !editing();
+        return [
+            { label: 'Unwrap', title: 'Flattens the selected faces, cut along seams, keeping their angles', onSelect: guard(() => uvTool('Unwrap', (e) => unwrap(e))), disabled: off },
+            { label: 'Smart UV project', title: 'Projects faces along the ways they face, each set that touches an island', onSelect: guard(() => uvTool('Smart UV project', (e) => smartProject(e))), disabled: off },
+            { label: 'Cube projection', title: 'Projects each face along the side of a cube it faces most', onSelect: guard(() => uvTool('Cube projection', (e) => cubeProject(e))), disabled: off },
+            { label: 'Project from view', title: 'The faces as the view sees them, fitted to the square', onSelect: guard(() => uvTool('Project from view', fromView)), disabled: off },
+            'separator',
+            { label: 'Pack islands', title: 'Fits the selected faces\' islands into the square, turned to take least room', onSelect: guard(() => uvTool('Pack islands', (e) => packIslands(e))), disabled: off },
+            'separator',
+            { label: 'Mark seam', title: 'Unwrap cuts the mesh open along the selected edges', onSelect: guard(() => seams(true)), disabled: off },
+            { label: 'Clear seam', onSelect: guard(() => seams(false)), disabled: off },
+            { label: 'Seams from islands', title: 'Marks seams where the selected faces\' UV islands meet', onSelect: guard(() => seams('islands')), disabled: off },
+            'separator',
+            { label: showUV.get() ? 'Hide the UV view' : 'Show the UV view', title: 'The edited mesh\'s UVs over its texture, beside the 3D view', onSelect: () => showUV.set(!showUV.get()) },
+        ];
+    };
+
     const meshMenu = (): MenuEntry[] => {
         const off = !editing();
         return [
@@ -1119,6 +1189,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         'separator',
         { label: viewport.showGrid.get() ? 'Hide the grid' : 'Show the grid', onSelect: () => viewport.showGrid.set(!viewport.showGrid.get()) },
         { label: viewport.showNormals.get() ? 'Hide face normals' : 'Show face normals', title: 'In edit mode: a line from each face, the way it faces', onSelect: () => viewport.showNormals.set(!viewport.showNormals.get()) },
+        { label: showUV.get() ? 'Hide the UV view' : 'Show the UV view', title: 'The edited mesh\'s UVs over its texture, beside the 3D view', onSelect: () => showUV.set(!showUV.get()) },
     ];
     const selectMenu = (): MenuEntry[] => editing() ? [
         { label: 'All', shortcut: 'A', onSelect: editAll },
@@ -1184,6 +1255,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
                 <Menu label="Add" items={addMenu} />
                 <Menu label="Object" items={objectMenu} />
                 <Menu label="Mesh" items={meshMenu} />
+                <Menu label="UV" items={uvMenu} />
                 <Menu label="View" items={viewMenu} />
                 <Menu label="Select" items={selectMenu} />
                 {tabStrip}
@@ -1457,14 +1529,22 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             </div>
         </div>
     ) as HTMLElement;
-    root.append(toolbar, left, props, empty, status);
+    root.append(toolbar, left, uvView.element, props, empty, status);
 
     /* ── wiring ────────────────────────────────────────────────── */
 
     const layout = () => {
         const r = root.getBoundingClientRect();
+        let l = left.hidden ? 0 : left.getBoundingClientRect().right - r.left;
+        if (showUV.get()) {
+            // the UV view takes the left half of what's between the panels
+            const right = props.hidden ? r.width : props.getBoundingClientRect().left - r.left;
+            const width = Math.max(160, Math.floor((right - l - 24) / 2));
+            Object.assign(uvView.element.style, { left: `${l + 8}px`, width: `${width}px` });
+            l = uvView.element.getBoundingClientRect().right - r.left;
+        }
         viewport.insets = {
-            l: left.hidden ? 0 : left.getBoundingClientRect().right - r.left,
+            l,
             r: props.hidden ? 0 : r.right - props.getBoundingClientRect().left,
             t: toolbar.getBoundingClientRect().bottom - r.top,
             b: r.bottom - status.getBoundingClientRect().top,
@@ -1485,7 +1565,14 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         });
     };
     let toolText = '';
+    let offHistory = () => {};
     const offs = [
+        showUV.subscribe((on) => { uvView.element.hidden = !on; layout(); drawUV(); }),
+        editMode.changed.subscribe(drawUV),
+        editMode.mesh.subscribe(drawUV),
+        editMode.selectMode.subscribe(drawUV),
+        editMode.historyChanged.subscribe(() => { offHistory(); offHistory = editMode.history.version.subscribe(drawUV); }),
+        () => offHistory(),
         version.subscribe(refresh),
         model.subscribe(refresh),
         tabs.subscribe(renderTabs),
@@ -1598,6 +1685,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             if (!mod(e) && !e.altKey && k === 'e') return run(extrude);
             if (!mod(e) && !e.altKey && k === 'i') return run(inset);
             if (!mod(e) && !e.altKey && k === 'm') return run(mergeAtCenter);
+            if (!mod(e) && !e.altKey && !e.shiftKey && k === 'u') return run(() => openMenu('UV'));
             if (!mod(e) && e.altKey && k === 'j') return run(trisToQuads);
             if (!mod(e) && (k === 'h' || e.key === ' ' || e.key === 'Escape')) return;
         }
@@ -1634,8 +1722,9 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     };
     root.addEventListener('click', onMenuClick);
     /** Shift+A: opens the Add menu, its first shape ready for the arrow keys */
-    const openAddMenu = () => {
-        const button = [...root.querySelectorAll<HTMLButtonElement>('.smoke-menu-button')].find((b) => b.textContent?.startsWith('Add'));
+    const openAddMenu = () => openMenu('Add');
+    const openMenu = (name: string) => {
+        const button = [...root.querySelectorAll<HTMLButtonElement>('.smoke-menu-button')].find((b) => b.textContent?.startsWith(name));
         if (!button) return;
         if (button.getAttribute('aria-expanded') !== 'true') button.click();
         requestAnimationFrame(() => button.parentElement?.querySelector<HTMLElement>('.smoke-menu-item:not(:disabled)')?.focus());
@@ -1659,6 +1748,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         selection,
         package: pkg,
         edit: editMode,
+        uv: { view: uvView, shown: showUV },
         openFiles,
         assets,
         importAssets,
@@ -1675,6 +1765,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             root.removeEventListener('click', onMenuClick);
             for (const off of offs) off();
             viewport.dispose();
+            uvView.dispose();
             librarySheetView.dispose();
             disposed = true;
             offThumbAssets();
