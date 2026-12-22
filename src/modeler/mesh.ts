@@ -26,6 +26,8 @@ export interface MeshSelection {
     verts: number[];
     edges: number[];
     faces: number[];
+    /** the corners (loops) selected in the UV view */
+    uv?: number[];
 }
 
 /** What {@link EditMesh.fromGeometry} found. @category Modeler */
@@ -136,6 +138,10 @@ export class EditMesh {
     readonly selectedFaces = new Set<number>();
     /** the edges marked as UV seams: unwrapping cuts the mesh open along them */
     readonly seams = new Set<number>();
+    /** the corners (loops) selected in the UV view: its selection, apart from the mesh's */
+    readonly uvSelected = new Set<number>();
+    /** the corners pinned in the UV view: unwrapping keeps them where they are */
+    readonly uvPinned = new Set<number>();
 
     private readonly edgeIndex = new Map<string, number>();
 
@@ -553,6 +559,8 @@ export class EditMesh {
         this.setSelection(o.selection());
         this.seams.clear();
         for (const e of o.seams) this.seams.add(e);
+        this.uvPinned.clear();
+        for (const l of o.uvPinned) this.uvPinned.add(l);
         this.edgeIndex.clear();
         this.edgeVerts.forEach(([a, b], e) => this.edgeIndex.set(`${a},${b}`, e));
     }
@@ -608,10 +616,22 @@ export class EditMesh {
         // the selection, as the mode has it
         const edges = [...this.selectedEdges].map((e) => this.edgeVerts[e]);
         const seams = [...this.seams].map((e) => this.edgeVerts[e]);
+        // UV corners selected and pinned: found again by their vertex and UV
+        const uv = this.loopLayout.find((l) => l.name === 'uv' && l.itemSize === 2)?.offset;
+        const cornerKey = (m: EditMesh, l: number, v: number) => `${v}|${m.loopData[l][uv!]},${m.loopData[l][uv! + 1]}`;
+        const keys = (set: Set<number>) => new Set(uv === undefined ? [] : [...set].filter((l) => map.has(this.loopVert[l])).map((l) => cornerKey(this, l, map.get(this.loopVert[l])!)));
+        const [uvSelected, uvPinned] = [keys(this.uvSelected), keys(this.uvPinned)];
         this.copyFrom(n);
         for (const [a, b] of seams) {
             const e = map.has(a) && map.has(b) ? this.findEdge(map.get(a)!, map.get(b)!) : undefined;
             if (e !== undefined) this.seams.add(e);
+        }
+        if (uvSelected.size || uvPinned.size) {
+            for (let l = 0; l < this.loopCount; l++) {
+                const key = cornerKey(this, l, this.loopVert[l]);
+                if (uvSelected.has(key)) this.uvSelected.add(l);
+                if (uvPinned.has(key)) this.uvPinned.add(l);
+            }
         }
         this.source = { vertices: [], triangleFace: [] };
         this.mode = n.mode;
@@ -1629,7 +1649,7 @@ export class EditMesh {
 
     /** The selection, for undo. */
     selection(): MeshSelection {
-        return { mode: this.mode, verts: [...this.selectedVerts], edges: [...this.selectedEdges], faces: [...this.selectedFaces] };
+        return { mode: this.mode, verts: [...this.selectedVerts], edges: [...this.selectedEdges], faces: [...this.selectedFaces], uv: [...this.uvSelected] };
     }
 
     /** Puts a selection back as it was. */
@@ -1639,6 +1659,8 @@ export class EditMesh {
         for (const v of s.verts) this.selectedVerts.add(v);
         for (const e of s.edges) this.selectedEdges.add(e);
         for (const f of s.faces) this.selectedFaces.add(f);
+        this.uvSelected.clear();
+        for (const l of s.uv ?? []) if (l < this.loopCount) this.uvSelected.add(l);
     }
 
     /** Brings the other kinds in line with the elements of `from` (default: the mode). */

@@ -31,3 +31,4 @@ export * from './library-search';
 export * from './thumbnails';
 export * from './uv';
 export * from './uv-view';
+export * from './uv-edit';

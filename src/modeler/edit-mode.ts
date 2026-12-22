@@ -23,8 +23,8 @@ const isAncestor = (a: Object3D, o: Object3D) => { for (let p = o.parent; p; p =
 const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 
 const sameSelection = (a: MeshSelection, b: MeshSelection) =>
-    a.mode === b.mode && [a.verts, a.edges, a.faces].every((list, i) => {
-        const other = [b.verts, b.edges, b.faces][i];
+    a.mode === b.mode && [a.verts, a.edges, a.faces, a.uv ?? []].every((list, i) => {
+        const other = [b.verts, b.edges, b.faces, b.uv ?? []][i];
         return list.length === other.length && list.every((x, j) => x === other[j]);
     });
 
@@ -560,6 +560,20 @@ export class EditMode {
             apply: () => { edit.copyFrom(after); this.write(mesh, edit); },
             revert: () => { edit.copyFrom(before); this.write(mesh, edit); },
         });
+    }
+
+    /**
+     * Writes the edit mesh into the mesh's geometry, with no undo step, for a tool showing its
+     * change as it goes (moving UVs); the tool then makes the step with {@link modify}.
+     */
+    preview(): void {
+        const mesh = this.mesh.get();
+        const edit = this.edit;
+        if (!mesh || !edit) return;
+        const geometry = edit.toGeometry();
+        mesh.geometry.dispose();
+        mesh.geometry.copy(geometry);
+        geometry.dispose();
     }
 
     /** writes the edit mesh into the mesh's geometry, and shows it again */

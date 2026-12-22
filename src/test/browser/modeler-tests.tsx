@@ -1089,15 +1089,15 @@ export const modelerBrowserTests: TestSuite = {
             assert.ok(!pane.hidden && pane.getBoundingClientRect().width > 100, 'the UV view is on screen');
             assert.ok(pane.textContent!.includes('UV · Cube'), pane.textContent!);
             assert.ok(modeler.viewport.insets.l >= pane.getBoundingClientRect().right - host.getBoundingClientRect().left, 'the 3D view moves over for it');
-            // it draws the islands: some of the square's pixels are the selection's orange
+            // it draws the islands: some of the square's pixels are their light edges
             uv.view.drawNow();
             const c = uv.view.canvas;
             const [x, y] = uv.view.toScreen(0, 0);
             const [x1, y1] = uv.view.toScreen(1, 1);
             const px = c.getContext('2d')!.getImageData(Math.min(x, x1) * devicePixelRatio, Math.min(y, y1) * devicePixelRatio, Math.abs(x1 - x) * devicePixelRatio, Math.abs(y1 - y) * devicePixelRatio).data;
-            let orange = 0;
-            for (let i = 0; i < px.length; i += 4) if (px[i] > 200 && px[i + 1] > 120 && px[i + 1] < 200 && px[i + 2] < 140) orange++;
-            assert.ok(orange > 100, `the islands are drawn (${orange} orange pixels)`);
+            let light = 0;
+            for (let i = 0; i < px.length; i += 4) if (px[i] > 180 && px[i + 1] > 180 && px[i + 2] > 190) light++;
+            assert.ok(light > 100, `the islands are drawn (${light} light pixels)`);
             // one undo step: the shape's own UVs come back
             const unwrapped = [...cube.geometry.getAttribute('uv').array];
             assert.notDeepEqual(unwrapped, shapeUVs);
@@ -1127,6 +1127,109 @@ export const modelerBrowserTests: TestSuite = {
             item('Unwrap')!.click();
             (document.activeElement as HTMLElement | null)?.blur();
             assert.ok(status().includes('mark seams to unwrap it'), status());
+        } finally {
+            done();
+        }
+    },
+    async 'modeler: in the UV view, a click and a box select UVs; L the island; G with a typed amount moves them (Esc cancels), one undo step; P pins, and Unwrap keeps pins'() {
+        const { modeler, host, done } = mount();
+        try {
+            const settle = async () => { await frame(); await frame(); };
+            const item = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('.smoke-menu-item')].find((x) => x.textContent?.startsWith(label));
+            const undo = () => key('z', 'KeyZ', { ctrlKey: true });
+            key('A', 'KeyA', { shiftKey: true });
+            await frame();
+            item('Cube')!.click();
+            (document.activeElement as HTMLElement | null)?.blur();
+            key('Tab');
+            key('3', 'Digit3');
+            key('a');
+            key('u');
+            await frame();
+            item('Cube projection')!.click();
+            (document.activeElement as HTMLElement | null)?.blur();
+            await settle();
+            const { view, editor } = modeler.uv;
+            const edit = modeler.edit.edit!;
+            const o = edit.ensureUVs();
+            const uvOf = (l: number) => [edit.loopData[l][o], edit.loopData[l][o + 1]];
+            const canvas = view.canvas;
+            const r = canvas.getBoundingClientRect();
+            const pointer = (type: string, x: number, y: number, init: PointerEventInit = {}) =>
+                canvas.dispatchEvent(new PointerEvent(type, { clientX: r.left + x, clientY: r.top + y, bubbles: true, pointerId: 1, button: 0, buttons: 1, ...init }));
+            // the pointer over the view: its keys go to it
+            pointer('pointerenter', r.width / 2, r.height / 2);
+            assert.ok(view.hovered, 'hovered');
+            // a click on a corner selects it, and the corners at the same point
+            const top = range(6).find((f) => edit.faceCenter(f)[1] > 0.9)!;
+            const corner = edit.faceLoops[top][0];
+            const [cx, cy] = view.toScreen(uvOf(corner)[0], uvOf(corner)[1]);
+            pointer('pointerdown', cx, cy);
+            pointer('pointerup', cx, cy);
+            assert.ok(edit.uvSelected.has(corner), 'the corner clicked');
+            assert.ok([...edit.uvSelected].every((l) => edit.loopVert[l] === edit.loopVert[corner]), 'only corners of its vertex');
+            // L: the island under the pointer
+            const [mx, my] = view.toScreen(...edit.faceLoops[top].map(uvOf).reduce((a, b) => [a[0] + b[0] / 4, a[1] + b[1] / 4], [0, 0]) as [number, number]);
+            view.pointer = { x: mx, y: my };
+            key('l');
+            const island = new Set(edit.faceLoops[top]);
+            assert.ok([...island].every((l) => edit.uvSelected.has(l)), 'L selects the top island');
+            undo();
+            assert.ok(!edit.faceLoops[top].every((l) => edit.uvSelected.has(l)), 'undo: back to the one corner');
+            // a box around the top face's island: just its four corners (the cube's sides are islands of their own)
+            const pts = edit.faceLoops[top].map((l) => view.toScreen(uvOf(l)[0], uvOf(l)[1]));
+            const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+            editor.boxSelect({ x0: Math.min(...xs) - 2, y0: Math.min(...ys) - 2, x1: Math.max(...xs) + 2, y1: Math.max(...ys) + 2 }, 'set');
+            assert.deepEqual([...edit.uvSelected].sort(), [...island].sort());
+            // G, X, typed 0.25, Enter: a quarter across, in one undo step; the geometry has it
+            const before = edit.faceLoops[top].map(uvOf);
+            key('g');
+            assert.ok(editor.busy, 'moving');
+            for (const k of ['x', '0', '.', '2', '5']) key(k, k === '.' ? 'Period' : /\d/.test(k) ? `Digit${k}` : undefined);
+            key('Enter', 'Enter');
+            assert.ok(!editor.busy, 'done');
+            const after = edit.faceLoops[top].map(uvOf);
+            after.forEach((p, i) => assert.ok(Math.abs(p[0] - before[i][0] - 0.25) < 1e-9 && Math.abs(p[1] - before[i][1]) < 1e-9, `moved along u: ${p} from ${before[i]}`));
+            assert.equal(modeler.edit.history.undoLabel, 'Move UVs');
+            const uvAttr = () => [...cube().geometry.getAttribute('uv').array];
+            const cube = () => modeler.model.get()!.root.getObjectByName('Cube') as Mesh;
+            const moved = uvAttr();
+            undo();
+            assert.deepEqual(edit.faceLoops[top].map(uvOf), before);
+            assert.notDeepEqual(uvAttr(), moved);
+            key('z', 'KeyZ', { ctrlKey: true, shiftKey: true });
+            assert.deepEqual(uvAttr(), moved);
+            // S 2 then Esc: nothing changes
+            key('s');
+            key('2', 'Digit2');
+            key('Escape', 'Escape');
+            assert.deepEqual(edit.faceLoops[top].map(uvOf), after);
+            assert.deepEqual(uvAttr(), moved);
+            // R 90: turned a quarter about the island's middle
+            key('r');
+            for (const k of '90') key(k, `Digit${k}`);
+            key('Enter', 'Enter');
+            const mid = after.reduce((a, b) => [a[0] + b[0] / 4, a[1] + b[1] / 4], [0, 0]);
+            edit.faceLoops[top].map(uvOf).forEach((p, i) => {
+                const [du, dv] = [after[i][0] - mid[0], after[i][1] - mid[1]];
+                assert.ok(Math.abs(p[0] - (mid[0] - dv)) < 1e-9 && Math.abs(p[1] - (mid[1] + du)) < 1e-9, `turned: ${p}`);
+            });
+            // P pins the selection; Unwrap keeps the pins (and the island they're on) where they are
+            key('p');
+            assert.equal(edit.uvPinned.size, 4);
+            const pinned = edit.faceLoops[top].map(uvOf);
+            key('u');
+            await frame();
+            item('Unwrap')!.click();
+            (document.activeElement as HTMLElement | null)?.blur();
+            edit.faceLoops[top].map(uvOf).forEach((p, i) => assert.ok(Math.abs(p[0] - pinned[i][0]) < 1e-9 && Math.abs(p[1] - pinned[i][1]) < 1e-9, 'a pin stays'));
+            pointer('pointerenter', r.width / 2, r.height / 2);
+            key('p', 'KeyP', { altKey: true });
+            assert.equal(edit.uvPinned.size, 0);
+            // away from the view, the keys are the 3D view's again
+            pointer('pointerleave', -10, -10);
+            key('a', 'KeyA', { altKey: true });
+            assert.equal(edit.selectedFaces.size, 0);
         } finally {
             done();
         }
