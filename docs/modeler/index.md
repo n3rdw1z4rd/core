@@ -5,7 +5,7 @@ Core Modeler is a small model editor: one model at a time (a few meshes, their a
 **[Open Core Modeler](https://n3rdw1z4rd.github.io/core/modeler/)** in your browser: nothing to install.
 
 ::: info Still being built
-See the [design](https://github.com/n3rdw1z4rd/core/blob/main/src/modeler/DESIGN.md) for what's built. Import, view, export and editing meshes work now; materials, UVs, rigs and animations come in the milestones after it.
+See the [design](https://github.com/n3rdw1z4rd/core/blob/main/src/modeler/DESIGN.md) for what's built. Import, view, export, editing meshes and editing materials work now; UVs, rigs and animations come in the milestones after it.
 :::
 
 ## Opening models
@@ -127,6 +127,17 @@ To change the mesh (also in the **Mesh** menu):
 Without X-ray, only what you can see is selected: a box around a cube selects its front, not its back. The properties show how many vertices, edges and faces are selected, and whether the mesh is closed. Each change is one step of undo, and exports have it.
 
 Quads in OBJ and FBX files arrive as two triangles each, so their diagonals show as edges: Alt + J joins them again.
+
+## Materials
+
+The Material section of the properties shows the selected mesh's material slots, Blender's way:
+
+- **Slots:** a mesh has one or more slots, each holding a material. + adds a slot with a new material (Material.001, …); − removes the slot picked, and its faces take the slot before it. The menu beside them puts another material of the model in the slot, a new one, or a copy of this one.
+- **The material:** its name, colour, metalness, roughness, emission and its strength, opacity (see-through below 1), alpha clip (for leaves and fences), and Both sides.
+- **Textures:** a base colour, normal, roughness, metalness, occlusion and emission map each, loaded from a `.png`, `.jpg`, `.webp` or `.tga` file, or taken off with ×.
+- **A material per face:** in edit mode, Assign gives the selected faces the slot picked; Select and Deselect pick its faces. Each slot shows how many faces have it.
+
+Each change is one step of undo; dragging a slider is one step, not one per move. A material used by several meshes changes on all of them. Exports keep every slot: glTF and OBJ write a material each.
 
 ## Exporting
 
