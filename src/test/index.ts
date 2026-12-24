@@ -4,6 +4,7 @@ import { signalTests } from "./signal-test";
 import { numbersTests } from "./components-numbers-test";
 import { windowsTests } from "./components-windows-test";
 import { inputTests } from "./input-test";
+import { inputManagerTests } from "./input-manager-test";
 import { fixesTests } from "./fixes-test";
 import { regressionTests } from "./regression-test";
 import { worldTests } from "./world-test";
@@ -32,7 +33,7 @@ const astar = args.indexOf('astar');
 const seedArg = astar >= 0 ? args[astar + 1] : undefined;
 const seed = seedArg === undefined ? undefined : Number(seedArg);
 
-runTests([regressionTests, signalTests, numbersTests, windowsTests, fixesTests, inputTests, worldTests, editorTests, graphTests, graphAnimationTests, graphMultiTests, graphSkipTests, graphDisableTests, builtinSourceTests, graphGroupTests, moduleKindTests, subgraphTests, desktopTests, viteTests, engineTests, assetsTests, editorSessionTests, assetSessionTests, prefabTests, visualTests, unityTests, physicsTests, exportTests, modelerTests, modelerMeshTests, modelerUVTests]).then(() => {
+runTests([regressionTests, signalTests, numbersTests, windowsTests, fixesTests, inputTests, inputManagerTests, worldTests, editorTests, graphTests, graphAnimationTests, graphMultiTests, graphSkipTests, graphDisableTests, builtinSourceTests, graphGroupTests, moduleKindTests, subgraphTests, desktopTests, viteTests, engineTests, assetsTests, editorSessionTests, assetSessionTests, prefabTests, visualTests, unityTests, physicsTests, exportTests, modelerTests, modelerMeshTests, modelerUVTests]).then(() => {
     if (astar < 0) return;
 
     if (seed !== undefined && !Number.isFinite(seed)) {
