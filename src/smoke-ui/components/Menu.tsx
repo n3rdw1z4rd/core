@@ -86,7 +86,11 @@ export const Menu = <L extends string>({ label, items, title, align = "start" }:
             item.addEventListener("click", () => show(true));
             item.addEventListener("keydown", (e) => { if (e.key === into) { e.preventDefault(); e.stopPropagation(); show(true); } });
             anchor.addEventListener("keydown", (e) => {
-                if (e.key === back && child?.contains(document.activeElement)) { e.preventDefault(); e.stopPropagation(); hide(); item.focus(); }
+                if (e.key !== back || !child) return;
+                // (from inside it; or from its own item, when it has nothing to move to: only notes,
+                // or only disabled items, so the focus stayed on the item when it opened)
+                const empty = !child.querySelector(".smoke-menu-item:not(:disabled)");
+                if (child.contains(document.activeElement) || (empty && document.activeElement === item)) { e.preventDefault(); e.stopPropagation(); hide(); item.focus(); }
             });
             list.append(anchor);
         }
