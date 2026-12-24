@@ -1,20 +1,24 @@
 // Bindings are plain JSON-serializable objects, so action maps (and players' rebinds) can be saved.
 
 /**
- * Modifier keys that must also be held for a key {@link Binding} to count (left or right side).
- * Modifiers left out are not checked, so a binding without `ctrl` still fires while Ctrl is held.
+ * Modifier keys for a key, mouse, wheel, motion or scroll {@link Binding} (left or right side).
+ * `true` means it must be held, `false` that it must not be, and a modifier left out isn't
+ * checked: a binding without `shift` still fires while Shift is held, unless a binding on the same
+ * input that does need Shift matches too (the most specific one wins, so Ctrl+Z hides Z).
  *
  * @category Input
  */
 export interface KeyModifiers {
-    /** require Shift */
+    /** Shift */
     shift?: boolean,
-    /** require Ctrl */
+    /** Ctrl */
     ctrl?: boolean,
-    /** require Alt */
+    /** Alt (Option on a Mac) */
     alt?: boolean,
-    /** require Meta (Windows / Command key) */
+    /** Meta (the Windows key, Command on a Mac) */
     meta?: boolean,
+    /** the platform's shortcut key: Command on a Mac, Ctrl elsewhere */
+    mod?: boolean,
 }
 
 /**
@@ -29,6 +33,14 @@ export type MouseButton = 'left' | 'middle' | 'right' | 'back' | 'forward';
  * @category Input
  */
 export type WheelDirection = 'up' | 'down' | 'left' | 'right';
+
+/**
+ * What scrolled: a mouse wheel or a trackpad's two fingers. Browsers don't say, so
+ * {@link classifyWheel} tells them apart.
+ *
+ * @category Input
+ */
+export type ScrollDevice = 'mouse' | 'trackpad';
 
 /**
  * W3C "standard" gamepad mapping, in button-index order (Xbox names; on PlayStation A = Cross,
@@ -144,6 +156,8 @@ export interface MouseBinding {
     type: 'mouse',
     /** which button */
     button: MouseButton,
+    /** modifiers that must (or must not) be held, see {@link KeyModifiers} */
+    modifiers?: KeyModifiers,
 }
 
 /**
@@ -156,6 +170,72 @@ export interface WheelBinding {
     type: 'wheel',
     /** which way the wheel moves */
     direction: WheelDirection,
+    /** modifiers that must (or must not) be held, see {@link KeyModifiers} */
+    modifiers?: KeyModifiers,
+}
+
+/**
+ * Mouse or pen movement, made with {@link motion}: a continuous binding, read as a delta with
+ * {@link InputContext.getActionDelta} or the `moved` phase. With `button`, only while that button
+ * is held (a drag), and the button's press belongs to this binding's context.
+ *
+ * @category Input
+ */
+export interface MotionBinding {
+    /** always 'motion' */
+    type: 'motion',
+    /** only while this button is held */
+    button?: MouseButton,
+    /** see {@link KeyModifiers} */
+    modifiers?: KeyModifiers,
+    /** multiplies the movement (pixels), default 1 */
+    scale?: number,
+}
+
+/**
+ * Scrolling (a mouse wheel or two fingers on a trackpad), made with {@link scroll}: a
+ * continuous binding, as pixels. A pinch is never scrolling, see {@link PinchBinding}.
+ *
+ * @category Input
+ */
+export interface ScrollBinding {
+    /** always 'scroll' */
+    type: 'scroll',
+    /** only from this kind of device; default either */
+    device?: ScrollDevice,
+    /** see {@link KeyModifiers} */
+    modifiers?: KeyModifiers,
+    /** multiplies the scroll (pixels), default 1 */
+    scale?: number,
+}
+
+/**
+ * A pinch, made with {@link pinch}: on a trackpad (Ctrl + wheel in Chrome and Firefox, gesture
+ * events in Safari) or with two fingers on a touch screen. Continuous: read as a scale factor
+ * with {@link InputContext.getActionScale} (above 1: fingers apart, zoom in).
+ *
+ * @category Input
+ */
+export interface PinchBinding {
+    /** always 'pinch' */
+    type: 'pinch',
+    /** raises the factor to this power, default 1 (2: twice as fast) */
+    scale?: number,
+}
+
+/**
+ * Fingers dragging on a touch screen, made with {@link touchDrag}: continuous, as pixels (two
+ * fingers: their midpoint).
+ *
+ * @category Input
+ */
+export interface TouchDragBinding {
+    /** always 'touchDrag' */
+    type: 'touchDrag',
+    /** how many fingers */
+    fingers: 1 | 2,
+    /** multiplies the movement (pixels), default 1 */
+    scale?: number,
 }
 
 /**
@@ -234,7 +314,24 @@ export interface XRAxisBinding {
  * @category Input
  */
 export type Binding = KeyBinding | MouseBinding | WheelBinding | PadBinding
-    | PadAxisBinding | GestureBinding | XRBinding | XRAxisBinding;
+    | PadAxisBinding | GestureBinding | XRBinding | XRAxisBinding
+    | MotionBinding | ScrollBinding | PinchBinding | TouchDragBinding;
+
+/**
+ * The bindings that give movement rather than a press: read with {@link InputContext.getActionDelta}
+ * and {@link InputContext.getActionScale}, or the `moved` phase.
+ *
+ * @category Input
+ */
+export type ContinuousBinding = MotionBinding | ScrollBinding | PinchBinding | TouchDragBinding;
+
+/**
+ * Whether a binding gives movement (motion, scroll, pinch, touch drag) rather than a press.
+ *
+ * @category Input
+ */
+export const isContinuous = (binding: Binding): binding is ContinuousBinding =>
+    binding.type === 'motion' || binding.type === 'scroll' || binding.type === 'pinch' || binding.type === 'touchDrag';
 
 /**
  * A physical key, by `KeyboardEvent.code` (layout independent: 'KeyW' is W on QWERTY, Z on AZERTY).
@@ -249,14 +346,54 @@ export const key = (code: string, modifiers?: KeyModifiers): KeyBinding =>
  *
  * @category Input
  */
-export const mouse = (button: MouseButton): MouseBinding => ({ type: 'mouse', button });
+export const mouse = (button: MouseButton, modifiers?: KeyModifiers): MouseBinding =>
+    modifiers ? { type: 'mouse', button, modifiers } : { type: 'mouse', button };
 
 /**
  * A wheel direction: pressed for one frame whenever the wheel moves that way.
  *
  * @category Input
  */
-export const wheel = (direction: WheelDirection): WheelBinding => ({ type: 'wheel', direction });
+export const wheel = (direction: WheelDirection, modifiers?: KeyModifiers): WheelBinding =>
+    modifiers ? { type: 'wheel', direction, modifiers } : { type: 'wheel', direction };
+
+/**
+ * Mouse or pen movement; with `button`, a drag with that button, e.g. `motion('middle')` to
+ * orbit and `motion('middle', { shift: true })` to pan.
+ *
+ * @category Input
+ */
+export const motion = (button?: MouseButton, modifiers?: KeyModifiers, scale?: number): MotionBinding =>
+    strip({ type: 'motion', button, modifiers, scale });
+
+/**
+ * Scrolling, from either device or only `device`, e.g. `scroll('trackpad')` to orbit with two
+ * fingers and `scroll('mouse')` to zoom with the wheel.
+ *
+ * @category Input
+ */
+export const scroll = (device?: ScrollDevice, modifiers?: KeyModifiers, scale?: number): ScrollBinding =>
+    strip({ type: 'scroll', device, modifiers, scale });
+
+/**
+ * A pinch on a trackpad or touch screen.
+ *
+ * @category Input
+ */
+export const pinch = (scale?: number): PinchBinding => strip({ type: 'pinch', scale });
+
+/**
+ * One or two fingers dragging on a touch screen.
+ *
+ * @category Input
+ */
+export const touchDrag = (fingers: 1 | 2, scale?: number): TouchDragBinding => strip({ type: 'touchDrag', fingers, scale });
+
+// (left-out options stay out of the JSON)
+function strip<T extends object>(binding: T): T {
+    for (const k of Object.keys(binding) as (keyof T)[]) if (binding[k] === undefined) delete binding[k];
+    return binding;
+}
 
 /**
  * A gamepad button (standard mapping).
@@ -309,7 +446,31 @@ export function controlId(binding: Binding): string {
         case 'gesture': return `gesture:${binding.gesture}`;
         case 'xr': return `xr:${binding.hand}:${binding.button}`;
         case 'xrAxis': return `xrAxis:${binding.hand}:${binding.axis}:${binding.direction}`;
+        case 'motion': return binding.button ? `motion:${binding.button}` : 'motion';
+        case 'scroll': return binding.device ? `scroll:${binding.device}` : 'scroll';
+        case 'pinch': return 'pinch';
+        case 'touchDrag': return `touchDrag:${binding.fingers}`;
     }
+}
+
+/**
+ * The modifiers a binding has, if its kind takes them.
+ *
+ * @category Input
+ */
+export const modifiersOfBinding = (binding: Binding): KeyModifiers | undefined =>
+    binding.type === 'key' || binding.type === 'mouse' || binding.type === 'wheel' || binding.type === 'motion' || binding.type === 'scroll'
+        ? binding.modifiers : undefined;
+
+/**
+ * Whether this is a Mac (or an iPad), where {@link KeyModifiers.mod} is Command and labels use ⌘.
+ *
+ * @category Input
+ */
+export function isMacPlatform(): boolean {
+    const nav = globalThis.navigator as (Navigator & { userAgentData?: { platform?: string } }) | undefined;
+    const platform = nav?.userAgentData?.platform || nav?.platform || '';
+    return /mac|iphone|ipad|ipod/i.test(platform);
 }
 
 /**
@@ -320,12 +481,11 @@ export function controlId(binding: Binding): string {
  */
 export function bindingsEqual(a: Binding, b: Binding): boolean {
     if (controlId(a) !== controlId(b)) return false;
-    if (a.type !== 'key' || b.type !== 'key') return true;
 
-    const ma = a.modifiers ?? {};
-    const mb = b.modifiers ?? {};
+    const ma = modifiersOfBinding(a) ?? {};
+    const mb = modifiersOfBinding(b) ?? {};
 
-    return !!ma.shift === !!mb.shift && !!ma.ctrl === !!mb.ctrl && !!ma.alt === !!mb.alt && !!ma.meta === !!mb.meta;
+    return !!ma.shift === !!mb.shift && !!ma.ctrl === !!mb.ctrl && !!ma.alt === !!mb.alt && !!ma.meta === !!mb.meta && !!ma.mod === !!mb.mod;
 }
 
 const KEY_NAMES: Record<string, string> = {
@@ -345,27 +505,59 @@ const AXIS_NAMES: Record<string, [string, string]> = {
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /**
- * A readable name for a binding, e.g. for "Press Space to jump" prompts. Pass `keyLabels` (from
- * {@link InputActionMap.loadKeyboardLayout}) to name keys as printed on the player's keyboard.
+ * Options for {@link bindingLabel}.
  *
  * @category Input
  */
-export function bindingLabel(binding: Binding, keyLabels?: ReadonlyMap<string, string>): string {
+export interface BindingLabelOptions {
+    /** Mac labels (⌘ ⌥ ⇧ ⌃, no +); default: whether this is a Mac, see {@link isMacPlatform} */
+    mac?: boolean,
+}
+
+/**
+ * The modifiers' part of a label, e.g. `'Ctrl+Shift+'`, or `'⇧⌘'` on a Mac.
+ *
+ * @category Input
+ */
+export function modifierLabel(modifiers: KeyModifiers | undefined, options: BindingLabelOptions = {}): string {
+    const m = modifiers ?? {};
+    const mac = options.mac ?? isMacPlatform();
+    const ctrl = m.ctrl || (m.mod && !mac);
+    const meta = m.meta || (m.mod && mac);
+
+    if (mac) return [ctrl && '⌃', m.alt && '⌥', m.shift && '⇧', meta && '⌘'].filter(Boolean).join('');
+
+    return [ctrl && 'Ctrl', m.alt && 'Alt', m.shift && 'Shift', meta && 'Meta'].filter(Boolean).map((x) => `${x}+`).join('');
+}
+
+/**
+ * A readable name for a binding, e.g. for "Press Space to jump" prompts and lists of shortcuts.
+ * Pass `keyLabels` (from {@link InputManager.loadKeyboardLayout}) to name keys as printed on the
+ * player's keyboard.
+ *
+ * @category Input
+ */
+export function bindingLabel(binding: Binding, keyLabels?: ReadonlyMap<string, string>, options: BindingLabelOptions = {}): string {
+    const mods = modifierLabel(modifiersOfBinding(binding), options);
+
     switch (binding.type) {
         case 'key': {
-            const m = binding.modifiers ?? {};
             const name = keyLabels?.get(binding.code)?.toUpperCase()
                 ?? KEY_NAMES[binding.code]
                 ?? binding.code.replace(/^Key|^Digit/, '').replace(/^Numpad(.+)/, 'Numpad $1');
 
-            return [m.ctrl && 'Ctrl', m.alt && 'Alt', m.shift && 'Shift', m.meta && 'Meta', name].filter(Boolean).join('+');
+            return mods + name;
         }
-        case 'mouse': return `Mouse ${capitalize(binding.button)}`;
-        case 'wheel': return `Wheel ${capitalize(binding.direction)}`;
+        case 'mouse': return `${mods}Mouse ${capitalize(binding.button)}`;
+        case 'wheel': return `${mods}Wheel ${capitalize(binding.direction)}`;
         case 'pad': return `Gamepad ${binding.button}`;
         case 'padAxis': return AXIS_NAMES[binding.axis][binding.direction > 0 ? 1 : 0];
         case 'gesture': return capitalize(binding.gesture.replace(/([A-Z])/g, ' $1').toLowerCase());
         case 'xr': return `${capitalize(binding.hand)} ${capitalize(binding.button)}`;
         case 'xrAxis': return `${capitalize(binding.hand)} ${AXIS_NAMES[binding.axis][binding.direction > 0 ? 1 : 0]}`;
+        case 'motion': return mods + (binding.button ? `${capitalize(binding.button)} Drag` : 'Mouse Move');
+        case 'scroll': return mods + (binding.device === 'trackpad' ? 'Two-Finger Scroll' : binding.device === 'mouse' ? 'Mouse Wheel' : 'Scroll');
+        case 'pinch': return 'Pinch';
+        case 'touchDrag': return binding.fingers === 1 ? 'One-Finger Drag' : 'Two-Finger Drag';
     }
 }

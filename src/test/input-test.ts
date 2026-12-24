@@ -347,7 +347,7 @@ export const inputTests: TestSuite = {
 
         input.actions.add('undo', [key('KeyZ', { ctrl: true })]);
         input.actions.add('redo', [key('KeyZ', { ctrl: true, shift: true })]);
-        // (a binding's modifiers are a minimum, so Ctrl+Shift+Z is also Ctrl+Z: the event says what was held)
+        // (the most specific binding on a key wins: Ctrl+Shift+Z is redo alone, not undo too)
         input.onAction('undo', 'pressed', ({ modifiers }) => events.push(modifiers.shift ? 'undo (shift held)' : 'undo'));
         input.onAction('redo', 'pressed', () => events.push('redo'));
 
@@ -363,7 +363,7 @@ export const inputTests: TestSuite = {
         up('ShiftLeft');
         up('ControlLeft');
 
-        assert.deepEqual(events, ['undo', 'undo', 'undo (shift held)', 'redo']);
+        assert.deepEqual(events, ['undo', 'undo', 'redo']);
 
         // without it, nothing fires until update()
         const plain = setup({ defaults: false });
