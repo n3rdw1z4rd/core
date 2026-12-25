@@ -338,6 +338,33 @@ export const uiTests: TestSuite = {
         unmount(host);
     },
 
+    'Menu: the back key closes a submenu with nothing to move to (only a note), from its own item'() {
+        for (const align of ['start', 'end'] as const) {
+            const host = mount(Menu({ label: 'File', align, items: [
+                { label: 'Recent', items: () => [{ note: 'No other documents yet' }] },
+                { label: 'Export', items: [{ label: 'PNG', onSelect: () => {} }] },
+            ] }));
+            const [into, back] = align === 'end' ? ['ArrowLeft', 'ArrowRight'] : ['ArrowRight', 'ArrowLeft'];
+            (host.querySelector('.smoke-menu-button') as HTMLButtonElement).click();
+            const [recent, exportItem] = [...host.querySelectorAll('.smoke-menu > .smoke-menu-list > .smoke-menu-anchor > .smoke-menu-item')] as HTMLButtonElement[];
+            assert.equal(document.activeElement, recent);
+            key(recent, into);
+            assert.ok(host.querySelector('.smoke-menu-sub')!.textContent!.includes('No other documents yet'), align);
+            assert.equal(document.activeElement, recent); // (nothing in it to focus)
+            key(recent, back);
+            assert.ok(!host.querySelector('.smoke-menu-sub'), `${align}: closed`);
+            assert.equal(document.activeElement, recent);
+            assert.ok(host.querySelector('.smoke-menu > .smoke-menu-list'), `${align}: the menu stays open`);
+            // (a submenu with items is unchanged: back from inside it closes it)
+            key(exportItem, into);
+            assert.ok(document.activeElement!.textContent!.startsWith('PNG'), align);
+            key(document.activeElement!, back);
+            assert.ok(!host.querySelector('.smoke-menu-sub'), `${align}: Export closed`);
+            assert.equal(document.activeElement, exportItem);
+            unmount(host);
+        }
+    },
+
     'Select: bound to a Signal, or a menu of actions that goes back to its placeholder'() {
         const mode = new Signal('b');
         const options = [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }];

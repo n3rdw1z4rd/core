@@ -28,6 +28,8 @@ const BUTTON_BITS = [1, 4, 2, 8, 16];
  *   No click after a drag.
  * - pointer: `pointer_move`; `drag_start`, `drag`, `drag_end` (moved `dragThreshold` px with a
  *   button down); `mouse_wheel`; `contextmenu` (see `disableContextMenu()`)
+ * - Safari's trackpad pinch: `gesture_start`, `gesture_change`, `gesture_end` (other browsers
+ *   send a pinch as `mouse_wheel` with `ctrlKey`)
  * - every finger: `touch_down`, `touch_move`, `touch_up`, `touch_cancel`
  * - `blur`: the window lost focus or the tab was hidden; every key and button is released
  *
@@ -95,8 +97,14 @@ export class Input extends Emitter {
     /** a drag is in progress */
     get isDragging(): boolean { return this._dragging; }
 
-    private constructor() {
+    /**
+     * A new Input, reading pointer events from `target` (default `window`); most apps share
+     * {@link Input.instance} instead. Each one also listens for keys on the window.
+     */
+    constructor(target?: EventTarget) {
         super();
+
+        if (target) this._target = target;
 
         this._listen(this._windowListeners, window, 'keydown', this._onKeyDown);
         this._listen(this._windowListeners, window, 'keyup', this._onKeyUp);
@@ -129,7 +137,7 @@ export class Input extends Emitter {
         this._windowListeners = [];
         this._targetListeners = [];
 
-        Input._instance = undefined;
+        if (Input._instance === this) Input._instance = undefined;
     }
 
     private _listenToTarget() {
@@ -140,6 +148,9 @@ export class Input extends Emitter {
         this._listen(listeners, this._target, 'pointercancel', this._onPointerUp);
         this._listen(listeners, this._target, 'pointermove', this._onPointerMove);
         this._listen(listeners, this._target, 'wheel', this._onWheel, { passive: false });
+        for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
+            this._listen(listeners, this._target, type, (ev: Event) => this.emit(type.replace('gesture', 'gesture_'), ev), { passive: false });
+        }
 
         if (this._contextMenuDisabled) {
             this._listen(listeners, this._target, 'contextmenu', this._onContextMenu);

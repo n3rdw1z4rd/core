@@ -1,10 +1,10 @@
-import { MathUtils, type Material, type Mesh, type MeshStandardMaterial, type Object3D } from 'three';
+import { MathUtils, Matrix4, Mesh, MeshStandardMaterial, type Material, type Object3D } from 'three';
 import { Signal } from '../signal';
 import { unmount } from '../smoke-ui/cleanup';
 import { Choices } from '../smoke-ui/components/Choices';
 import { pickFiles } from '../smoke-ui/components/files';
 import { Menu, type MenuEntry } from '../smoke-ui/components/Menu';
-import { alertBox, ask, busyBox, promptBox } from '../smoke-ui/components/Sheet';
+import { alertBox, ask, busyBox, confirmBox, promptBox } from '../smoke-ui/components/Sheet';
 import { injectStyle } from '../smoke-ui/components/style';
 import { ensureTheme } from '../smoke-ui/components/theme';
 import { toast } from '../smoke-ui/components/Toast';
@@ -13,34 +13,94 @@ import { ASSET_TYPES } from '../engine/assets';
 import type { UnityAsset } from '../engine/unity';
 import { exportGlb, exportGltf, exportObj, exportStl, fileNameOf, type ExportFiles, type ExportFormat } from './export';
 import { mergeModel, ModelLibrary, type ModelerFile, type OpenedPackage, type UnityPick } from './library';
-import { MODEL_FILES } from './load';
-import { describeStats, materialsOf, modelStats, texturesOf, type ModelDoc } from './model';
+import { isModelFile, MODEL_FILES } from './load';
+import { describeStats, emptyModel, materialsOf, modelStats, texturesOf, type ModelDoc } from './model';
+import { buildPrimitive, PRIMITIVE_NAMES, type PrimitiveKind } from './primitives';
+import { zip } from '../zip';
+import { ThumbnailRenderer } from './thumbnails';
+import { materialPanel } from './materials-panel';
 import { saveFiles } from './save';
 import { MODELER_CSS } from './style';
-import { ModelViewport, type Shading, type ViewSide } from './viewport';
+import { EditMode, type EditModeState } from './edit-mode';
+import type { EditMesh, SelectMode } from './mesh';
+import type { Axis, TransformKind } from './transform';
+
+/** A mesh's mirror modifier, as Blender's: across which of its own axes, and how. */
+interface MirrorSettings {
+    axes: Axis[];
+    /** in edit mode, vertices on the plane stay there, and none cross it */
+    clip: boolean;
+    /** joins the vertices on the plane with their mirrors, when applied */
+    merge: boolean;
+}
+import { ModelViewport, type ModelViewState, type Shading, type ViewSide } from './viewport';
+import { deferredLibraryStore, indexedDbLibraryStore, memoryLibraryStore, ModelerAssetLibrary, sha256, type LibraryAsset, type LibraryStore } from './asset-library';
+import { librarySheet } from './library-sheet';
+import { cubeProject, markSeams, packIslands, projectFromView, seamsFromIslands, smartProject, unwrap, type UVResult } from './uv';
+import { UVView } from './uv-view';
+import { UVEditor } from './uv-edit';
 
 /** Options for {@link createModeler}. @category Modeler */
 export interface ModelerOptions {
     /** shown at the left of the status bar and in the About box, e.g. the app's version */
     version?: string;
+    /** where the Asset Library is kept; default: this browser's IndexedDB (memory if it has none) */
+    libraryStore?: LibraryStore;
+    /**
+     * Shows a Unity package in a Package panel when one is opened, as before the Asset Library
+     * (which then doesn't take packages from Open or a drop). Off by default; kept for now.
+     */
+    packagePanel?: boolean;
+    /** makes pictures of the Asset Library's assets in the background, once it's opened (default true; needs WebGL) */
+    thumbnails?: boolean;
 }
 
-/** How files are opened: as the model (replacing the one open), or added to the model open. @category Modeler */
+/**
+ * How files are opened: as a model of their own (in a tab of its own, unless the tab showing is
+ * empty), or added to the model open. @category Modeler
+ */
 export type OpenMode = 'open' | 'add';
+
+/** A model open in the modeler, in a tab of its own. @category Modeler */
+export interface ModelTab {
+    readonly id: number;
+    /** the model; null for an empty tab */
+    readonly doc: ModelDoc | null;
+}
 
 /** A running modeler, made by {@link createModeler}. @category Modeler */
 export interface Modeler {
     readonly root: HTMLElement;
     readonly library: ModelLibrary;
     readonly viewport: ModelViewport;
-    /** the model open, if any */
+    /** the model showing (the tab picked's), if any */
     readonly model: Signal<ModelDoc | null>;
+    /** the models open, a tab each; there's always one, which may be empty */
+    readonly tabs: Signal<readonly ModelTab[]>;
+    /** the tab showing */
+    readonly activeTab: Signal<number>;
+    /** Shows a tab's model, as it was left: its selection, edit mode, undo history and view. */
+    switchTab(id: number): void;
+    /** Closes a tab (asking first if its model was changed); resolves to whether it closed. */
+    closeTab(id: number): Promise<boolean>;
     /** the objects selected; the last is the active one */
     readonly selection: Signal<Object3D[]>;
     /** the Unity package open in the Package panel, if any */
     readonly package: Signal<OpenedPackage | null>;
-    /** Opens files: model files (with the files they use) and Unity packages. */
+    /** edit mode: the mesh edited, its selection, and the undo history */
+    readonly edit: EditMode;
+    /** the UV view, and whether it shows (View → UV view) */
+    readonly uv: { readonly view: UVView; readonly shown: Signal<boolean>; readonly editor: UVEditor };
+    /** Opens files: model files (with the files they use); Unity packages go to the Asset Library. */
     openFiles(files: (File | ModelerFile)[], mode?: OpenMode): Promise<void>;
+    /** the Asset Library: Unity packages and model files imported into it, kept between visits */
+    readonly assets: ModelerAssetLibrary;
+    /** Imports files into the Asset Library (asking about ones already in it), and shows it. */
+    importAssets(files: (File | ModelerFile)[]): Promise<void>;
+    /** Adds assets of the library to the model open (a new one if none), or opens them as the model. */
+    useAssets(assets: LibraryAsset[], mode?: OpenMode): Promise<void>;
+    /** Opens the Asset Library window. */
+    showLibrary(): void;
     /** Opens prefabs and models of the open Unity package. */
     openFromPackage(pick: UnityPick, mode?: OpenMode): Promise<void>;
     /** Exports the model (or the selected objects); asks for options where the format has them. */
@@ -48,10 +108,17 @@ export interface Modeler {
     dispose(): void;
 }
 
-const OPENABLE = [...MODEL_FILES, '.unitypackage', '.bin', '.mtl', ...ASSET_TYPES.texture];
+/** what Open… offers: models and the files they use */
+const OPENABLE = [...MODEL_FILES, '.bin', '.mtl', ...ASSET_TYPES.texture];
+/** what Import asset… offers: those, and Unity packages */
+const IMPORTABLE = [...OPENABLE, '.unitypackage'];
+const isPackage = (name: string) => name.toLowerCase().endsWith('.unitypackage');
 const isTyping = (t: EventTarget | null) =>
     t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 const mod = (e: KeyboardEvent) => e.ctrlKey || e.metaKey;
+/** Shade auto smooth's angle in degrees, as Blender's default */
+const AUTO_SMOOTH = 30;
+const range = (n: number) => Array.from({ length: n }, (_, i) => i);
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const fmt = (x: number) => String(+x.toFixed(3));
 const kindOf = (o: Object3D) =>
@@ -79,6 +146,8 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     const root = <div className="modeler">{stage}</div> as HTMLElement;
     container.append(root);
     const viewport = new ModelViewport(stage);
+    const editMode = new EditMode(viewport);
+    const editing = () => editMode.mesh.get();
 
     const message = new Signal('');
     let messageTimer = 0;
@@ -103,12 +172,100 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
 
     /* ── the model ─────────────────────────────────────────────── */
 
-    const setModel = (doc: ModelDoc | null) => {
+    /* ── tabs: the models open ──────────────────────────────────── */
+
+    /** a model open, with what's put aside while another tab shows */
+    interface Tab extends ModelTab {
+        doc: ModelDoc | null;
+        selection: Object3D[];
+        edit: EditModeState | null;
+        view: ModelViewState | null;
+    }
+    let nextTab = 1;
+    const blankTab = (doc: ModelDoc | null = null): Tab => ({ id: nextTab++, doc, selection: [], edit: null, view: null });
+    const tabs = new Signal<readonly Tab[]>([blankTab()]);
+    const activeTab = new Signal<number>(tabs.get()[0].id);
+    const currentTab = () => tabs.get().find((t) => t.id === activeTab.get())!;
+    const historyOf = (t: Tab) => (t.id === activeTab.get() ? editMode.history : t.edit?.history);
+    /** whether a tab's model was changed (has something to undo) */
+    const changedTab = (t: Tab) => !!historyOf(t)?.canUndo.get();
+    /** an empty tab: no model, or a new one nothing was done to, to put a model opened in */
+    const isBlank = (t: Tab) => !t.doc || (!t.doc.root.children.length && !changedTab(t));
+    const forgetMirrors = (doc: ModelDoc | null) => doc?.root.traverse((o) => { mirrors.delete(o as Mesh); });
+    let showing = 0;
+    /** shows a tab's model as it was left */
+    const showTab = (tab: Tab) => {
+        const doc = tab.doc;
         model.set(doc);
-        selection.set([]);
         viewport.setModel(doc);
+        if (tab.edit) editMode.resume(tab.edit);
+        tab.edit = null;
+        doc?.root.traverse((o) => { const m = mirrors.get(o as Mesh); if (m) viewport.setMirror(o as Mesh, m.axes); });
+        const kept = new Set<Object3D>();
+        doc?.root.traverse((o) => { kept.add(o); });
+        selection.set(tab.selection.filter((o) => kept.has(o)));
         bump();
-        requestAnimationFrame(() => { layout(); viewport.frame(undefined, false); });
+        tabs.set([...tabs.get()]);
+        const view = tab.view;
+        const token = ++showing;
+        requestAnimationFrame(() => {
+            if (token !== showing) return;
+            layout();
+            if (view) viewport.setViewState(view);
+            else viewport.frame(undefined, false);
+        });
+    };
+    /** puts the tab showing aside, as it is */
+    const stashTab = () => {
+        const tab = currentTab();
+        tab.selection = selection.get();
+        tab.edit = editMode.suspend();
+        tab.view = viewport.viewState();
+    };
+    const switchTab = (id: number) => {
+        if (id === activeTab.get() || !tabs.get().some((t) => t.id === id)) return;
+        stashTab();
+        activeTab.set(id);
+        showTab(currentTab());
+    };
+    /** opens a model in a tab of its own (the one showing, if it's empty) */
+    const openTab = (doc: ModelDoc) => {
+        if (isBlank(currentTab())) return setModel(doc);
+        stashTab();
+        const tab = blankTab(doc);
+        tabs.set([...tabs.get(), tab]);
+        activeTab.set(tab.id);
+        showTab(tab);
+    };
+    const closeTab = async (id: number): Promise<boolean> => {
+        const tab = tabs.get().find((t) => t.id === id);
+        if (!tab) return false;
+        if (tab.doc && changedTab(tab) && !(await confirmBox('Close the model', `Close ${tab.doc.name}? Its changes go with it, unless it was exported.`, 'Close', 'Cancel', true))) return false;
+        const list = tabs.get();
+        const at = list.indexOf(tab);
+        forgetMirrors(tab.doc);
+        if (tab.id !== activeTab.get()) {
+            tabs.set(list.filter((t) => t !== tab));
+            return true;
+        }
+        editMode.reset();
+        const rest = list.filter((t) => t !== tab);
+        const next = rest[Math.min(at, rest.length - 1)] ?? blankTab();
+        tabs.set(rest.length ? rest : [next]);
+        activeTab.set(next.id);
+        showTab(next);
+        say(tab.doc ? `Closed ${tab.doc.name}` : '');
+        return true;
+    };
+    /** puts a model in the tab showing, in place of its own */
+    const setModel = (doc: ModelDoc | null) => {
+        const tab = currentTab();
+        editMode.reset();
+        forgetMirrors(tab.doc);
+        tab.doc = doc;
+        tab.selection = [];
+        tab.view = null;
+        showTab(tab);
     };
     const objectById = (id: string | null) => (id ? model.get()?.root.getObjectByProperty('uuid', id) ?? null : null);
 
@@ -122,7 +279,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             bump();
             say(`Added ${doc.name} to ${current.name}`);
         } else {
-            setModel(doc);
+            openTab(doc);
             say(`Opened ${doc.name}`);
         }
         const notes = model.get()?.notes ?? [];
@@ -146,6 +303,12 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     let batch = 0;
     const openFiles = async (files: (File | ModelerFile)[], mode: OpenMode = 'open') => {
         if (!files.length) return;
+        // packages go to the Asset Library (unless the Package panel is on)
+        if (!options.packagePanel && files.some((f) => isPackage(f.name))) {
+            const rest = files.filter((f) => !isPackage(f.name));
+            if (rest.length) await openFiles(rest, mode);
+            return importAssets(files.filter((f) => isPackage(f.name)));
+        }
         // (says why nothing opened, once the Loading box has gone)
         const nothing = await loading(`Loading ${files.length === 1 ? files[0].name : plural(files.length, 'file')}…`, () => readAndOpen(files, mode));
         if (nothing) await alertBox('Nothing to open', nothing);
@@ -193,9 +356,279 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
 
     /** asks for files to open */
     const openAction = (mode: OpenMode) => guard(async () => {
-        const files = await pickFiles({ accept: OPENABLE, multiple: true });
+        const files = await pickFiles({ accept: options.packagePanel ? IMPORTABLE : OPENABLE, multiple: true });
         if (files.length) await openFiles(files, mode);
     });
+
+    /* ── the Asset Library ─────────────────────────────────────── */
+
+    const assets = new ModelerAssetLibrary(options.libraryStore ?? deferredLibraryStore(indexedDbLibraryStore().then((s) => s ?? memoryLibraryStore())));
+    void assets.refresh().catch(fail);
+    /** packages read this visit, by import: reading one again takes seconds */
+    const readPackages = new Map<string, Promise<OpenedPackage>>();
+    /** imports of files put into the model library this visit */
+    const loadedImports = new Set<string>();
+    const readImportPackage = (importId: string) => {
+        let p = readPackages.get(importId);
+        if (!p) {
+            p = assets.filesOf(importId).then(([file]) => library.readPackage(file));
+            p.catch(() => readPackages.delete(importId));
+            readPackages.set(importId, p);
+        }
+        return p;
+    };
+    /** what to do with an import like one in the library already; null: skip it */
+    const askDuplicate = async (name: string, hash: string): Promise<{ name: string; replace?: string } | null> => {
+        const dup = assets.findDuplicate(name, hash);
+        if (!dup) return { name };
+        const answer = dup.kind === 'same'
+            ? await ask('Already in the library', `${name} is in the Asset Library already, as “${dup.existing.name}”: the same files.`, [
+                { label: 'Keep both', value: 'both' },
+                { label: 'Skip', value: 'skip', primary: true },
+            ])
+            : await ask('One of that name', `The Asset Library has “${dup.existing.name}” already, with other contents. Replace it, keep both, or skip this one?`, [
+                { label: 'Skip', value: 'skip' },
+                { label: 'Keep both', value: 'both' },
+                { label: 'Replace', value: 'replace', primary: true, danger: true },
+            ]);
+        if (answer === 'replace') return { name: dup.existing.name, replace: dup.existing.id };
+        if (answer === 'both') return { name: assets.freeName(name) };
+        return null;
+    };
+    let persisted = false;
+    const importAssets = async (input: (File | ModelerFile)[]) => {
+        if (!input.length) return;
+        const files = await Promise.all(input.map(async (f): Promise<ModelerFile> => (f instanceof Blob ? { name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) } : f)));
+        // ask the browser to keep the library when the disk fills (a packs' worth is big)
+        if (!persisted) { persisted = true; void (navigator.storage as { persist?: () => Promise<boolean> } | undefined)?.persist?.().catch(() => {}); }
+        const packages = files.filter((f) => isPackage(f.name));
+        const rest = files.filter((f) => !isPackage(f.name));
+        if (rest.length && !rest.some((f) => isModelFile(f.name))) {
+            if (!packages.length) return alertBox('Nothing to import', `Import .unitypackage files, or ${MODEL_FILES.join(', ')} files (with the textures, .bin and .mtl files they use).`);
+            rest.length = 0;
+        }
+        const added: string[] = [];
+        let assetCount = 0;
+        for (const file of packages) {
+            const name = file.name.replace(/\.unitypackage$/i, '');
+            const hash = await loading(`Reading ${file.name}…`, () => sha256(file.bytes));
+            const choice = await askDuplicate(name, hash);
+            if (!choice) continue;
+            const entry = await loading(`Importing ${file.name}…`, async () => {
+                const opened = await library.readPackage(file);
+                step(`Saving ${file.name} into the Asset Library…`);
+                if (choice.replace) { await assets.remove(choice.replace); readPackages.delete(choice.replace); }
+                const e = await assets.addPackage(file, opened.contents, { name: choice.name, hash });
+                readPackages.set(e.id, Promise.resolve(opened));
+                assetCount += opened.contents.prefabs.length + opened.contents.models.length;
+                return e;
+            });
+            added.push(entry.id);
+        }
+        if (rest.length) {
+            const name = ModelerAssetLibrary.filesName(rest);
+            const hash = await ModelerAssetLibrary.filesHash(rest);
+            const choice = await askDuplicate(name, hash);
+            if (choice) {
+                const entry = await loading('Saving into the Asset Library…', async () => {
+                    if (choice.replace) { await assets.remove(choice.replace); loadedImports.delete(choice.replace); }
+                    return assets.addFiles(rest, { name: choice.name, hash });
+                });
+                assetCount += rest.filter((f) => isModelFile(f.name)).length;
+                added.push(entry.id);
+            }
+        }
+        say('');
+        if (!added.length) return;
+        if (!assets.store.lasting) toast('This browser won\'t keep the Asset Library between visits: its storage is off', { kind: 'error', ms: 6000 });
+        say(`Imported ${plural(assetCount, 'asset')} into the Asset Library`);
+        librarySheetView.show(`i:${added[added.length - 1]}`);
+    };
+    const importAction = guard(async () => {
+        const files = await pickFiles({ accept: IMPORTABLE, multiple: true });
+        if (files.length) await importAssets(files);
+    });
+    /** one use of the model library at a time: the thumbnails' and the user's take turns */
+    let turn: Promise<unknown> = Promise.resolve();
+    const exclusive = <T,>(fn: () => Promise<T>): Promise<T> => {
+        const r = turn.then(fn);
+        turn = r.catch(() => undefined);
+        return r;
+    };
+    /** assets of the library as models: one for the assets of each import, or (`each`) one each */
+    const loadAssets = (list: LibraryAsset[], each = false) => exclusive(() => loadAssetsNow(list, each));
+    const loadAssetsNow = async (list: LibraryAsset[], each = false): Promise<ModelDoc[]> => {
+        const byImport = new Map<string, LibraryAsset[]>();
+        for (const a of list) (byImport.get(a.importId) ?? byImport.set(a.importId, []).get(a.importId)!).push(a);
+        const docs: ModelDoc[] = [];
+        for (const [importId, items] of byImport) {
+            const entry = assets.imports.get().find((i) => i.id === importId);
+            if (!entry) continue;
+            if (entry.kind === 'package') {
+                const opened = await readImportPackage(importId);
+                const of = (group: LibraryAsset[]) => library.openUnity(opened, {
+                    prefabs: group.filter((a) => a.kind === 'prefab').map((a) => a.path),
+                    models: group.filter((a) => a.kind === 'model').map((a) => a.path),
+                });
+                if (each) for (const a of items) docs.push(await of([a]));
+                else docs.push(await of(items));
+            } else {
+                const folder = `library/${importId}`;
+                if (!loadedImports.has(importId)) {
+                    library.addFiles(await assets.filesOf(importId), folder);
+                    loadedImports.add(importId);
+                }
+                for (const a of items) docs.push(await library.openFile(`${folder}/${a.path}`));
+            }
+        }
+        return docs;
+    };
+    /** adds assets to the model open (a new one if none), or opens them as the model */
+    const useAssets = async (list: LibraryAsset[], mode: OpenMode = 'add') => {
+        if (!list.length) return;
+        const label = list.length === 1 ? list[0].name : plural(list.length, 'asset');
+        const doc = await loading(`Opening ${label}…`, async () => {
+            const docs = await loadAssets(list);
+            const [first, ...others] = docs;
+            if (!first) throw new Error('Those assets are no longer in the library');
+            for (const d of others) mergeModel(first, d);
+            if (docs.length > 1 || list.length > 1) first.name = list.length === 1 ? list[0].name : first.name;
+            return first;
+        });
+        librarySheetView.open.set(false);
+        take(doc, mode === 'add' && model.get() ? 'add' : 'open');
+    };
+    const removeImport = async (importId: string) => {
+        const entry = assets.imports.get().find((i) => i.id === importId);
+        if (!entry) return;
+        const n = assets.assets.get().filter((a) => a.importId === importId).length;
+        if (!(await confirmBox('Remove import', `Take “${entry.name}” and its ${plural(n, 'asset')} out of the Asset Library? Models opened from it stay as they are.`, 'Remove', 'Cancel', true))) return;
+        await assets.remove(importId);
+        readPackages.delete(importId);
+        loadedImports.delete(importId);
+        librarySheetView.folder.set('all');
+        say(`Removed ${entry.name} from the Asset Library`);
+    };
+    /** asks how, then saves assets as files: one asset's, or several in a zip, a folder each */
+    const exportAssets = async (list: LibraryAsset[]) => {
+        if (!list.length) return;
+        const label = list.length === 1 ? list[0].name : plural(list.length, 'asset');
+        const r = await promptBox(`Export ${label}`, {
+            message: list.length > 1 ? 'Each asset as a model of its own, all in one .zip, a folder each.' : undefined,
+            fields: [
+                { name: 'format', label: 'Format', type: 'select', value: 'glb', options: [
+                    { value: 'glb', label: 'glTF binary (.glb)' },
+                    { value: 'gltf', label: 'glTF (.gltf, with its .bin and textures)' },
+                    { value: 'obj', label: 'OBJ (.obj, with its .mtl and textures)' },
+                    { value: 'stl', label: 'STL, for 3D printing (millimetres, Z up, binary)' },
+                ] },
+            ],
+            ok: 'Export',
+        });
+        if (!r) return;
+        const format = r.format as ExportFormat;
+        const files = await loading(`Exporting ${label}…`, async () => {
+            const docs = await loadAssets(list, true);
+            const out: ExportFiles = {};
+            const used = new Set<string>();
+            for (const [i, doc] of docs.entries()) {
+                const name = fileNameOf(list[i]?.name ?? doc.name);
+                step(`Exporting ${name} (${i + 1} of ${docs.length})…`);
+                const one: ExportFiles = format === 'glb' ? { [`${name}.glb`]: await exportGlb(doc) }
+                    : format === 'gltf' ? await exportGltf(doc)
+                    : format === 'obj' ? await exportObj(doc)
+                    : await exportStl(doc, { binary: true, up: 'z', scale: 1000 });
+                if (docs.length === 1) return one;
+                // a folder each; the same name twice (a prefab and its model): "Crate (2)"
+                let dir = name;
+                for (let n = 2; used.has(dir.toLowerCase()); n++) dir = `${name} (${n})`;
+                used.add(dir.toLowerCase());
+                for (const [file, bytes] of Object.entries(one)) out[`${dir}/${file}`] = bytes;
+            }
+            return out;
+        });
+        const names = Object.keys(files);
+        const saved = names.length === 1 || list.length === 1
+            ? await saveFiles(files, `${fileNameOf(list[0].name)}.zip`)
+            : await saveFiles({ 'Assets.zip': zip(files) });
+        say(saved ? `Exported ${label}` : '');
+    };
+    /** asks, then forgets assets (an import left with none goes too) */
+    const removeAssets = async (list: LibraryAsset[]) => {
+        if (!list.length) return;
+        const label = list.length === 1 ? `“${list[0].name}”` : plural(list.length, 'asset');
+        if (!(await confirmBox('Remove from the library', `Take ${label} out of the Asset Library? Models opened from ${list.length === 1 ? 'it' : 'them'} stay as they are. An import left with nothing in it goes too.`, 'Remove', 'Cancel', true))) return;
+        const emptied = await assets.removeAssets(list.map((a) => a.id));
+        for (const id of emptied) { readPackages.delete(id); loadedImports.delete(id); }
+        if (emptied.includes(librarySheetView.folder.get()?.replace(/^[if]:([^:]+).*$/, '$1') ?? '')) librarySheetView.folder.set('all');
+        say(`Removed ${label} from the Asset Library`);
+    };
+    /* ── the Asset Library's thumbnails ─────────────────────────── */
+
+    /** pictures of the assets, by id, as object URLs */
+    const thumbUrls = new Signal<ReadonlyMap<string, string>>(new Map());
+    const libraryStatus = new Signal('');
+    const thumbFailed = new Set<string>();
+    const thumbRenderer = new ThumbnailRenderer();
+    let thumbsRead: Promise<void> | null = null;
+    let thumbing = false;
+    let disposed = false;
+    const setThumbs = (change: (m: Map<string, string>) => void) => { const m = new Map(thumbUrls.get()); change(m); thumbUrls.set(m); };
+    /** the pictures kept from earlier visits */
+    const readThumbs = () => (thumbsRead ??= assets.store.thumbs().then((kept) => setThumbs((m) => {
+        for (const [id, blob] of kept) if (!m.has(id)) m.set(id, URL.createObjectURL(blob));
+    })).catch(() => undefined));
+    /** makes the pictures that are missing, one at a time, giving way to anything the user does */
+    const makeThumbs = async () => {
+        if (thumbing || options.thumbnails === false) return;
+        thumbing = true;
+        try {
+            await readThumbs();
+            let made = 0;
+            for (;;) {
+                if (disposed) return;
+                const todo = assets.assets.get().filter((a) => !thumbUrls.get().has(a.id) && !thumbFailed.has(a.id));
+                if (!todo.length) break;
+                libraryStatus.set(`Making thumbnails: ${made.toLocaleString('en')} of ${(made + todo.length).toLocaleString('en')}`);
+                const a = todo[0];
+                try {
+                    const blob = await exclusive(async () => {
+                        const [doc] = await loadAssetsNow([a], true);
+                        if (!doc) throw new Error('no longer in the library');
+                        return thumbRenderer.render(doc);
+                    });
+                    // (it may have been removed meanwhile)
+                    if (disposed || !assets.assets.get().some((x) => x.id === a.id)) continue;
+                    await assets.store.putThumb(a.id, blob);
+                    setThumbs((m) => m.set(a.id, URL.createObjectURL(blob)));
+                    made++;
+                } catch {
+                    thumbFailed.add(a.id); // shown by its format's name; tried again next visit
+                }
+                await new Promise((r) => setTimeout(r, 0));
+            }
+        } finally {
+            thumbing = false;
+            libraryStatus.set('');
+            thumbRenderer.release();
+        }
+    };
+    // pictures of assets taken out of the library are let go
+    const offThumbAssets = assets.assets.subscribe((list) => {
+        const ids = new Set(list.map((a) => a.id));
+        if (![...thumbUrls.get().keys()].some((id) => !ids.has(id))) return;
+        setThumbs((m) => { for (const [id, url] of m) if (!ids.has(id)) { URL.revokeObjectURL(url); m.delete(id); } });
+    });
+
+    const librarySheetView = librarySheet(assets, {
+        importAssets: async () => { const files = await pickFiles({ accept: IMPORTABLE, multiple: true }); if (files.length) await importAssets(files); },
+        use: (list, mode) => useAssets(list, mode).catch(fail),
+        exportAssets: (list) => exportAssets(list).catch(fail),
+        removeAssets: (list) => removeAssets(list).catch(fail),
+        removeImport: (id) => removeImport(id).catch(fail),
+    }, { thumbnails: thumbUrls, status: libraryStatus });
+    const offLibraryOpen = librarySheetView.open.subscribe((shown) => { if (shown) void makeThumbs(); });
+    const showLibrary = () => librarySheetView.show();
 
     /* ── exporting ─────────────────────────────────────────────── */
 
@@ -225,10 +658,10 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             });
             if (!r) return;
             objects = r.selected ? selected : undefined;
-            files = exportStl(doc, {
+            files = await withModifiers(() => exportStl(doc, {
                 objects, binary: r.binary === true, up: r.up === 'y' ? 'y' : 'z', perMesh: r.perMesh === true,
                 scale: r.units === 'as-is' ? 1 : 1000, height: r.units === 'height' ? Number(r.height) || undefined : undefined,
-            });
+            }));
         } else {
             if (selected.length) {
                 const r = await promptBox(`Export ${format === 'glb' ? 'glTF binary (.glb)' : format === 'gltf' ? 'glTF (.gltf)' : 'OBJ'}`, { fields: [only], ok: 'Export' });
@@ -237,9 +670,9 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             }
             say('Exporting…', 0);
             const name = fileNameOf(doc.name);
-            files = format === 'glb' ? { [`${name}.glb`]: await exportGlb(doc, { objects }) }
+            files = await withModifiers(async () => format === 'glb' ? { [`${name}.glb`]: await exportGlb(doc, { objects }) }
                 : format === 'gltf' ? await exportGltf(doc, { objects })
-                : await exportObj(doc, { objects });
+                : await exportObj(doc, { objects }));
         }
         const saved = await saveFiles(files, `${fileNameOf(doc.name)}.zip`);
         say(saved ? `Exported ${Object.keys(files).length === 1 ? Object.keys(files)[0] : plural(Object.keys(files).length, 'file')}` : '');
@@ -269,12 +702,337 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         hide(objects().filter((o) => !keep.has(o) && o.visible), false);
     };
 
+    /* ── edit mode ─────────────────────────────────────────────── */
+
+    const isMesh = (o: Object3D | undefined): o is Mesh => !!o && (o as Mesh).isMesh === true;
+    /** Tab: edits the active mesh, or goes back to object mode */
+    const toggleEdit = () => {
+        if (editing()) return editMode.toggle(null);
+        const sel = selection.get();
+        const o = sel[sel.length - 1];
+        if (!isMesh(o)) return say(o ? `${o.name || 'This'} is not a mesh: select a mesh to edit it` : 'Select a mesh to edit it (Tab)');
+        if (!isShown(o)) return say(`${o.name || 'This mesh'} is hidden`);
+        selection.set([o]);
+        editMode.toggle(o);
+    };
+    const isShown = (o: Object3D) => { for (let at: Object3D | null = o; at; at = at.parent) if (!at.visible) return false; return true; };
+    const editAll = () => editMode.change('Select all', (e) => e.selectAll());
+    const editNone = () => editMode.change('Select none', (e) => e.clearSelection());
+    const editInvert = () => editMode.change('Invert selection', (e) => e.invertSelection());
+    const editLinked = () => editMode.change('Select linked', (e) => e.selectLinked());
+    const transform = (kind: TransformKind) => { const why = editMode.transform(kind); if (why) say(why); };
+
+    /* ── objects: adding, transforming, duplicating, deleting ──── */
+
+    /** the material new shapes get (one, shared, as Blender's default) */
+    /** the material shapes added to a model share (each model its own, so changing it changes only that model's) */
+    const shapeMaterials = new WeakMap<ModelDoc, Material>();
+    const newMaterial = () => {
+        const doc = model.get();
+        if (!doc) return freshMaterial();
+        let m = shapeMaterials.get(doc);
+        if (!m) shapeMaterials.set(doc, (m = freshMaterial()));
+        return m;
+    };
+    /** a new material, with a name none of the model's has: Material, then Material.001 */
+    const freshMaterial = () => {
+        const taken = new Set(modelMaterials().map((m) => m.name));
+        let name = 'Material';
+        for (let i = 1; taken.has(name); i++) name = `Material.${String(i).padStart(3, '0')}`;
+        return new MeshStandardMaterial({ name, color: 0xa0a0a0, roughness: 0.5 });
+    };
+    const modelMaterials = () => {
+        const out = new Set<Material>();
+        model.get()?.root.traverse((o) => { if ((o as Mesh).isMesh) for (const m of materialsOf(o as Mesh)) out.add(m); });
+        return [...out];
+    };
+    const materials = materialPanel({
+        editMode,
+        materials: modelMaterials,
+        newMaterial: freshMaterial,
+        changed: (rebuild) => { if (rebuild) bump(); },
+        say,
+        fail,
+    });
+    /** a name no object of the model has: Cube, then Cube.001, as Blender's */
+    const uniqueName = (base: string) => {
+        const taken = new Set(objects().map((o) => o.name));
+        if (!taken.has(base)) return base;
+        for (let i = 1; ; i++) {
+            const name = `${base}.${String(i).padStart(3, '0')}`;
+            if (!taken.has(name)) return name;
+        }
+    };
+    const isBone = (o: Object3D) => (o as { isBone?: boolean }).isBone === true;
+    const topLevel = (list: Object3D[]) => list.filter((o) => !list.some((p) => p !== o && isUnder(o, p)));
+    const isUnder = (o: Object3D, p: Object3D) => { for (let a = o.parent; a; a = a.parent) if (a === p) return true; return false; };
+    /** Shift+A: a shape at the origin; in edit mode, into the mesh */
+    const addPrimitive = (kind: PrimitiveKind) => {
+        const name = PRIMITIVE_NAMES[kind];
+        const part = buildPrimitive(kind);
+        const mesh = editing();
+        if (mesh) {
+            mesh.updateWorldMatrix(true, false);
+            const why = editMode.addInto(part, new Matrix4().copy(mesh.matrixWorld).invert(), `Add ${name}`);
+            return say(why ?? `Added a ${name.toLowerCase()} to ${mesh.name || 'the mesh'}`);
+        }
+        if (!model.get()) setModel(emptyModel('Untitled'));
+        const doc = model.get()!;
+        const geometry = part.toGeometry();
+        const object = new Mesh(geometry, newMaterial());
+        object.name = uniqueName(name);
+        editMode.adopt(object, part);
+        const before = selection.get();
+        editMode.history.push({
+            label: `Add ${name}`,
+            apply: () => { doc.root.add(object); selection.set([object]); bump(); },
+            revert: () => { doc.root.remove(object); selection.set(before.filter((o) => o.parent)); bump(); },
+        });
+        say(`Added ${object.name}`);
+    };
+    /** G, R, S in object mode */
+    const transformObjects = (kind: TransformKind) => {
+        const why = editMode.transformObjects(kind, selection.get(), { done: bump });
+        if (why) say(why);
+    };
+    /** X or Delete in object mode: the selected objects (with what's under them) */
+    const deleteObjects = () => {
+        const doc = model.get();
+        const list = topLevel(selection.get());
+        if (!doc || !list.length) return say('Select objects to delete');
+        if (list.some(isBone)) return say('Bones can\'t be deleted on their own yet: delete their armature with the meshes it moves');
+        // a skinned mesh left behind would lose its bones
+        const going = new Set<Object3D>();
+        for (const o of list) o.traverse((d) => going.add(d));
+        const stranded: string[] = [];
+        doc.root.traverse((o) => {
+            const skinned = o as { isSkinnedMesh?: boolean; skeleton?: { bones: Object3D[] } } & Object3D;
+            if (skinned.isSkinnedMesh && !going.has(o) && skinned.skeleton?.bones.some((b) => going.has(b))) stranded.push(o.name || 'a skinned mesh');
+        });
+        if (stranded.length) return say(`${stranded.slice(0, 3).join(', ')} ${stranded.length === 1 ? 'uses' : 'use'} bones of what's selected: delete ${stranded.length === 1 ? 'it' : 'them'} too`);
+        const places = list.map((o) => ({ o, parent: o.parent!, index: o.parent!.children.indexOf(o) }));
+        editMode.history.push({
+            label: list.length === 1 ? `Delete ${list[0].name || 'object'}` : `Delete ${list.length} objects`,
+            apply: () => { for (const p of places) p.parent.remove(p.o); selection.set([]); bump(); },
+            revert: () => {
+                for (const p of [...places].sort((a, b) => a.index - b.index)) {
+                    p.parent.add(p.o);
+                    p.parent.children.splice(p.parent.children.indexOf(p.o), 1);
+                    p.parent.children.splice(Math.min(p.index, p.parent.children.length), 0, p.o);
+                }
+                selection.set(list);
+                bump();
+            },
+        });
+        say(`Deleted ${list.length === 1 ? list[0].name || 'the object' : plural(list.length, 'object')}`);
+    };
+    /** Shift+D in object mode: copies of the selected objects (their own meshes), then moves them */
+    const duplicateObjects = () => {
+        const list = topLevel(selection.get());
+        if (!list.length) return say('Select objects to duplicate');
+        let rigged = false;
+        for (const o of list) o.traverse((d) => { if (isBone(d) || (d as { isSkinnedMesh?: boolean }).isSkinnedMesh) rigged = true; });
+        if (rigged) return say('Duplicating armatures and skinned meshes comes with rigging (milestone 5)');
+        const before = selection.get();
+        const copies = list.map((o) => {
+            const c = o.clone(true);
+            // each mesh a geometry of its own, and its edit mesh (quads and all) copied with it
+            const from: Mesh[] = [];
+            o.traverse((d) => { if ((d as Mesh).isMesh) from.push(d as Mesh); });
+            let k = 0;
+            c.traverse((d) => {
+                if (!(d as Mesh).isMesh) return;
+                const mesh = d as Mesh;
+                const original = from[k++];
+                const known = editMode.knownEditMesh(original);
+                mesh.geometry = mesh.geometry.clone();
+                if (known) editMode.adopt(mesh, known.clone());
+                const mirror = mirrors.get(original);
+                if (mirror) putMirror(mesh, { ...mirror, axes: [...mirror.axes] });
+            });
+            c.name = uniqueName(o.name || 'Object');
+            return { c, parent: o.parent! };
+        });
+        const add = () => { for (const { c, parent } of copies) if (c.parent !== parent) parent.add(c); selection.set(copies.map((x) => x.c)); bump(); };
+        const remove = () => { for (const { c, parent } of copies) parent.remove(c); selection.set(before); bump(); };
+        add();
+        const why = editMode.transformObjects('move', copies.map((x) => x.c), { label: 'Duplicate', before: remove, after: add, done: bump });
+        if (why) { remove(); say(why); }
+    };
+    const newModel = () => openTab(emptyModel('Untitled'));
+
+    /* ── the mirror modifier ───────────────────────────────────── */
+
+    /** each mesh's mirror modifier: shown mirrored as you edit, applied on export */
+    const mirrors = new Map<Mesh, MirrorSettings>();
+    const AXIS_INDEX = { x: 0, y: 1, z: 2 } as const;
+    editMode.clipAxes = (mesh) => {
+        const m = mirrors.get(mesh);
+        return m?.clip ? m.axes.map((a) => AXIS_INDEX[a]) : [];
+    };
+    const putMirror = (mesh: Mesh, settings: MirrorSettings | null) => {
+        if (settings) mirrors.set(mesh, settings);
+        else mirrors.delete(mesh);
+        viewport.setMirror(mesh, settings?.axes ?? []);
+        bump();
+    };
+    /** changes a mesh's mirror (null: removes it), one undo step */
+    const setMirror = (mesh: Mesh, settings: MirrorSettings | null, label: string) => {
+        const before = mirrors.get(mesh) ?? null;
+        editMode.history.push({ label, apply: () => putMirror(mesh, settings), revert: () => putMirror(mesh, before) });
+    };
+    /** the meshes a modifier command is for: the one edited, else the selected meshes */
+    const modifierTargets = (): Mesh[] => {
+        const m = editing();
+        return m ? [m] : selection.get().filter(isMesh);
+    };
+    const addMirror = () => {
+        const targets = modifierTargets().filter((m) => !mirrors.has(m));
+        if (!targets.length) return say(modifierTargets().length ? 'It has a mirror already' : 'Select a mesh to mirror');
+        const rigged = targets.find((m) => editMode.editMeshOf(m).vertexLayout.length);
+        if (rigged) return say(`${rigged.name || 'That mesh'} has skin weights or shape keys: mirroring those comes with rigging`);
+        const befores = targets.map((m) => mirrors.get(m) ?? null);
+        editMode.history.push({
+            label: 'Add mirror',
+            apply: () => { for (const m of targets) putMirror(m, { axes: ['x'], clip: false, merge: true }); },
+            revert: () => targets.forEach((m, i) => putMirror(m, befores[i])),
+        });
+        say(`Mirrored ${targets.length === 1 ? targets[0].name || 'the mesh' : plural(targets.length, 'mesh', 'meshes')} across X`);
+    };
+    /** bakes the mirror into the mesh, one undo step */
+    const applyMirror = () => {
+        if (editing()) return say('Tab to object mode to apply a modifier');
+        const targets = modifierTargets().filter((m) => mirrors.has(m));
+        if (!targets.length) return say('Select a mesh with a mirror');
+        const was = targets.map((m) => mirrors.get(m)!);
+        editMode.modifyMeshes(targets, 'Apply mirror', (e) => {
+            const m = targets.find((t) => editMode.editMeshOf(t) === e)!;
+            for (const a of mirrors.get(m)!.axes) e.mirror(AXIS_INDEX[a], mirrors.get(m)!.merge);
+            return true;
+        }, {
+            apply: () => { for (const m of targets) putMirror(m, null); },
+            revert: () => targets.forEach((m, i) => putMirror(m, was[i])),
+        });
+        say(`Applied the mirror to ${targets.length === 1 ? targets[0].name || 'the mesh' : plural(targets.length, 'mesh', 'meshes')}`);
+    };
+    const removeMirror = () => {
+        const targets = modifierTargets().filter((m) => mirrors.has(m));
+        if (!targets.length) return say('Select a mesh with a mirror');
+        const was = targets.map((m) => mirrors.get(m)!);
+        editMode.history.push({
+            label: 'Remove mirror',
+            apply: () => { for (const m of targets) putMirror(m, null); },
+            revert: () => targets.forEach((m, i) => putMirror(m, was[i])),
+        });
+    };
+    /** runs `work` (an export) with the mirrors applied to the meshes, as they look */
+    const withModifiers = async <T,>(work: () => Promise<T> | T): Promise<T> => {
+        const doc = model.get();
+        const swapped: { mesh: Mesh; geometry: Mesh['geometry'] }[] = [];
+        try {
+            for (const [mesh, m] of mirrors) {
+                if (!doc || !isUnder(mesh, doc.root)) continue;
+                const applied = editMode.editMeshOf(mesh).clone();
+                for (const a of m.axes) applied.mirror(AXIS_INDEX[a], m.merge);
+                swapped.push({ mesh, geometry: mesh.geometry });
+                mesh.geometry = applied.toGeometry();
+            }
+            return await work();
+        } finally {
+            for (const { mesh, geometry } of swapped) {
+                mesh.geometry.dispose();
+                mesh.geometry = geometry;
+            }
+        }
+    };
+    const extrude = () => { const why = editMode.extrude(); if (why) say(why); };
+    const inset = () => { const why = editMode.inset(); if (why) say(why); };
+    const bevel = () => { const why = editMode.bevel(); if (why) say(why); };
+    const loopCut = () => { const why = editMode.loopCut(); if (why) say(why); };
+    const fill = () => {
+        let result: number | string = '';
+        editMode.modify('Fill', (e) => typeof (result = e.fill()) === 'number');
+        say(typeof result === 'string' ? result : 'Filled (Ctrl+Z undoes)');
+    };
+    const what = (mode: SelectMode, n: number) => plural(n, mode === 'vertex' ? 'vertex' : mode, mode === 'vertex' ? 'vertices' : undefined);
+    const deleteSelected = (mode: SelectMode = editMode.selectMode.get()) => {
+        const edit = editMode.edit;
+        if (!edit) return;
+        const n = edit.selected(mode).size;
+        if (!n) return say(`No ${mode === 'vertex' ? 'vertices' : `${mode}s`} selected`);
+        editMode.modify(`Delete ${what(mode, n)}`, (e) => e.deleteSelected(mode) > 0);
+        say(`Deleted ${what(mode, n)} (Ctrl+Z undoes)`);
+    };
+    const mergeAtCenter = () => {
+        let n = 0;
+        if (!editMode.modify('Merge at center', (e) => (n = e.mergeAtCenter()) > 0)) return say('Select two vertices or more to merge');
+        say(`Merged ${plural(n + 1, 'vertex', 'vertices')} into one`);
+    };
+    const mergeByDistance = () => {
+        let n = 0;
+        editMode.modify('Merge by distance', (e) => (n = e.mergeByDistance(0.0001)) > 0);
+        say(n ? `Merged away ${plural(n, 'vertex', 'vertices')} (closer than 0.1 mm)` : 'No selected vertices closer than 0.1 mm');
+    };
+    const trisToQuads = () => {
+        let n = 0;
+        editMode.modify('Tris to quads', (e) => (n = e.trisToQuads()) > 0);
+        say(n ? `Joined ${plural(n * 2, 'triangle')} into ${plural(n, 'quad')}` : 'No selected triangles to join: select faces, flat pairs across an edge that is not a seam');
+    };
+    /** the meshes a normals tool changes in object mode: those in the selection */
+    const selectedMeshes = (): Mesh[] => {
+        const out = new Set<Mesh>();
+        for (const o of selection.get()) o.traverse((d) => { if (isMesh(d)) out.add(d); });
+        return [...out];
+    };
+    type NormalsTool = 'smooth' | 'auto' | 'flat' | 'outside' | 'flip';
+    const NORMALS_LABEL: Record<NormalsTool, string> = {
+        smooth: 'Shade smooth', auto: 'Shade auto smooth', flat: 'Shade flat', outside: 'Recalculate outside', flip: 'Flip normals',
+    };
+    const normals = (tool: NormalsTool) => {
+        const label = NORMALS_LABEL[tool];
+        let turned = 0;
+        let faces = 0;
+        const apply = (e: EditMesh, all: boolean): boolean => {
+            const chosen = all ? range(e.faceCount) : [...e.selectedFaces];
+            if (!chosen.length) return false;
+            faces += chosen.length;
+            if (tool === 'smooth') e.shadeSmooth(chosen);
+            else if (tool === 'auto') e.shadeSmooth(chosen, AUTO_SMOOTH);
+            else if (tool === 'flat') e.shadeFlat(chosen);
+            else {
+                const n = tool === 'flip' ? e.flipFaces(chosen) : e.recalculateOutside(chosen);
+                turned += n;
+                return n > 0;
+            }
+            return true;
+        };
+        if (editing()) {
+            const mesh = editMode.mesh.get();
+            if (!mesh || !editMode.edit?.selectedFaces.size) return say(`${label}: select faces first (they need all their vertices selected)`);
+            const ok = editMode.modify(label, (e) => apply(e, false));
+            if (tool === 'outside' && !ok) return say('The selected faces already face outward');
+            return say(tool === 'outside' || tool === 'flip' ? `${label}: turned ${plural(turned, 'face')} over` : `${label}: ${plural(faces, 'face')}`);
+        }
+        const meshes = selectedMeshes();
+        if (!meshes.length) return say(`${label}: select a mesh first`);
+        const n = editMode.modifyMeshes(meshes, label, (e) => apply(e, true));
+        if (!n) return say(tool === 'outside' ? 'Those meshes already face outward' : `${label}: nothing to change`);
+        say(tool === 'outside' || tool === 'flip' ? `${label}: turned ${plural(turned, 'face')} over, in ${plural(n, 'mesh', 'meshes')}` : `${label}: ${plural(n, 'mesh', 'meshes')}`);
+    };
+    editMode.onEnter = (mesh) => { if (selection.get().at(-1) !== mesh) selection.set([mesh]); };
+    viewport.onEditPick = (element, add) => editMode.click(element, add);
+    viewport.onBoxSelect = (rect, how) => editMode.box(rect, how);
+    const undo = () => { const c = editMode.history.undoLabel; editMode.undo(); if (c) say(`Undid ${c}`); };
+    const redo = () => { const c = editMode.history.redoLabel; editMode.redo(); if (c) say(`Redid ${c}`); };
+
     /* ── the toolbar ───────────────────────────────────────────── */
 
     const noModel = Signal.computed(() => !model.get());
     const fileMenu = (): MenuEntry[] => [
+        { label: 'New', title: 'An empty model, to add shapes to (Shift+A)', onSelect: newModel },
         { label: 'Open…', shortcut: 'Ctrl+O', onSelect: openAction('open') },
-        { label: 'Import into this model…', title: 'Adds the objects of other files to the model open', onSelect: openAction('add'), disabled: !model.get() },
+        { label: 'Import asset…', title: 'Unity packages and model files, into the Asset Library: kept there between visits', onSelect: importAction },
+        { label: 'Asset Library…', title: 'What was imported: add it to the model, or open it', onSelect: showLibrary },
         'separator',
         { label: 'Export', disabled: !model.get(), items: [
             { label: 'glTF binary (.glb)', title: 'One file, with meshes, materials, textures, skins and animations', onSelect: guard(() => exportAs('glb')) },
@@ -283,14 +1041,153 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             { label: 'STL (3D printing)…', onSelect: guard(() => exportAs('stl')) },
         ] },
         'separator',
-        { label: 'Close model', onSelect: () => setModel(null), disabled: !model.get() },
-        { label: 'Close package', onSelect: () => pkg.set(null), disabled: !pkg.get() },
+        { label: 'Close model', title: 'Closes its tab', onSelect: () => void closeTab(activeTab.get()).catch(fail), disabled: !model.get() },
+        ...(options.packagePanel ? [{ label: 'Close package', onSelect: () => pkg.set(null), disabled: !pkg.get() } as MenuEntry] : []),
         'separator',
         { label: 'About…', onSelect: guard(() => alertBox('Core Modeler', `A small model editor, from @n3rdw1z4rd/core.${options.version ? `\n\n${options.version}` : ''}`)) },
     ];
+    /* ── UVs ───────────────────────────────────────────────────── */
+
+    const showUV = new Signal(false);
+    const uvView = new UVView(() => showUV.set(false));
+    uvView.element.hidden = true;
+    const uvEditor = new UVEditor(uvView, { editMode, say });
+    /** the base colour texture of the material the selected faces (or the first) draw with */
+    const uvTexture = (mesh: Mesh, edit: EditMesh) => {
+        const slots = [mesh.material].flat() as Material[];
+        const first = edit.selectedFaces.values().next().value;
+        const slot = first !== undefined ? Math.max(0, edit.faceMaterial[first]) : 0;
+        return (slots[slot] as MeshStandardMaterial | undefined)?.map ?? slots.map((m) => (m as MeshStandardMaterial).map).find((t) => t) ?? null;
+    };
+    const drawUV = () => {
+        if (!showUV.get()) return;
+        const mesh = editing();
+        const edit = editMode.edit;
+        uvView.show(mesh && edit ? { edit, name: mesh.name, texture: uvTexture(mesh, edit) } : null);
+    };
+    const uvSay = (label: string, r: UVResult) => {
+        const closed = r.closed ? `; ${plural(r.closed, 'island')} had nothing to cut ${r.closed > 1 ? 'them' : 'it'} open along, so ${r.closed > 1 ? 'they were' : 'it was'} projected: mark seams to unwrap ${r.closed > 1 ? 'them' : 'it'}` : '';
+        say(`${label}: ${plural(r.faces, 'face')}, ${plural(r.islands, 'island')}${closed}`, r.closed ? 8000 : 4000);
+    };
+    /** runs a UV tool on the edit mesh, one undo step; shows the UV view, which is where to see it */
+    const uvTool = (label: string, fn: (e: EditMesh) => UVResult | string) => {
+        if (!editing()) return say(`${label}: Tab into a mesh first`);
+        let result: UVResult | string = '';
+        editMode.modify(label, (e) => { result = fn(e); return typeof result !== 'string'; });
+        if (typeof result === 'string') return say(result);
+        uvSay(label, result);
+        showUV.set(true);
+    };
+    const fromView = (e: EditMesh) => {
+        const mesh = editing()!;
+        const camera = viewport.view.camera as { aspect?: number; left?: number; right?: number; top?: number; bottom?: number } & typeof viewport.view.camera;
+        camera.updateMatrixWorld();
+        mesh.updateMatrixWorld();
+        const toClip = new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(mesh.matrixWorld);
+        const aspect = camera.aspect ?? ((camera.right! - camera.left!) / (camera.top! - camera.bottom!) || 1);
+        return projectFromView(e, toClip, aspect);
+    };
+    const seams = (on: boolean | 'islands') => {
+        if (!editing()) return;
+        let n = 0;
+        const label = on === 'islands' ? 'Seams from islands' : on ? 'Mark seam' : 'Clear seam';
+        editMode.modify(label, (e) => { n = on === 'islands' ? seamsFromIslands(e) : markSeams(e, on); return n > 0; });
+        if (n) return say(`${label}: ${plural(n, 'edge')}`);
+        say(on === 'islands' ? 'Seams from islands: select faces whose UV islands meet' : editMode.edit?.selectedEdges.size ? `${label}: those edges ${on ? 'are seams already' : 'aren\'t seams'}` : `${label}: select edges first`);
+    };
+    const uvMenu = (): MenuEntry[] => {
+        const off = !editing();
+        return [
+            { label: 'Unwrap', title: 'Flattens the selected faces, cut along seams, keeping their angles', onSelect: guard(() => uvTool('Unwrap', (e) => unwrap(e))), disabled: off },
+            { label: 'Smart UV project', title: 'Projects faces along the ways they face, each set that touches an island', onSelect: guard(() => uvTool('Smart UV project', (e) => smartProject(e))), disabled: off },
+            { label: 'Cube projection', title: 'Projects each face along the side of a cube it faces most', onSelect: guard(() => uvTool('Cube projection', (e) => cubeProject(e))), disabled: off },
+            { label: 'Project from view', title: 'The faces as the view sees them, fitted to the square', onSelect: guard(() => uvTool('Project from view', fromView)), disabled: off },
+            'separator',
+            { label: 'Pack islands', title: 'Fits the selected faces\' islands into the square, turned to take least room', onSelect: guard(() => uvTool('Pack islands', (e) => packIslands(e))), disabled: off },
+            'separator',
+            { label: 'Mark seam', title: 'Unwrap cuts the mesh open along the selected edges', onSelect: guard(() => seams(true)), disabled: off },
+            { label: 'Clear seam', onSelect: guard(() => seams(false)), disabled: off },
+            { label: 'Seams from islands', title: 'Marks seams where the selected faces\' UV islands meet', onSelect: guard(() => seams('islands')), disabled: off },
+            'separator',
+            { note: 'In the UV view: click, Shift+click or drag to select; G R S move, rotate, scale' },
+            { label: 'Select all UVs', shortcut: 'A', onSelect: () => uvEditor.selectAll(), disabled: off || !showUV.get() },
+            { label: 'Select linked UVs', shortcut: 'Ctrl+L', title: 'The whole islands of what is selected (L: the island under the pointer)', onSelect: () => uvEditor.selectLinked(), disabled: off || !showUV.get() },
+            { label: 'Pin', shortcut: 'P', title: 'Unwrap keeps pinned UVs where they are', onSelect: () => uvEditor.pin(true), disabled: off || !showUV.get() },
+            { label: 'Unpin', shortcut: 'Alt+P', onSelect: () => uvEditor.pin(false), disabled: off || !showUV.get() },
+            'separator',
+            { label: showUV.get() ? 'Hide the UV view' : 'Show the UV view', title: 'The edited mesh\'s UVs over its texture, beside the 3D view', onSelect: () => showUV.set(!showUV.get()) },
+        ];
+    };
+
+    const meshMenu = (): MenuEntry[] => {
+        const off = !editing();
+        return [
+            { label: 'Move', shortcut: 'G', onSelect: () => transform('move'), disabled: off },
+            { label: 'Rotate', shortcut: 'R', onSelect: () => transform('rotate'), disabled: off },
+            { label: 'Scale', shortcut: 'S', onSelect: () => transform('scale'), disabled: off },
+            'separator',
+            { label: 'Extrude', shortcut: 'E', title: 'The selected faces (along their normal), or else the selected edges', onSelect: extrude, disabled: off },
+            { label: 'Inset faces', shortcut: 'I', title: 'A rim inside the selected faces', onSelect: inset, disabled: off },
+            { label: 'Bevel edges', shortcut: 'Ctrl+B', title: 'A strip of face along each selected edge', onSelect: bevel, disabled: off },
+            { label: 'Loop cut', shortcut: 'Ctrl+R', title: 'Cuts a ring of quads: point at an edge across it', onSelect: loopCut, disabled: off },
+            { label: 'Fill', shortcut: 'F', title: 'A face across selected open edges round a hole, or through 3 or 4 vertices', onSelect: fill, disabled: off },
+            'separator',
+            { label: 'Delete vertices', shortcut: 'X in vertex mode', onSelect: () => deleteSelected('vertex'), disabled: off },
+            { label: 'Delete edges', shortcut: 'X in edge mode', onSelect: () => deleteSelected('edge'), disabled: off },
+            { label: 'Delete faces', shortcut: 'X in face mode', onSelect: () => deleteSelected('face'), disabled: off },
+            'separator',
+            { label: 'Merge at center', shortcut: 'M', onSelect: mergeAtCenter, disabled: off },
+            { label: 'Merge by distance', title: 'Joins selected vertices closer than 0.1 mm', onSelect: mergeByDistance, disabled: off },
+            { label: 'Tris to quads', shortcut: 'Alt+J', title: 'Joins pairs of selected triangles into quads', onSelect: trisToQuads, disabled: off },
+            'separator',
+            { label: 'Normals', title: 'In edit mode, the selected faces; in object mode, the selected meshes', disabled: off && !selection.get().length, items: [
+                { label: 'Shade smooth', onSelect: guard(() => normals('smooth')) },
+                { label: 'Shade auto smooth (30°)', title: 'Smooth, but edges bent more than 30° stay sharp', onSelect: guard(() => normals('auto')) },
+                { label: 'Shade flat', onSelect: guard(() => normals('flat')) },
+                'separator',
+                { label: 'Recalculate outside', shortcut: 'Shift+N', title: 'Turns faces so each part faces outward', onSelect: guard(() => normals('outside')) },
+                { label: 'Flip', title: 'Turns the faces over', onSelect: guard(() => normals('flip')) },
+            ] },
+        ];
+    };
+    const addMenu = (): MenuEntry[] => [
+        { label: 'From Asset Library…', title: editing() ? 'Tab to object mode to add from the Asset Library' : 'Prefabs and models imported into the library', onSelect: showLibrary, disabled: !!editing() },
+        'separator',
+        ...(editing() ? [{ note: `Into ${editing()!.name || 'the mesh'}, at the origin` } as MenuEntry] : [{ note: 'A new object, at the origin' } as MenuEntry]),
+        ...(Object.keys(PRIMITIVE_NAMES) as PrimitiveKind[]).map((k): MenuEntry => ({
+            label: k === 'uv-sphere' ? 'UV sphere' : k === 'ico-sphere' ? 'Ico sphere' : PRIMITIVE_NAMES[k], onSelect: guard(() => addPrimitive(k)),
+        })),
+    ];
+    const objectMenu = (): MenuEntry[] => {
+        const off = !!editing() || !selection.get().length;
+        return [
+            { label: 'Move', shortcut: 'G', onSelect: () => transformObjects('move'), disabled: off },
+            { label: 'Rotate', shortcut: 'R', onSelect: () => transformObjects('rotate'), disabled: off },
+            { label: 'Scale', shortcut: 'S', onSelect: () => transformObjects('scale'), disabled: off },
+            'separator',
+            { label: 'Duplicate', shortcut: 'Shift+D', title: 'Copies with meshes of their own, then moves them', onSelect: guard(duplicateObjects), disabled: off },
+            { label: 'Delete', shortcut: 'X', onSelect: guard(deleteObjects), disabled: off },
+            'separator',
+            { label: 'Mirror modifier', disabled: !modifierTargets().length, items: () => {
+                const has = modifierTargets().some((m) => mirrors.has(m));
+                return [
+                    { label: 'Add mirror', title: 'Mirrors the mesh across its X axis as you edit it (change the axes in the properties)', onSelect: guard(addMirror), disabled: modifierTargets().every((m) => mirrors.has(m)) },
+                    { label: 'Apply mirror', title: 'Makes the mirrored half real', onSelect: guard(applyMirror), disabled: !has || !!editing() },
+                    { label: 'Remove mirror', onSelect: guard(removeMirror), disabled: !has },
+                ];
+            } },
+        ];
+    };
+    const editMenu = (): MenuEntry[] => [
+        { label: editMode.history.undoLabel ? `Undo ${editMode.history.undoLabel}` : 'Undo', shortcut: 'Ctrl+Z', onSelect: undo, disabled: !editMode.history.canUndo.get() },
+        { label: editMode.history.redoLabel ? `Redo ${editMode.history.redoLabel}` : 'Redo', shortcut: 'Ctrl+Shift+Z', onSelect: redo, disabled: !editMode.history.canRedo.get() },
+        'separator',
+        { label: editing() ? 'Object mode' : 'Edit mode', shortcut: 'Tab', onSelect: toggleEdit, disabled: !model.get() },
+        { label: viewport.xray.get() ? 'X-ray off' : 'X-ray', shortcut: 'Alt+Z', title: 'In edit mode: see and select through the mesh', onSelect: () => viewport.xray.set(!viewport.xray.get()) },
+    ];
     const side = (label: string, s: ViewSide, shortcut: string): MenuEntry => ({ label, shortcut, onSelect: () => viewport.viewFrom(s) });
     const viewMenu = (): MenuEntry[] => [
-        { label: 'Frame selected', shortcut: 'Numpad .', onSelect: () => viewport.frame(selection.get()) },
+        { label: 'Frame selected', shortcut: 'Numpad .', onSelect: () => frameSelected() },
         { label: 'Frame all', shortcut: 'Home', onSelect: () => viewport.frame() },
         'separator',
         side('Front', 'front', 'Numpad 1'), side('Back', 'back', 'Ctrl+Numpad 1'),
@@ -299,8 +1196,19 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         { label: viewport.view.projection === 'perspective' ? 'Orthographic' : 'Perspective', shortcut: 'Numpad 5', onSelect: () => viewport.toggleProjection() },
         'separator',
         { label: viewport.showGrid.get() ? 'Hide the grid' : 'Show the grid', onSelect: () => viewport.showGrid.set(!viewport.showGrid.get()) },
+        { label: viewport.showNormals.get() ? 'Hide face normals' : 'Show face normals', title: 'In edit mode: a line from each face, the way it faces', onSelect: () => viewport.showNormals.set(!viewport.showNormals.get()) },
+        { label: showUV.get() ? 'Hide the UV view' : 'Show the UV view', title: 'The edited mesh\'s UVs over its texture, beside the 3D view', onSelect: () => showUV.set(!showUV.get()) },
     ];
-    const selectMenu = (): MenuEntry[] => [
+    const selectMenu = (): MenuEntry[] => editing() ? [
+        { label: 'All', shortcut: 'A', onSelect: editAll },
+        { label: 'None', shortcut: 'Alt+A', onSelect: editNone },
+        { label: 'Invert', shortcut: 'Ctrl+I', onSelect: editInvert },
+        { label: 'Linked', shortcut: 'Ctrl+L', title: 'Everything connected to what is selected', onSelect: editLinked },
+        'separator',
+        ...(['vertex', 'edge', 'face'] as SelectMode[]).map((m, i): MenuEntry => ({
+            label: `${editMode.selectMode.get() === m ? '● ' : ''}${m === 'vertex' ? 'Vertices' : m === 'edge' ? 'Edges' : 'Faces'}`, shortcut: String(i + 1), onSelect: () => editMode.setSelectMode(m),
+        })),
+    ] : [
         { label: 'All', shortcut: 'A', onSelect: selectAll, disabled: !model.get() },
         { label: 'None', shortcut: 'Alt+A', onSelect: () => selection.set([]) },
         { label: 'Invert', shortcut: 'Ctrl+I', onSelect: invert, disabled: !model.get() },
@@ -309,17 +1217,69 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         { label: 'Hide the others', shortcut: 'Shift+H', onSelect: hideOthers, disabled: !selection.get().length },
         { label: 'Show all', shortcut: 'Alt+H', onSelect: revealAll, disabled: !model.get() },
     ];
-    const title = Signal.computed(() => model.get()?.name ?? 'Core Modeler');
+    // the tabs, in the toolbar: the models open (just the app's name while the only tab is empty)
+    const tabStrip = <div className="modeler-tabs" role="tablist" aria-label="Models open" /> as HTMLElement;
+    const renderTabs = () => {
+        const list = tabs.get();
+        if (list.length === 1 && !list[0].doc) {
+            tabStrip.replaceChildren(<span className="modeler-title">Core Modeler</span> as HTMLElement);
+            return;
+        }
+        tabStrip.replaceChildren(...list.map((t) => {
+            const name = t.doc?.name ?? 'Empty';
+            const on = t.id === activeTab.get();
+            const close = <button type="button" className="modeler-tab-close" aria-label={`Close ${name}`} title="Close (middle-click the tab does too)">×</button> as HTMLButtonElement;
+            close.addEventListener('click', (e) => { e.stopPropagation(); void closeTab(t.id).catch(fail); });
+            const tab = (
+                <div className={`modeler-tab${on ? ' modeler-tab-on' : ''}`} role="tab" aria-selected={String(on)} tabIndex={on ? 0 : -1} data-tab={String(t.id)} title={name}>
+                    <span className="modeler-tab-name">{name}{changedTab(t) ? ' •' : ''}</span>{close}
+                </div>
+            ) as HTMLElement;
+            tab.addEventListener('click', () => switchTab(t.id));
+            tab.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });
+            tab.addEventListener('auxclick', (e) => { if (e.button === 1) { e.preventDefault(); void closeTab(t.id).catch(fail); } });
+            tab.addEventListener('keydown', (e) => {
+                const i = list.indexOf(t);
+                const to = e.key === 'ArrowRight' ? list[i + 1] : e.key === 'ArrowLeft' ? list[i - 1] : null;
+                if (!to) return;
+                e.preventDefault();
+                switchTab(to.id);
+                tabStrip.querySelector<HTMLElement>(`[data-tab="${to.id}"]`)?.focus();
+            });
+            if (on) requestAnimationFrame(() => tab.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+            return tab;
+        }));
+    };
+    // the toolbar's mode buttons, in step with edit mode (a click goes through it, for undo)
+    const modeChoice = new Signal<'object' | 'edit'>('object');
+    const selectModeChoice = new Signal<SelectMode>('vertex');
+    const frameSelected = () => (editing() ? viewport.frameElements() : viewport.frame(selection.get()));
 
     const toolbar = (
         <header className="modeler-toolbar" role="toolbar" aria-label="Core Modeler">
             <div className="modeler-toolbar-group">
                 <Menu label="File" items={fileMenu} />
+                <Menu label="Edit" items={editMenu} />
+                <Menu label="Add" items={addMenu} />
+                <Menu label="Object" items={objectMenu} />
+                <Menu label="Mesh" items={meshMenu} />
+                <Menu label="UV" items={uvMenu} />
                 <Menu label="View" items={viewMenu} />
                 <Menu label="Select" items={selectMenu} />
-                <span className="modeler-title">{title}</span>
+                {tabStrip}
             </div>
             <div className="modeler-toolbar-group">
+                <span style={{ display: Signal.computed(() => (editMode.mesh.get() ? 'contents' : 'none')) }}>
+                    <Choices<SelectMode> signal={selectModeChoice} options={[
+                        { value: 'vertex', label: 'Vertex', title: 'Select vertices (1)' },
+                        { value: 'edge', label: 'Edge', title: 'Select edges (2)' },
+                        { value: 'face', label: 'Face', title: 'Select faces (3)' },
+                    ]} />
+                </span>
+                <Choices<'object' | 'edit'> signal={modeChoice} options={[
+                    { value: 'object', label: 'Object', title: 'Object mode: select objects (Tab)' },
+                    { value: 'edit', label: 'Edit', title: 'Edit mode: select the vertices, edges and faces of a mesh (Tab)' },
+                ]} />
                 <Choices<Shading> signal={viewport.shading} options={[
                     { value: 'material', label: 'Material', title: 'With its materials, lit (Z cycles)' },
                     { value: 'solid', label: 'Solid', title: 'One grey material, to see the shape (Z cycles)' },
@@ -439,7 +1399,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
                 <header className="modeler-pane-title"><span>Outliner</span></header>
                 <div className="modeler-pane-body">{outliner}</div>
             </section>
-            {packagePane}
+            {options.packagePanel ? packagePane : []}
         </aside>
     ) as HTMLElement;
 
@@ -461,6 +1421,39 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             </div>
         ) as HTMLElement;
     };
+    /** a mesh's modifiers in the properties: the mirror's axes, clipping and merging */
+    const modifierSection = (mesh: Mesh) => {
+        const m = mirrors.get(mesh);
+        if (!m) {
+            return section('Modifiers', <button type="button" className="modeler-button" title="Mirrors the mesh across its X axis as you edit it" onClick={guard(addMirror)}>Add mirror</button> as HTMLElement);
+        }
+        const change = (next: MirrorSettings, label: string) => setMirror(mesh, next, label);
+        const axisButton = (a: Axis) => {
+            const on = m.axes.includes(a);
+            return <button type="button" className="modeler-button" aria-pressed={String(on)} title={`Mirror across ${a.toUpperCase()}`}
+                onClick={() => {
+                    const axes = (['x', 'y', 'z'] as Axis[]).filter((x) => (x === a ? !on : m.axes.includes(x)));
+                    if (!axes.length) return say('A mirror needs an axis: remove it instead');
+                    change({ ...m, axes }, `Mirror ${a.toUpperCase()} ${on ? 'off' : 'on'}`);
+                }}>{a.toUpperCase()}</button> as HTMLElement;
+        };
+        const check = (key: 'clip' | 'merge', label: string, title: string) => {
+            const input = <input type="checkbox" /> as HTMLInputElement;
+            input.checked = m[key];
+            input.addEventListener('change', () => change({ ...m, [key]: input.checked }, `${label} ${input.checked ? 'on' : 'off'}`));
+            return <label className="modeler-check" title={title}>{input}<span>{label}</span></label> as HTMLElement;
+        };
+        return section('Modifiers',
+            <div className="modeler-modifier">
+                <div className="modeler-modifier-head"><span>Mirror</span><span className="modeler-axes">{axisButton('x')}{axisButton('y')}{axisButton('z')}</span></div>
+                {check('clip', 'Clipping', 'In edit mode, vertices on the mirror plane stay on it, and none cross it')}
+                {check('merge', 'Merge', 'Joins the vertices on the mirror plane with their mirror, when applied or exported')}
+                <div className="modeler-modifier-actions">
+                    <button type="button" className="modeler-button" title="Makes the mirrored half real" disabled={!!editing()} onClick={guard(applyMirror)}>Apply</button>
+                    <button type="button" className="modeler-button" onClick={guard(removeMirror)}>Remove</button>
+                </div>
+            </div> as HTMLElement);
+    };
     const renderProps = () => {
         const doc = model.get();
         if (!doc) {
@@ -472,6 +1465,21 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         const sel = selection.get();
         const activeObject = sel[sel.length - 1];
         const parts: HTMLElement[] = [];
+        const edit = editMode.edit;
+        if (edit) {
+            const c = edit.counts();
+            const of = (n: number, all: number) => `${n.toLocaleString('en')} of ${all.toLocaleString('en')} selected`;
+            parts.push(section('Edit mesh',
+                row('Mesh', editing()!.name || '(unnamed)'),
+                row('Vertices', of(edit.selectedVerts.size, c.vertices)),
+                row('Edges', of(edit.selectedEdges.size, c.edges)),
+                row('Faces', of(edit.selectedFaces.size, c.faces)),
+                <p className="modeler-muted modeler-small">{[
+                    c.boundaryEdges ? `${plural(c.boundaryEdges, 'open edge')}` : 'closed',
+                    c.nonManifoldEdges ? plural(c.nonManifoldEdges, 'non-manifold edge') : '',
+                    c.degenerate ? plural(c.degenerate, 'degenerate triangle') : '',
+                ].filter(Boolean).join(' · ')}</p> as HTMLElement));
+        }
         if (activeObject) {
             const o = activeObject;
             const deg = (r: number) => fmt(MathUtils.radToDeg(r));
@@ -483,11 +1491,12 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
                 row('Scale', o.scale.toArray().map(fmt).join(', ')),
                 <p className="modeler-muted modeler-small">{describeStats(modelStats(o))}</p> as HTMLElement));
         }
+        if (isMesh(activeObject)) parts.push(materials.section(activeObject), modifierSection(activeObject));
         parts.push(section('Model', row('Name', doc.name), <p className="modeler-muted modeler-small">{describeStats(modelStats(doc.root, true))}</p> as HTMLElement));
 
         const mats = new Set<Material>();
         (activeObject ? sel : [doc.root]).forEach((s) => s.traverse((o) => { if ((o as Mesh).isMesh) for (const m of materialsOf(o as Mesh)) mats.add(m); }));
-        if (mats.size) parts.push(section(activeObject ? 'Materials (selected)' : 'Materials', ...[...mats].map(materialRow)));
+        if (mats.size && !isMesh(activeObject)) parts.push(section(activeObject ? 'Materials (selected)' : 'Materials', ...[...mats].map(materialRow)));
 
         if (doc.clips.length) {
             const playing = viewport.playing.get();
@@ -511,25 +1520,39 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
 
     const status = (
         <footer className="modeler-status" role="status">
-            {options.version ? <span className="modeler-status-version" title="Core Modeler version">{options.version}</span> : null}
+            {options.version ? <span className="modeler-status-version" title="Core Modeler version">{options.version}</span> : []}
             <span className="modeler-status-message">{message}</span>
-            <span className="modeler-status-hint">Middle-drag orbit · Shift pans · wheel zooms · Alt+left-drag orbits · Numpad . frames</span>
+            <span className="modeler-status-hint">{Signal.computed(() => (editMode.mesh.get()
+                ? 'G R S move/rotate/scale · E extrude · I inset · Ctrl+B bevel · Ctrl+R loop cut · F fill · X delete · M merge · Shift+N normals out · click/drag selects · 1 2 3 vertex/edge/face · Alt+Z X-ray · Tab object mode'
+                : 'Shift+A adds · G R S move/rotate/scale · Shift+D duplicates · X deletes · middle-drag orbits (Shift pans, wheel zooms) · Numpad . frames · Tab edits'))}</span>
         </footer>
     ) as HTMLElement;
     const empty = (
         <div className="modeler-empty">
-            <p>Drop a model here (.glb, .gltf, .fbx, .obj, with the textures it uses) or a Unity package (.unitypackage)</p>
-            <button type="button" className="modeler-button" onClick={openAction('open')}>Open…</button>
+            <p>{options.packagePanel ? 'Drop a model here (.glb, .gltf, .fbx, .obj, with the textures it uses) or a Unity package (.unitypackage)'
+                : 'Drop a model here (.glb, .gltf, .fbx, .obj, with the textures it uses) to open it, or a Unity package (.unitypackage) to import it into the Asset Library'}</p>
+            <div className="modeler-empty-actions">
+                <button type="button" className="modeler-button" onClick={openAction('open')} title="A model file, into the view (Ctrl+O)">Open…</button>
+                <button type="button" className="modeler-button" onClick={showLibrary} title="What was imported: Unity packages and model files">Asset Library…</button>
+            </div>
         </div>
     ) as HTMLElement;
-    root.append(toolbar, left, props, empty, status);
+    root.append(toolbar, left, uvView.element, props, empty, status);
 
     /* ── wiring ────────────────────────────────────────────────── */
 
     const layout = () => {
         const r = root.getBoundingClientRect();
+        let l = left.hidden ? 0 : left.getBoundingClientRect().right - r.left;
+        if (showUV.get()) {
+            // the UV view takes the left half of what's between the panels
+            const right = props.hidden ? r.width : props.getBoundingClientRect().left - r.left;
+            const width = Math.max(160, Math.floor((right - l - 24) / 2));
+            Object.assign(uvView.element.style, { left: `${l + 8}px`, width: `${width}px` });
+            l = uvView.element.getBoundingClientRect().right - r.left;
+        }
         viewport.insets = {
-            l: left.hidden ? 0 : left.getBoundingClientRect().right - r.left,
+            l,
             r: props.hidden ? 0 : r.right - props.getBoundingClientRect().left,
             t: toolbar.getBoundingClientRect().bottom - r.top,
             b: r.bottom - status.getBoundingClientRect().top,
@@ -549,11 +1572,24 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             layout();
         });
     };
+    let toolText = '';
+    let offHistory = () => {};
     const offs = [
+        showUV.subscribe((on) => { uvView.element.hidden = !on; layout(); drawUV(); }),
+        editMode.changed.subscribe(drawUV),
+        editMode.mesh.subscribe(drawUV),
+        editMode.selectMode.subscribe(drawUV),
+        editMode.historyChanged.subscribe(() => { offHistory(); offHistory = editMode.history.version.subscribe(drawUV); }),
+        () => offHistory(),
         version.subscribe(refresh),
         model.subscribe(refresh),
+        tabs.subscribe(renderTabs),
+        activeTab.subscribe(renderTabs),
+        editMode.historyChanged.subscribe(renderTabs),
         viewport.playing.subscribe(refresh),
         selection.subscribe((list) => {
+            // picking another object (in the outliner) leaves edit mode
+            if (editing() && list.at(-1) !== editing()) editMode.toggle(null);
             viewport.select(list);
             syncing = true;
             active.set(list.length ? list[list.length - 1].uuid : null);
@@ -568,6 +1604,25 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             requestAnimationFrame(layout);
         }),
         offActive,
+        editMode.changed.subscribe(refresh),
+        editMode.written.subscribe(bump),
+        editMode.status.subscribe((text) => {
+            // a running tool's text, until it ends (unless something else was said since)
+            if (text) say((toolText = text), 0);
+            else if (message.get() === toolText) say('');
+        }),
+        editMode.mesh.subscribe((m) => {
+            modeChoice.set(m ? 'edit' : 'object');
+            root.classList.toggle('modeler-editing', !!m);
+        }),
+        editMode.selectMode.subscribe((m) => selectModeChoice.set(m)),
+        modeChoice.subscribe((m) => {
+            if ((m === 'edit') === !!editing()) return;
+            toggleEdit();
+            // couldn't: the buttons go back
+            queueMicrotask(() => modeChoice.set(editing() ? 'edit' : 'object'));
+        }),
+        selectModeChoice.subscribe((m) => { if (m !== editMode.selectMode.get()) editMode.setSelectMode(m); }),
     ];
     viewport.onPick = (o, add) => {
         // a click on a mesh picks its object: the mesh itself
@@ -612,21 +1667,54 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     // Blender's keys, where they mean something here
     const cycle: Shading[] = ['material', 'solid', 'wireframe'];
     const onKey = (e: KeyboardEvent) => {
-        if (isTyping(e.target) || document.querySelector('.smoke-sheet-backdrop, dialog[open]') || viewport.flying) return;
+        if (isTyping(e.target) || document.querySelector('.smoke-sheet-backdrop, dialog[open]') || viewport.flying || viewport.modalActive || uvEditor.busy) return;
+        // with the pointer over the UV view, its keys go to it
+        if (uvEditor.handleKey(e)) return;
         const run = (fn: () => unknown) => { e.preventDefault(); guard(fn)(); };
-        const k = e.key.toLowerCase();
+        // letters by the key pressed, not what it types: on a Mac, Alt+A types å
+        const k = /^Key[A-Z]$/.test(e.code) ? e.code.slice(3).toLowerCase() : e.key.toLowerCase();
         if (mod(e) && k === 'o') return run(openAction('open'));
+        if (mod(e) && ((k === 'z' && e.shiftKey) || k === 'y')) return run(redo);
+        if (mod(e) && k === 'z') return run(undo);
+        // Tab still moves the focus in the panels
+        const inView = !document.activeElement || document.activeElement === document.body || document.activeElement === viewport.canvas;
+        if (e.key === 'Tab' && inView && !mod(e) && !e.altKey) return run(toggleEdit);
+        if (k === 'z' && e.altKey && !mod(e)) return run(() => viewport.xray.set(!viewport.xray.get()));
+        if (!mod(e) && !e.altKey && e.shiftKey && k === 'a') return run(openAddMenu);
+        if (editing()) {
+            if (mod(e) && !e.shiftKey && k === 'r') return run(loopCut);
+            if (mod(e) && !e.shiftKey && k === 'b') return run(bevel);
+            if (!mod(e) && !e.altKey && k === 'f') return run(fill);
+            if (mod(e) && k === 'i') return run(editInvert);
+            if (mod(e) && k === 'l') return run(editLinked);
+            if (!mod(e) && !e.altKey && /^Digit[123]$/.test(e.code)) return run(() => editMode.setSelectMode((['vertex', 'edge', 'face'] as const)[+e.code.slice(5) - 1]));
+            if (!mod(e) && k === 'a') return run(e.altKey ? editNone : editAll);
+            if (!mod(e) && !e.altKey && e.shiftKey && k === 'n') return run(() => normals('outside'));
+            if (!mod(e) && !e.altKey && (k === 'g' || k === 'r' || k === 's')) return run(() => transform(k === 'g' ? 'move' : k === 'r' ? 'rotate' : 'scale'));
+            if (!mod(e) && !e.altKey && (k === 'x' || e.key === 'Delete')) return run(() => deleteSelected());
+            if (!mod(e) && !e.altKey && k === 'e') return run(extrude);
+            if (!mod(e) && !e.altKey && k === 'i') return run(inset);
+            if (!mod(e) && !e.altKey && k === 'm') return run(mergeAtCenter);
+            if (!mod(e) && !e.altKey && !e.shiftKey && k === 'u') return run(() => openMenu('UV'));
+            if (!mod(e) && e.altKey && k === 'j') return run(trisToQuads);
+            if (!mod(e) && (k === 'h' || e.key === ' ' || e.key === 'Escape')) return;
+        }
+        if (!editing()) {
+            if (!mod(e) && !e.altKey && !e.shiftKey && (k === 'g' || k === 'r' || k === 's')) return run(() => transformObjects(k === 'g' ? 'move' : k === 'r' ? 'rotate' : 'scale'));
+            if (!mod(e) && !e.altKey && !e.shiftKey && (k === 'x' || e.key === 'Delete')) return run(deleteObjects);
+            if (!mod(e) && !e.altKey && e.shiftKey && k === 'd') return run(duplicateObjects);
+        }
         if (mod(e) && k === 'i') return run(invert);
         if (e.code.startsWith('Numpad')) {
             const n = e.code.slice(6);
             const sides: Record<string, [ViewSide, ViewSide]> = { '1': ['front', 'back'], '3': ['right', 'left'], '7': ['top', 'bottom'] };
             if (sides[n]) return run(() => viewport.viewFrom(sides[n][mod(e) ? 1 : 0]));
             if (n === '5') return run(() => viewport.toggleProjection());
-            if (n === 'Decimal') return run(() => viewport.frame(selection.get()));
+            if (n === 'Decimal') return run(frameSelected);
         }
         if (mod(e)) return;
         if (e.key === 'Home') return run(() => viewport.frame());
-        if (k === 'f') return run(() => viewport.frame(selection.get()));
+        if (k === 'f') return run(frameSelected);
         if (k === 'a' && e.altKey) return run(() => selection.set([]));
         if (k === 'a') return run(selectAll);
         if (k === 'h' && e.altKey) return run(revealAll);
@@ -635,6 +1723,21 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         if (k === 'z' && !e.altKey) return run(() => viewport.shading.set(cycle[(cycle.indexOf(viewport.shading.get()) + 1) % cycle.length]));
         if (e.key === ' ' && model.get()?.clips.length) return run(() => viewport.play(viewport.playing.get() ? null : model.get()!.clips[0]));
         if (e.key === 'Escape' && selection.get().length) return run(() => selection.set([]));
+    };
+    // a menu command clicked with the mouse gives the keys back to the view (Tab, G…), not to the
+    // menu's button; chosen with the keyboard, the focus stays in the menus
+    const onMenuClick = (e: MouseEvent) => {
+        if (!e.detail || !(e.target as Element).closest('.smoke-menu-item:not([aria-haspopup])')) return;
+        setTimeout(() => { if (document.activeElement?.matches('.smoke-menu-button')) (document.activeElement as HTMLElement).blur(); });
+    };
+    root.addEventListener('click', onMenuClick);
+    /** Shift+A: opens the Add menu, its first shape ready for the arrow keys */
+    const openAddMenu = () => openMenu('Add');
+    const openMenu = (name: string) => {
+        const button = [...root.querySelectorAll<HTMLButtonElement>('.smoke-menu-button')].find((b) => b.textContent?.startsWith(name));
+        if (!button) return;
+        if (button.getAttribute('aria-expanded') !== 'true') button.click();
+        requestAnimationFrame(() => button.parentElement?.querySelector<HTMLElement>('.smoke-menu-item:not(:disabled)')?.focus());
     };
     addEventListener('keydown', onKey);
     const onResize = () => requestAnimationFrame(layout);
@@ -647,10 +1750,20 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         root,
         library,
         viewport,
+        tabs: tabs as unknown as Signal<readonly ModelTab[]>,
+        activeTab,
+        switchTab,
+        closeTab,
         model,
         selection,
         package: pkg,
+        edit: editMode,
+        uv: { view: uvView, shown: showUV, editor: uvEditor },
         openFiles,
+        assets,
+        importAssets,
+        useAssets,
+        showLibrary,
         openFromPackage,
         exportAs,
         dispose() {
@@ -659,8 +1772,16 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             root.removeEventListener('dragover', onDragOver);
             root.removeEventListener('dragleave', onDragLeave);
             root.removeEventListener('drop', onDrop);
+            root.removeEventListener('click', onMenuClick);
             for (const off of offs) off();
             viewport.dispose();
+            uvView.dispose();
+            librarySheetView.dispose();
+            disposed = true;
+            offThumbAssets();
+            offLibraryOpen();
+            for (const url of thumbUrls.get().values()) URL.revokeObjectURL(url);
+            thumbRenderer.release();
             library.dispose();
             unmount(root);
         },

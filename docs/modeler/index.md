@@ -5,17 +5,65 @@ Core Modeler is a small model editor: one model at a time (a few meshes, their a
 **[Open Core Modeler](https://n3rdw1z4rd.github.io/core/modeler/)** in your browser: nothing to install.
 
 ::: info Still being built
-This is milestone 1 of the [design](https://github.com/n3rdw1z4rd/core/blob/main/src/modeler/DESIGN.md): import, view and export. Editing meshes, materials, rigs and animations comes in the milestones after it.
+See the [design](https://github.com/n3rdw1z4rd/core/blob/main/src/modeler/DESIGN.md) for what's built. Import, view, export, editing meshes and materials, and UVs work now; rigs and animations come next.
 :::
 
 ## Opening models
 
-Drop files on the window, or use **File → Open…** (Ctrl+O):
+Drop files on the window, or use **File → Open…** (Ctrl+O). The files a model uses come with it: a `.gltf`'s `.bin`, an `.obj`'s `.mtl`, and textures (`.png`, `.jpg`, `.webp`, `.tga`). Models open as `.glb`, `.gltf`, `.fbx` and `.obj` files. A file a model refers to is found next to it, or else by its name, since exporters often write paths from the machine the model was made on.
 
-- **Model files:** `.glb`, `.gltf`, `.fbx` and `.obj`. Drop the files a model uses with it: a `.gltf`'s `.bin`, an `.obj`'s `.mtl`, and textures (`.png`, `.jpg`, `.webp`, `.tga`). A file a model refers to is found next to it, or else by its name, since exporters often write paths from the machine the model was made on.
-- **Unity packages** (`.unitypackage`): the Package panel lists the package's prefabs and models, in its folders, with a search. Double-click one, or pick it and press **Open**, to open it as the model. **Add to model** puts it beside what's open. A prefab comes with its materials and textures, as Unity shows it; a model file alone comes at the scale Unity imports it with, with the materials in the file. Nested prefabs and prefab variants aren't read yet: the Notes section lists them, and anything else the import couldn't bring across.
+With a model open, dropping more files asks whether to open them as a model of their own or add them to this one.
 
-With a model open, dropping more files asks whether to open them as a model of their own or add them to this one. **File → Import into this model…** adds them too.
+### Tabs
+
+Each model opens in a tab of its own, at the top: File → Open…, File → New, and **Open as model** in the Asset Library all make one. A model opened while the tab showing is empty goes into that tab instead.
+
+- **Switching:** click a tab, or use the arrow keys on the tabs. Each tab keeps its model as you left it: what's selected, edit mode, its own undo history, and the view.
+- **Changed:** a tab with something to undo shows •.
+- **Closing:** the tab's ×, a middle-click on it, or File → Close model. A changed model asks first, since its changes go with it unless it was exported. Closing the last tab leaves an empty one.
+
+## The Asset Library
+
+The Asset Library keeps what you import, between visits, so a pack only needs importing once. **File → Import asset…** (or the library's **Import…** button) saves files into it without touching the model open; dropping a `.unitypackage` on the window does the same.
+
+- **Unity packages** (`.unitypackage`): the library lists the package's prefabs and models in its folders.
+- **Model files:** the files picked together are kept together as one import, with their textures.
+- **Duplicates:** importing the same files again asks whether to skip them or keep both. Other files of a name already in the library ask whether to replace the old import, keep both (the new one gets " (2)"), or skip it.
+
+**File → Asset Library…** or **Add → From Asset Library…** opens it: the imports and their folders on the left, and what's in the folder picked on the right.
+
+- **Thumbnails:** once the library is open, a picture of each asset is made in the background, a few a second, and kept with it. The bar says how many are left. Until its picture is ready, a card shows its format.
+- **Search:** words must all be found, in an asset's name, its path or its import's name. `*` and `?` are wildcards (`rock*`, `crate_0?`), `-word` leaves out what matches (`-lod`), and `/…/` is a regular expression.
+- **Filters and order:** prefabs or models, a file format, and name, date added or size. **Compact** shows rows instead of cards. The filters, order and layout are kept for next time.
+- **Picking:** a click picks one asset. Ctrl+click (⌘+click on a Mac) adds or takes one away, Shift+click picks a run, and Ctrl+A picks everything shown.
+- **Add to model** (or a double-click) puts what's picked beside what's open, or starts a model with it. **Open as model** opens it in place of the model open.
+- **Export…** saves what's picked as `.glb`, `.gltf`, `.obj` or `.stl`. Several assets come as one `.zip`, with a folder for each.
+- **Remove…** (or Delete) takes what's picked out of the library; an import left with nothing in it goes too. **Remove import…** takes out the import picked on the left.
+
+A prefab comes with its materials and textures, as Unity shows it; a model file alone comes at the scale Unity imports it with, with the materials in the file. Nested prefabs and prefab variants aren't read yet: the Notes section lists them, and anything else the import couldn't bring across.
+
+The library lives in the browser's storage for the site (IndexedDB); the desktop app keeps its own. Clearing the site's data empties it.
+
+## Adding and arranging objects
+
+**File → New** starts an empty model. **Add** (Shift+A) puts a shape at the origin: a plane, cube, circle, UV sphere, ico sphere, cylinder, cone or torus, at Blender's sizes. With no model open, it starts one; in edit mode, the shape goes into the mesh you're editing, selected.
+
+| | |
+|---|---|
+| Move, rotate, scale | G, R, S, as in edit mode: X, Y or Z constrain, type a number, click or Enter applies, Esc cancels |
+| Duplicate | Shift + D: copies, then moves them |
+| Delete | X or Delete |
+
+### The mirror modifier
+
+**Object → Mirror modifier → Add mirror**, or **Add mirror** under Modifiers in the properties, mirrors a mesh across its own X axis while you model one half, as Blender's Mirror modifier does. In the properties:
+
+- **X, Y, Z:** which axes it mirrors across (through the object's origin).
+- **Clipping:** in edit mode, vertices on the mirror line stay on it, and nothing crosses it.
+- **Merge:** joins the vertices on the mirror line with their mirror.
+- **Apply** makes the mirrored half real; **Remove** takes the mirror away.
+
+Exports have the mirror applied, so you can keep modelling half and export the whole thing.
 
 ## Moving around and selecting
 
@@ -38,6 +86,94 @@ The keys are Blender's.
 | Play the first animation | Space |
 
 The outliner lists the model's objects: click one to select it, double-click to frame it, F2 to rename it, and the eye hides it. The properties on the right show the selected object, the model's counts (meshes, vertices, triangles, materials, textures, bones), its materials and their textures, its animations (with a play button each), and the import's notes.
+
+## Edit mode
+
+Tab edits the selected mesh: its vertices, edges and faces are drawn over it, and clicks and boxes select them. Tab again goes back to object mode; the mesh keeps its selection for next time. The Object and Edit buttons at the top do the same.
+
+| | |
+|---|---|
+| Edit mode / object mode | Tab |
+| Select vertices, edges, faces | 1, 2, 3 (or the buttons at the top) |
+| Select | click; Shift + click adds or takes away |
+| Box select | left-drag; with Shift it adds, with Ctrl it takes away |
+| Select all, none, invert | A, Alt + A, Ctrl + I |
+| Select linked | Ctrl + L: everything connected to what's selected |
+| X-ray | Alt + Z: see and select through the mesh |
+| Frame the selection | numpad `.` (F fills, in edit mode) |
+| Undo, redo | Ctrl + Z, Ctrl + Shift + Z (or Ctrl + Y) |
+
+To change the mesh (also in the **Mesh** menu):
+
+| | |
+|---|---|
+| Move, rotate, scale | G, R, S: then move the pointer, and click or press Enter to apply (Esc or right-click cancels) |
+| … along an axis | X, Y or Z while moving (again to free it); Shift + X, Y or Z: across that axis |
+| … by a number | type it while moving: metres, degrees or a factor (`-` flips it) |
+| … in steps | hold Ctrl: 0.1 m, 5°, 0.1 |
+| Extrude | E: the selected faces, moving along their normal (N, X, Y, Z constrain), or else the selected edges; Esc takes it back |
+| Inset faces | I: a rim inside the selected faces; move towards their middle, or type a width in metres |
+| Bevel edges | Ctrl + B: a strip of face along each selected edge; move away from them, or type a width in metres |
+| Loop cut | Ctrl + R: point at an edge, and the ring of quads across it shows where it cuts; the wheel or a number sets how many cuts; click to cut |
+| Fill | F: a face across selected open edges round a hole, or through 3 or 4 selected vertices |
+| Delete | X or Delete: the selected vertices, edges or faces, as the select mode picks (with the faces on them) |
+| Merge at center | M: the selected vertices into one |
+| Merge by distance | Mesh → Merge by distance: selected vertices closer than 0.1 mm |
+| Tris to quads | Alt + J: joins selected triangles in pairs, where the pair is flat and not across a UV seam |
+| Recalculate outside | Shift + N: turns the selected faces so each part faces outward |
+| Shade smooth, auto smooth, flat; flip | Mesh → Normals: in edit mode the selected faces, in object mode the selected meshes. Auto smooth keeps edges sharper than 30° hard |
+| Show face normals | View → Show face normals: a short line from each face, the way it faces |
+
+Without X-ray, only what you can see is selected: a box around a cube selects its front, not its back. The properties show how many vertices, edges and faces are selected, and whether the mesh is closed. Each change is one step of undo, and exports have it.
+
+Quads in OBJ and FBX files arrive as two triangles each, so their diagonals show as edges: Alt + J joins them again.
+
+## Materials
+
+The Material section of the properties shows the selected mesh's material slots, Blender's way:
+
+- **Slots:** a mesh has one or more slots, each holding a material. + adds a slot with a new material (Material.001, …); − removes the slot picked, and its faces take the slot before it. The menu beside them puts another material of the model in the slot, a new one, or a copy of this one.
+- **The material:** its name, colour, metalness, roughness, emission and its strength, opacity (see-through below 1), alpha clip (for leaves and fences), and Both sides.
+- **Textures:** a base colour, normal, roughness, metalness, occlusion and emission map each, loaded from a `.png`, `.jpg`, `.webp` or `.tga` file, or taken off with ×.
+- **A material per face:** in edit mode, Assign gives the selected faces the slot picked; Select and Deselect pick its faces. Each slot shows how many faces have it.
+
+Each change is one step of undo; dragging a slider is one step, not one per move. A material used by several meshes changes on all of them. Exports keep every slot: glTF and OBJ write a material each.
+
+## UVs
+
+In edit mode, the UV menu (or U) gives the selected faces UVs:
+
+| Tool | What it does |
+|---|---|
+| Unwrap | flattens the faces, cut open along seams and the selection's edge, keeping their angles (least squares conformal maps, as Blender's Conformal) |
+| Smart UV project | projects faces along the ways they face (66° apart at most); each set of faces that touch is an island |
+| Cube projection | projects each face along the side of a cube it faces most |
+| Project from view | the faces as the view sees them, fitted to the square |
+| Pack islands | fits the selected faces' islands into the square, each turned to take the least room, keeping their sizes to one another |
+
+All but Project from view pack the islands into the 0–1 square, with a small margin between them.
+
+**Seams:** select edges, then UV → Mark seam (or Clear seam). Seams are drawn red, and Unwrap cuts along them: a cube needs seams around its lid and down one side to open flat. A closed part with no seam can't be flattened, so Unwrap projects it as Smart UV project does, and the status bar says so. UV → Seams from islands marks seams where the selected faces' islands meet. Seams are kept with the mesh.
+
+**The UV view** (UV → Show the UV view, or the same in View; each UV tool opens it) shows the edited mesh's UVs beside the 3D view, over the base colour texture of the selected faces' material. The wheel zooms, a middle drag (or Alt and a drag, on a touchpad) pans, and Home or Frame shows the whole square.
+
+### Editing UVs
+
+The faces selected in the 3D view are the ones the UV view edits; the others are drawn faintly. Their corners are selected in the UV view, apart from the mesh's selection, and with the pointer over the view its keys are the UV view's:
+
+| To | Do |
+|---|---|
+| Select a corner (or a face) | click it; Shift + click adds or takes away |
+| Select in a box | drag; Shift adds, Ctrl takes away |
+| All, none, invert | A, Alt + A, Ctrl + I |
+| Select an island | L (the one under the pointer), Ctrl + L (those with something selected) |
+| Move, rotate, scale | G, R, S: X or Y keeps to an axis, a typed number is the amount (UV units, degrees, a factor), Ctrl snaps; a click or Enter applies, Esc or a right click cancels |
+| Pin, unpin | P, Alt + P |
+| Frame the square | Home |
+
+A corner selected picks the others at the same point, so islands stay joined as they move. Pinned corners are red: Unwrap keeps them where they are, fitting the island between them (with one pin, the island is moved to it), and doesn't pack their islands. The 3D view shows a change as it happens.
+
+Each change is one step of undo, a UV selection too, and exports have the UVs.
 
 ## Exporting
 

@@ -1,11 +1,13 @@
 import {
-    AnimationMixer, Box3, BoxHelper, DirectionalLight, GridHelper, Group, HemisphereLight, LineBasicMaterial, Mesh,
+    AnimationMixer, Box3, BoxHelper, Matrix4, DirectionalLight, GridHelper, Group, HemisphereLight, LineBasicMaterial, Mesh,
     MeshBasicMaterial, MeshStandardMaterial, PMREMGenerator, Raycaster, Scene, Sphere, Vector2, Vector3, WebGLRenderer,
     BufferGeometry, Float32BufferAttribute, LineSegments, type AnimationAction, type AnimationClip, type Material, type Object3D,
 } from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Signal } from '../signal';
 import { EditorCamera, type ViewInsets } from '../three/editor-camera';
+import { EditView, type ScreenRect } from './edit-view';
+import type { EditMesh, SelectMode } from './mesh';
 import type { ModelDoc } from './model';
 
 /**
@@ -17,6 +19,23 @@ import type { ModelDoc } from './model';
 export type Shading = 'material' | 'solid' | 'wireframe';
 
 /** The views of the View menu (and the numpad), as in Blender. @category Modeler */
+/**
+ * A modal tool (as Blender's G, R and S) has the pointer and the keys until it ends: the pointer
+ * moves it, a left click or Enter applies it, a right click or Escape cancels it.
+ *
+ * @category Modeler
+ */
+export interface ModalHandlers {
+    /** the pointer moved to (x, y), CSS px on the canvas */
+    move(x: number, y: number, e: PointerEvent): void;
+    /** a key, other than Enter and Escape */
+    key(e: KeyboardEvent): void;
+    /** the wheel turned (up: `steps` > 0); without this, the wheel zooms as usual */
+    wheel?(steps: number): void;
+    confirm(): void;
+    cancel(): void;
+}
+
 export type ViewSide = 'front' | 'back' | 'right' | 'left' | 'top' | 'bottom';
 
 const SIDES: Record<ViewSide, [yaw: number, pitch: number]> = {
@@ -25,6 +44,15 @@ const SIDES: Record<ViewSide, [yaw: number, pitch: number]> = {
 
 const isTyping = (t: EventTarget | null) =>
     t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+
+/** Where a view looks from: see {@link ModelViewport.viewState}. @category Modeler */
+export interface ModelViewState {
+    target: [number, number, number];
+    yaw: number;
+    pitch: number;
+    zoom: number;
+    projection: 'orthographic' | 'perspective';
+}
 
 /**
  * The modeler's view of its model: the canvas, a camera that moves as Blender's does, the ground
@@ -50,16 +78,31 @@ export class ModelViewport {
     insets: ViewInsets = { l: 0, r: 0, t: 0, b: 0 };
     /** a click picked `object` (null: nothing), Shift held or not */
     onPick: ((object: Object3D | null, add: boolean) => void) | null = null;
+    /** X-ray, in edit mode: elements behind the mesh show through and are picked */
+    readonly xray = new Signal(false);
+    /** in edit mode, each face's normal drawn as a short line */
+    readonly showNormals = new Signal(false);
+    /** in edit mode, a click picked an element of the edit mesh's mode (null: nothing), Shift held or not */
+    onEditPick: ((element: number | null, add: boolean) => void) | null = null;
+    /** in edit mode, a box was dragged: Shift adds to the selection, Ctrl takes away */
+    onBoxSelect: ((rect: ScreenRect, how: 'set' | 'add' | 'subtract') => void) | null = null;
 
     private readonly scene = new Scene();
     private readonly overlay = new Scene();
     private readonly grid = new Group();
     private readonly outlines = new Map<Object3D, BoxHelper>();
+    /** a mirror modifier's mirrored copies of a mesh, drawn (and picked) as part of it */
+    private readonly mirrored = new Map<Mesh, Mesh[]>();
+    private readonly mirrors = new Group();
     private readonly solid = new MeshStandardMaterial({ color: 0xb8bcc6, roughness: 0.65, metalness: 0 });
     private readonly wire = new MeshBasicMaterial({ color: 0x9aa4ba, wireframe: true });
     private readonly raycaster = new Raycaster();
     private readonly held = new Set<string>();
     private doc: ModelDoc | null = null;
+    private edit: EditView | null = null;
+    private modal: ModalHandlers | null = null;
+    private readonly pointer = { x: 0, y: 0, over: false };
+    private readonly box: HTMLDivElement;
     private mixer: AnimationMixer | null = null;
     private action: AnimationAction | null = null;
     private width = 0;
@@ -88,6 +131,7 @@ export class ModelViewport {
         const sun = new DirectionalLight(0xffffff, 1.6);
         sun.position.set(3, 5, 4);
         this.scene.add(sun, new HemisphereLight(0xdde6ff, 0x30333a, 0.5));
+        this.scene.add(this.mirrors);
 
         // the ground grid, with the X axis red and the Z axis blue
         const grid = new GridHelper(20, 20, 0x4a4f5c, 0x3a3e48);
@@ -109,18 +153,149 @@ export class ModelViewport {
         this.off.push(this.shading.subscribe((s) => {
             this.scene.overrideMaterial = s === 'solid' ? this.solid : s === 'wireframe' ? this.wire : null;
         }));
+        this.off.push(this.xray.subscribe((on) => this.edit?.setXray(on)));
+        this.off.push(this.showNormals.subscribe((on) => this.edit?.showNormals(on)));
+        this.box = document.createElement('div');
+        this.box.className = 'modeler-box-select';
+        this.box.hidden = true;
+        container.append(this.box);
         this.listen();
         this.resize();
     }
 
+    /* ── edit mode ─────────────────────────────────────────────── */
+
+    /**
+     * Edits a mesh of the model (its vertices, edges and faces drawn, and picked), or stops (null).
+     * Playback stops, so the mesh is in its rest pose.
+     */
+    setEdit(mesh: Mesh | null, edit?: EditMesh): void {
+        if (this.modal && this.edit && this.edit.mesh !== mesh) this.endModal(false);
+        this.edit?.dispose();
+        this.edit = null;
+        if (!mesh || !edit) return;
+        this.play(null);
+        this.doc?.root.updateMatrixWorld(true);
+        this.edit = new EditView(mesh, edit);
+        this.edit.setXray(this.xray.get());
+        this.edit.showNormals(this.showNormals.get());
+    }
+
+    /** The mesh being edited, if any. */
+    get editing(): Mesh | null {
+        return this.edit?.mesh ?? null;
+    }
+
+    /** Shows these vertices of the edit mesh where the mesh has them now, after they moved. */
+    updateEditPositions(verts: Iterable<number>): void {
+        this.edit?.updatePositions(verts);
+    }
+
+    /** The view's size, CSS px. */
+    get size(): { width: number; height: number } {
+        return { width: this.width, height: this.height };
+    }
+
+    /** Where the pointer is on the canvas (CSS px), or its middle when it isn't over it. */
+    get pointerAt(): { x: number; y: number } {
+        return this.pointer.over ? { x: this.pointer.x, y: this.pointer.y } : { x: this.width / 2, y: this.height / 2 };
+    }
+
+    /** Hands the pointer and keys to a modal tool until it applies or cancels. */
+    beginModal(handlers: ModalHandlers): void {
+        this.modal?.cancel();
+        this.modal = handlers;
+        this.canvas.focus();
+    }
+
+    /** Whether a modal tool is running: other shortcuts wait. */
+    get modalActive(): boolean {
+        return this.modal !== null;
+    }
+
+    private endModal(apply: boolean): void {
+        const m = this.modal;
+        this.modal = null;
+        if (apply) m?.confirm(); else m?.cancel();
+    }
+
+    /** Draws the edit mesh's selection again, after it changed. */
+    refreshEdit(): void {
+        this.edit?.refresh();
+    }
+
+    /** The element of the edit mesh's mode at a screen point (CSS px), as a click picks it. */
+    pickElement(x: number, y: number, mode?: SelectMode): number | null {
+        return this.edit ? this.edit.pick(x, y, this.renderer, this.view.camera, this.width, this.height, mode) : null;
+    }
+
+    /** Shows a tool's preview over the edit mesh: line segments in its space, or none. */
+    setEditPreview(segments: ArrayLike<number> | null): void {
+        this.edit?.setPreview(segments);
+    }
+
+    /** The elements of the edit mesh's mode in a screen rectangle (CSS px), as a box selects them. */
+    elementsIn(rect: ScreenRect): number[] {
+        return this.edit ? this.edit.inRect(rect, this.renderer, this.view.camera, this.width, this.height) : [];
+    }
+
+    /** Frames the selected elements (all of the mesh when none are). */
+    frameElements(animate = true): void {
+        if (!this.edit) return;
+        const box = this.edit.selectionBox();
+        if (box.isEmpty()) return this.frame([this.edit.mesh], animate);
+        this.frameSphere(box.getBoundingSphere(new Sphere()), animate);
+    }
+
     /** The model shown, or none. Playback stops. */
     setModel(doc: ModelDoc | null): void {
+        this.setEdit(null);
         this.play(null);
         if (this.doc) this.scene.remove(this.doc.root);
+        for (const mesh of [...this.mirrored.keys()]) this.setMirror(mesh, []);
         this.doc = doc;
         this.mixer = doc ? new AnimationMixer(doc.root) : null;
         if (doc) this.scene.add(doc.root);
         this.select([]);
+    }
+
+    /**
+     * Draws a mesh mirrored across its own axes (a mirror modifier's result, as you edit): a copy
+     * for each mix of them, following the mesh, its geometry and its material. None: no mirror.
+     */
+    setMirror(mesh: Mesh, axes: ('x' | 'y' | 'z')[]): void {
+        for (const copy of this.mirrored.get(mesh) ?? []) copy.removeFromParent();
+        this.mirrored.delete(mesh);
+        if (!axes.length) return;
+        const copies: Mesh[] = [];
+        // each mix of the axes: X; Y; X and Y…
+        for (let mask = 1; mask < 1 << axes.length; mask++) {
+            const scale = { x: 1, y: 1, z: 1 };
+            axes.forEach((a, i) => { if (mask & (1 << i)) scale[a] = -1; });
+            const copy = new Mesh(mesh.geometry, mesh.material);
+            copy.matrixAutoUpdate = false;
+            copy.userData.mirrorOf = mesh;
+            copy.userData.mirrorScale = new Matrix4().makeScale(scale.x, scale.y, scale.z);
+            copies.push(copy);
+            this.mirrors.add(copy);
+        }
+        this.mirrored.set(mesh, copies);
+    }
+
+    /** keeps the mirrored copies on their meshes: where they are, what they're made of, if shown */
+    private updateMirrors(): void {
+        for (const [mesh, copies] of this.mirrored) {
+            let inModel = false;
+            for (let at: Object3D | null = mesh; at; at = at.parent) if (at === this.doc?.root) inModel = true;
+            mesh.updateWorldMatrix(true, false);
+            for (const copy of copies) {
+                copy.visible = inModel && visible(mesh);
+                copy.geometry = mesh.geometry;
+                copy.material = mesh.material;
+                copy.matrix.multiplyMatrices(mesh.matrixWorld, copy.userData.mirrorScale as Matrix4);
+                copy.matrixWorld.copy(copy.matrix);
+            }
+        }
     }
 
     /** Outlines these objects. */
@@ -175,6 +350,7 @@ export class ModelViewport {
         this.flyStep(dt);
         this.tweenStep(dt);
         this.mixer?.update(dt);
+        this.updateMirrors();
         const r = this.renderer;
         const cam = this.view.camera;
         r.clear();
@@ -184,9 +360,13 @@ export class ModelViewport {
             r.render(this.grid, cam);
         }
         r.render(this.scene, cam);
+        if (this.edit) {
+            r.clearDepth();
+            this.edit.draw(r, cam);
+        }
         for (const [o, box] of this.outlines) box.setFromObject(o);
         r.clearDepth();
-        r.render(this.overlay, cam);
+        if (!this.edit) r.render(this.overlay, cam);
     }
 
     private resize(): void {
@@ -206,8 +386,11 @@ export class ModelViewport {
         if (!this.doc) return null;
         const ndc = new Vector2((x / this.width) * 2 - 1, -(y / this.height) * 2 + 1);
         this.raycaster.setFromCamera(ndc, this.view.camera);
-        const hits = this.raycaster.intersectObject(this.doc.root, true).filter((h) => (h.object as Mesh).isMesh && visible(h.object));
-        return hits[0]?.object ?? null;
+        this.updateMirrors();
+        const hits = this.raycaster.intersectObjects([this.doc.root, this.mirrors], true).filter((h) => (h.object as Mesh).isMesh && visible(h.object));
+        // a mirrored copy is picked as its mesh
+        const o = hits[0]?.object;
+        return (o?.userData.mirrorOf as Object3D | undefined) ?? o ?? null;
     }
 
     /** Moves the camera, smoothly, to frame these objects (default: the whole model), clear of the panels. */
@@ -215,7 +398,16 @@ export class ModelViewport {
         const box = new Box3();
         const list = objects?.length ? objects : this.doc ? [this.doc.root] : [];
         for (const o of list) box.expandByObject(o, true);
-        const sphere = box.isEmpty() ? new Sphere(new Vector3(0, 0.5, 0), 1) : box.getBoundingSphere(new Sphere());
+        // mirrored copies are part of what they mirror
+        this.updateMirrors();
+        for (const [mesh, copies] of this.mirrored) {
+            if (!list.some((o) => { for (let at: Object3D | null = mesh; at; at = at.parent) if (at === o) return true; return false; })) continue;
+            for (const c of copies) if (c.visible) box.expandByObject(c, true);
+        }
+        this.frameSphere(box.isEmpty() ? new Sphere(new Vector3(0, 0.5, 0), 1) : box.getBoundingSphere(new Sphere()), animate);
+    }
+
+    private frameSphere(sphere: Sphere, animate: boolean): void {
         const from = this.view.target.clone();
         const zoomFrom = this.view.zoom;
         this.view.frameSphere(sphere.center, Math.max(0.01, sphere.radius) * 1.1, this.insets, 32, 1e5);
@@ -230,6 +422,25 @@ export class ModelViewport {
     viewFrom(side: ViewSide): void {
         [this.view.yaw, this.view.pitch] = SIDES[side];
         this.view.update();
+    }
+
+    /** Where the view looks from, to come back to (each model open in a tab keeps its own). */
+    viewState(): ModelViewState {
+        const v = this.view;
+        const t = this.tween;
+        return { target: (t ? t.to : v.target).toArray(), yaw: v.yaw, pitch: v.pitch, zoom: t ? t.zoomTo : v.zoom, projection: v.projection };
+    }
+
+    /** Looks from where {@link ModelViewport.viewState} said. */
+    setViewState(state: ModelViewState): void {
+        this.tween = null;
+        const v = this.view;
+        v.target.fromArray(state.target);
+        v.yaw = state.yaw;
+        v.pitch = state.pitch;
+        v.zoom = state.zoom;
+        v.projection = state.projection;
+        v.update();
     }
 
     /** Switches between perspective and orthographic, as numpad 5 does. */
@@ -267,13 +478,24 @@ export class ModelViewport {
 
     private listen(): void {
         const c = this.canvas;
-        let down: { button: number; alt: boolean } | null = null;
+        let down: { button: number; alt: boolean; x: number; y: number } | null = null;
         let moved = 0;
+        let boxing = false;
+        const boxRect = (e: PointerEvent): ScreenRect => ({ x0: down!.x, y0: down!.y, x1: e.offsetX, y1: e.offsetY });
 
         const onDown = (e: PointerEvent) => {
             c.focus();
-            down = { button: e.button, alt: e.altKey };
+            if (this.modal && (e.button === 0 || e.button === 2)) {
+                // a left click applies the tool, a right click cancels it
+                e.preventDefault();
+                this.endModal(e.button === 0);
+                down = null;
+                return;
+            }
+            down = { button: e.button, alt: e.altKey, x: e.offsetX, y: e.offsetY };
             moved = 0;
+            boxing = false;
+            if (this.edit && e.button === 0 && !e.altKey) c.setPointerCapture(e.pointerId);
             if (e.button === 2) {
                 this.looking = true;
                 this.tween = null;
@@ -284,6 +506,13 @@ export class ModelViewport {
             }
         };
         const onMove = (e: PointerEvent) => {
+            this.pointer.x = e.offsetX;
+            this.pointer.y = e.offsetY;
+            this.pointer.over = true;
+            if (this.modal) {
+                this.modal.move(e.offsetX, e.offsetY, e);
+                if (!down) return;
+            }
             if (!down) return;
             moved += Math.abs(e.movementX) + Math.abs(e.movementY);
             const navigating = down.button === 1 || (down.button === 0 && down.alt);
@@ -291,12 +520,30 @@ export class ModelViewport {
             else if (navigating && e.shiftKey) this.view.pan(e.movementX, e.movementY);
             else if (navigating && (e.ctrlKey || e.metaKey)) this.view.zoomAt(this.width / 2, this.height / 2, Math.exp(-e.movementY * 0.01));
             else if (navigating) this.view.rotate(e.movementX, e.movementY);
-            else return;
+            else {
+                // left-drag in edit mode: a box to select in
+                if (down.button !== 0 || !this.edit || moved < 4) return;
+                boxing = true;
+                const r = boxRect(e);
+                Object.assign(this.box.style, {
+                    left: `${Math.min(r.x0, r.x1)}px`, top: `${Math.min(r.y0, r.y1)}px`,
+                    width: `${Math.abs(r.x1 - r.x0)}px`, height: `${Math.abs(r.y1 - r.y0)}px`,
+                });
+                this.box.hidden = false;
+                return;
+            }
             this.tween = null;
         };
         const onUp = (e: PointerEvent) => {
             if (!down) return;
-            if (down.button === 0 && !down.alt && moved < 4) this.onPick?.(this.pick(e.offsetX, e.offsetY), e.shiftKey);
+            if (boxing) {
+                this.box.hidden = true;
+                if (e.type === 'pointerup') this.onBoxSelect?.(boxRect(e), e.shiftKey ? 'add' : e.ctrlKey || e.metaKey ? 'subtract' : 'set');
+            } else if (down.button === 0 && !down.alt && moved < 4 && e.type === 'pointerup') {
+                if (this.edit) this.onEditPick?.(this.pickElement(e.offsetX, e.offsetY), e.shiftKey);
+                else this.onPick?.(this.pick(e.offsetX, e.offsetY), e.shiftKey);
+            }
+            boxing = false;
             if (down.button === 2) {
                 this.looking = false;
                 this.held.clear();
@@ -305,9 +552,20 @@ export class ModelViewport {
         };
         const onWheel = (e: WheelEvent) => {
             e.preventDefault();
+            if (this.modal?.wheel) return this.modal.wheel(e.deltaY < 0 ? 1 : -1);
             this.tween = null;
             this.view.zoomAt(e.offsetX, e.offsetY, e.deltaY < 0 ? 1.12 : 1 / 1.12);
         };
+        const onModalKey = (e: KeyboardEvent) => {
+            if (!this.modal) return;
+            e.preventDefault();
+            // (the modeler's own keys listen on the window too: Escape ending a tool isn't also "select none")
+            e.stopImmediatePropagation();
+            if (e.key === 'Enter') this.endModal(true);
+            else if (e.key === 'Escape') this.endModal(false);
+            else this.modal.key(e);
+        };
+        const onLeave = () => { this.pointer.over = false; };
         const onKeyDown = (e: KeyboardEvent) => {
             if (isTyping(e.target) || !this.looking) return;
             this.held.add(e.code);
@@ -318,6 +576,8 @@ export class ModelViewport {
         const noMenu = (e: Event) => e.preventDefault();
 
         c.addEventListener('pointerdown', onDown);
+        c.addEventListener('pointerleave', onLeave);
+        addEventListener('keydown', onModalKey, { capture: true });
         c.addEventListener('pointermove', onMove);
         c.addEventListener('pointerup', onUp);
         c.addEventListener('pointercancel', onUp);
@@ -328,6 +588,8 @@ export class ModelViewport {
         addEventListener('blur', onBlur);
         this.off.push(() => {
             c.removeEventListener('pointerdown', onDown);
+            c.removeEventListener('pointerleave', onLeave);
+            removeEventListener('keydown', onModalKey, { capture: true });
             c.removeEventListener('pointermove', onMove);
             c.removeEventListener('pointerup', onUp);
             c.removeEventListener('pointercancel', onUp);
@@ -346,7 +608,9 @@ export class ModelViewport {
 
     dispose(): void {
         this.stop();
+        this.setEdit(null);
         this.setModel(null);
+        this.box.remove();
         for (const off of this.off) off();
         this.scene.environment?.dispose();
         for (const m of [this.solid, this.wire] as Material[]) m.dispose();

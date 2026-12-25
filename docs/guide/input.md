@@ -1,34 +1,34 @@
 # Input
 
-Two layers: `Input` turns DOM events into named events, and `InputActionMap` turns those into game actions.
+Two layers:
+- **`Input`** turns DOM events into named events.
+- **`InputManager`** binds keys, buttons, mouse movement, scrolling, pinches, touch, gamepads and VR controllers to named actions, in **contexts**.
+
+Games read actions once per frame. Apps take callbacks as input happens. Both use the same bindings, and those can be saved as JSON.
+
+`InputActionMap` is the older name for an `InputManager`, and existing code keeps working. See [Porting](#porting) for what changed.
 
 ## Input
 
-`Input` is event-based and needs no frame loop, so it suits apps, editors and turn-based games alike.
+`Input` is event-based and needs no frame loop.
 
 ```ts
 import { Input } from "@n3rdw1z4rd/core";
 
-const input = Input.instance;
-input.target = canvas;   // pointer positions are measured on it (keys are always read from window)
+const input = Input.instance;   // shared; or new Input(element) for one of your own
+input.target = canvas;          // pointer positions are measured on it (keys are always read from window)
 
 input.on("keyw_down", "arrowup_down", () => move(0, -1));
-input.on("space_pressed", wait);   // released within inputThreshold ms
 input.on("button0_clicked", () => select(input.pointerPosition));   // not after a drag
-input.on("pointer_move", () => {
-    if (input.isButtonDown(0)) pan(input.pointerDelta.x, input.pointerDelta.y);
-});
 input.on("mouse_wheel", (ev: WheelEvent) => zoom(ev.deltaY));
 ```
 
-## Action maps
-
-`InputActionMap` adds a Godot-style action map on top, for games that read input once per frame. Game code asks about actions, not keys or buttons, so rebinding and new devices don't touch it.
+## Actions
 
 ```ts
-import { InputActionMap, gesture, key, pad, padAxis, xr } from "@n3rdw1z4rd/core";
+import { InputManager, gesture, key, pad, padAxis, xr } from "@n3rdw1z4rd/core";
 
-const controls = new InputActionMap();   // reads Input.instance; has ui_accept, ui_cancel, ui_left, … built in
+const controls = new InputManager();   // reads Input.instance; has ui_accept, ui_cancel, ui_left, … built in
 
 controls.actions.add("jump", [key("Space"), pad("A"), gesture("tap"), xr("right", "primary")]);
 controls.actions.add("move_left", [key("KeyA"), padAxis("leftX", -1)]);
@@ -41,19 +41,127 @@ if (controls.isActionJustPressed("jump")) player.jump();
 const move = controls.getVector("move_left", "move_right", "move_forward", "move_back");
 ```
 
-- **Devices:** keyboard, mouse and pen, touch gestures, gamepads (each its own device, for local multiplayer) and WebXR controllers (`controls.attachXR(session)`) all feed the same actions.
+- **Devices:** keyboard, mouse and pen, touch, gamepads (each its own device, for local multiplayer) and WebXR controllers (`controls.attachXR(session)`) all feed the same actions.
 - **Repeat:** `{ repeat: true }` keeps a held action pressing again, like a held key in a text field. The `ui_*` directions repeat by default.
-- **Gestures:** `controls.gestures.events` says where the last frame's taps and swipes happened.
-- **Rebinding:** `controls.actions.toJSON()` and `load()` save and restore bindings, and `controls.captureBinding()` waits for the next input, for rebinding menus.
+- **Rebinding:** `actions.toJSON()` and `load()` save and restore bindings. `captureBinding()` waits for the next input; with `{ modifiers: true }` it records held modifiers too (Ctrl+S).
+- **Labels:** `bindingLabel(binding)` names a binding ("Ctrl+S", or "⌘S" on a Mac). After `loadKeyboardLayout()` it uses the keys printed on the player's keyboard.
+
+### Modifiers
+
+```ts
+key("KeyZ", { mod: true })              // Command on a Mac, Ctrl elsewhere
+key("KeyZ", { mod: true, shift: true })
+mouse("left", { shift: true })           // mouse, wheel, motion and scroll bindings take modifiers too
+key("KeyQ", { shift: false })            // false: must not be held
+```
+
+- **`true`:** the modifier must be held.
+- **`false`:** it must not be held.
+- **Left out:** it isn't checked, so Shift + W still walks.
+
+Within a context, the most specific binding on an input wins. Ctrl+Z hides a plain Z, and Ctrl+Shift+Z hides Ctrl+Z. Callbacks don't need to check modifiers themselves.
+
+### Movement
+
+These bindings give movement rather than a press:
+
+| Binding | Gives |
+|---|---|
+| `motion()` | mouse or pen movement, in pixels |
+| `motion("middle", mods?)` | a drag with that button |
+| `scroll(device?, mods?)` | scrolling in pixels, from `"mouse"`, `"trackpad"`, or either |
+| `pinch()` | a scale factor (above 1: fingers apart), from a trackpad or two fingers |
+| `touchDrag(1 \| 2)` | fingers dragging on a touch screen |
+
+Read them with `getActionDelta(action)` and `getActionScale(action)`, or with the `moved` phase:
+
+```ts
+view.actions
+    .add("orbit", [motion("middle"), scroll("trackpad")])
+    .add("pan", [motion("middle", { shift: true }), scroll("trackpad", { shift: true })])
+    .add("zoom", [scroll("mouse", undefined, -1), pinch()]);
+
+view.onAction("orbit", "moved", (e) => camera.orbit(e.delta.x, e.delta.y));
+view.onAction("zoom", "moved", (e) => camera.zoomAt(e.x, e.y, e.scale * Math.exp(-e.delta.y * 0.0015)));
+```
+
+- **Mouse or trackpad:** browsers don't say which one scrolled. `wheelMode` is `"auto"` by default, which tells them apart from the events themselves (`classifyWheel`). For a setting, set it to `"mouse"` or `"trackpad"`. `scrollDevice` and `onScrollDeviceChange` say what the last scroll came from.
+- **Pinch:** a trackpad pinch (Ctrl + wheel in Chrome and Firefox, gesture events in Safari) is always a pinch, never scrolling. A Ctrl + mouse wheel notch is still scrolling.
+- **Drags:** a drag keeps the modifiers it started with, and stays with the context it started in.
+
+### Contexts
+
+Every manager has a main context, and the manager's own methods use it. Add more for parts of a game or app:
+
+```ts
+const game = controls.addContext("game");
+const pause = controls.addContext("pause", { exclusive: true, stacked: true });
+
+pause.push();   // the pause menu opens: nothing reaches the game, and its held actions release
+pause.pop();
+```
+
+Contexts get input in this order:
+1. **The stack:** contexts put there with `push()`, the last one pushed first.
+2. **Areas:** contexts with an `element` that the pointer is over, or that holds the focus.
+3. **The rest:** contexts for the whole page.
+
+Within each group, higher `priority` goes first, then the order they were added.
+
+| Option | Effect |
+|---|---|
+| `exclusive` | the contexts below it get nothing |
+| `stacked` | only gets input while on the stack |
+| `element` | an area: a view or panel |
+| `enabled: false` | gets nothing |
+
+A press belongs to the first context in the order that binds it. The ones below don't see it, even after the context above goes away, until the key is let go.
+
+An area keeps a drag that started in it until the buttons are let go. A key goes to the area under the pointer, as in Blender.
+
+`onKey(callback)` gets every key pressed while the context is active, before its actions. That's for typed input, like numbers typed into a running tool. Return `true` to keep the key from the contexts below.
 
 ### Without a frame loop
 
-Apps and editors can pass `updateOnInput: true`. `update()` then runs after every input event, so `onAction` callbacks fire as keys go down:
+Apps and editors can pass `updateOnInput: true`. `update()` then runs after every input event, so `onAction` callbacks fire as input happens:
 
 ```ts
-const shortcuts = new InputActionMap({ updateOnInput: true });
-shortcuts.actions.add("undo", [key("KeyZ", { ctrl: true })]);
+const shortcuts = new InputManager({ updateOnInput: true, defaults: false });
+shortcuts.actions.add("undo", [key("KeyZ", { mod: true })]);
+shortcuts.actions.add("redo", [key("KeyZ", { mod: true, shift: true }), key("KeyY", { ctrl: true })]);
 shortcuts.onAction("undo", "pressed", undo);
+shortcuts.onAction("redo", "pressed", redo);
 ```
 
-A binding's modifiers are a minimum (Ctrl+Shift+Z also counts as Ctrl+Z); the callback's `modifiers` say what was held.
+## Porting
+
+Projects that use core input may have worked around what it couldn't do before. Each of these workarounds can now go:
+
+| If your project… | Use instead |
+|---|---|
+| checks `event.modifiers` in callbacks to reject a longer shortcut (undo ignoring Ctrl+Shift+Z) | nothing: the most specific binding wins |
+| binds each shortcut twice, with `ctrl` and with `meta` | `{ mod: true }` |
+| listens for `keydown` itself to run a key only without modifiers | a binding with `{ ctrl: false, … }`, or nothing if a more specific binding already covers it |
+| stops shortcuts while a dialog is open (`stopPropagation`, a global flag) | an `exclusive`, `stacked` context, pushed while it's open |
+| routes keys or the wheel to the view under the pointer by hand | a context per view, with `element` |
+| has a running tool grab the window's keys (typed numbers, Esc, Enter) | an `exclusive`, `stacked` context with `onKey` and its own actions |
+| has its own `wheel` handler, mouse-vs-trackpad guess or Safari `gesture*` listeners | `scroll("mouse")`, `scroll("trackpad")`, `pinch()`, and `wheelMode` for the setting |
+| tracks drags itself (`pointerdown` button checks, `movementX`) | `motion(button, modifiers)` |
+| makes a second canvas share `Input.instance` | `new Input(canvas)`, with `new InputManager({ input })` |
+| adds modifiers to captured bindings by hand | `captureBinding({ modifiers: true })` |
+| builds "⌘S" labels itself | `bindingLabel(binding)` (or pass `{ mac }` to choose) |
+
+**What behaves differently.** These are the breaking changes, worth a minor version:
+- **Specific bindings win.** A binding is now hidden by a more specific binding on the same input in the same context. Before, a binding's modifiers were only a minimum, so both fired. If a project relied on both firing (Ctrl+Shift+Z also running undo), add the longer shortcut to that action too.
+- **`false` in a modifier** now means "must not be held". Before, it was the same as leaving it out.
+- **`ActionPhase` has `'moved'`**, so a `switch` over phases may need a case for it.
+- **A trackpad pinch** no longer sends `wheel` presses or counts in `pointer.wheelY`. It's a pinch now.
+- **`bindingsEqual`** compares modifiers on mouse, wheel, motion and scroll bindings, and `mod`.
+- **`Input`** can be constructed. Disposing one you made yourself leaves `Input.instance` alone.
+
+**Porting steps:**
+1. Keep `InputActionMap`, or rename it to `InputManager`; they are the same.
+2. Move shortcuts that exist twice for Ctrl and Command to `mod`. Then delete the modifier checks in callbacks.
+3. Replace dialog and tool key-blocking with stacked contexts, and per-view routing with area contexts.
+4. Replace hand-written wheel, pinch and drag code with movement bindings.
+5. Run your tests. A shortcut that used to fire alongside a longer one now won't.
