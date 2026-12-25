@@ -342,6 +342,19 @@ export const key = (code: string, modifiers?: KeyModifiers): KeyBinding =>
     modifiers ? { type: 'key', code, modifiers } : { type: 'key', code };
 
 /**
+ * A keyboard shortcut that needs exactly these modifiers: `shortcut('KeyZ', { mod: true })` is
+ * Ctrl+Z (⌘Z on a Mac) and not Ctrl+Shift+Z; `shortcut('KeyZ')` is Z alone, not Alt+Z or Ctrl+Z.
+ * For an app's keys, where each combination does one thing; {@link key} leaves modifiers it isn't
+ * given unchecked, as a game wants.
+ *
+ * @category Input
+ */
+export const shortcut = (code: string, modifiers: { mod?: boolean, shift?: boolean, alt?: boolean } = {}): KeyBinding => {
+    const { mod = false, shift = false, alt = false } = modifiers;
+    return key(code, mod ? { mod: true, shift, alt } : { mod: false, ctrl: false, meta: false, shift, alt });
+};
+
+/**
  * A mouse (or pen) button.
  *
  * @category Input
@@ -489,6 +502,10 @@ export function bindingsEqual(a: Binding, b: Binding): boolean {
 }
 
 const KEY_NAMES: Record<string, string> = {
+    Comma: ',', Period: '.', Slash: '/', Semicolon: ';', Quote: "'", BracketLeft: '[', BracketRight: ']',
+    Backslash: '\\', Minus: '-', Equal: '=', Backquote: '`', Delete: 'Delete', Home: 'Home', End: 'End',
+    PageUp: 'Page Up', PageDown: 'Page Down', NumpadDecimal: 'Numpad .', NumpadAdd: 'Numpad +',
+    NumpadSubtract: 'Numpad -', NumpadMultiply: 'Numpad *', NumpadDivide: 'Numpad /',
     Space: 'Space', Enter: 'Enter', NumpadEnter: 'Numpad Enter', Escape: 'Esc', Tab: 'Tab', Backspace: 'Backspace',
     ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→',
     ShiftLeft: 'Left Shift', ShiftRight: 'Right Shift', ControlLeft: 'Left Ctrl', ControlRight: 'Right Ctrl',

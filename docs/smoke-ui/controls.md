@@ -26,6 +26,7 @@ The components ship compiled, so you can use them without JSX by calling them as
 | `Vec3Group({ title, x, y, z, min, max, step?, fields? })` | three `Signal<number>`s | three sliders, or with `fields` three number fields |
 | `Meter({ value, min?, max?, label?, text?, color?, thin?, progress? })` | `Signal<number>` | a bar that fills from the left; `color` may be a `Signal` |
 | `visibleWhen(signal, display?)` | `Signal<boolean>` | a `display` value for `style`, to show and hide |
+| `KeysPanel({ keymap })` | `Keymap` | an app's keyboard shortcuts, to list and change; see [Input](/guide/input#keyboard-shortcuts) |
 | `ControlsPanel({ settings, detected?, orbit?, look?, keys? })` | `Signal<NavigationSettings>` | how a view moves with a mouse or a trackpad, for a Settings window; see [Input](/guide/input#moving-a-view) |
 
 ## Meters and vectors

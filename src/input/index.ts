@@ -7,3 +7,4 @@ export * from './input-context';
 export * from './input-manager';
 export * from './wheel';
 export * from './navigation';
+export * from './keymap';

@@ -647,8 +647,8 @@ export class InputManager {
         const rank = (a: InputContext, b: InputContext) =>
             (a.element ? 0 : 1) - (b.element ? 0 : 1) || b.priority - a.priority || this._contexts.indexOf(a) - this._contexts.indexOf(b);
 
-        const stacked = [...this._stack].reverse().filter((c) => c.enabled && this._contexts.includes(c));
-        const rest = this._contexts.filter((c) => c.enabled && !c.stacked && !this._stack.includes(c) && over(c)).sort(rank);
+        const stacked = [...this._stack].reverse().filter((c) => c._live && this._contexts.includes(c));
+        const rest = this._contexts.filter((c) => c._live && !c.stacked && !this._stack.includes(c) && over(c)).sort(rank);
         const order = [...stacked, ...rest];
 
         const cut = order.findIndex((c) => c.exclusive);
@@ -829,7 +829,7 @@ export class InputManager {
 
     private _isBound(predicate: (binding: Binding) => boolean): boolean {
         for (const context of this._contexts) {
-            if (!context.enabled) continue;
+            if (!context._live) continue;
             for (const name of context.actions.names) {
                 if (context.actions.get(name)!.bindings.some(predicate)) return true;
             }
@@ -1102,10 +1102,37 @@ export class InputManager {
 
     // ---- keyboard ----
 
+    /**
+     * Makes the held modifier keys agree with an event's own flags (shiftKey…): a modifier let
+     * go while the page wasn't listening (another window, a menu) no longer counts, and one held
+     * when the page got the focus does. Only the event's flags are sure.
+     */
+    private _syncModifiers(event: { code?: string, shiftKey?: boolean, ctrlKey?: boolean, altKey?: boolean, metaKey?: boolean }): void {
+        const flags: [boolean | undefined, string, string][] = [
+            [event.shiftKey, 'ShiftLeft', 'ShiftRight'], [event.ctrlKey, 'ControlLeft', 'ControlRight'],
+            [event.altKey, 'AltLeft', 'AltRight'], [event.metaKey, 'MetaLeft', 'MetaRight'],
+        ];
+        for (const [on, left, right] of flags) {
+            if (on === undefined || event.code === left || event.code === right) continue;
+            const l = this._control(0, { type: 'key', code: left }), r = this._control(0, { type: 'key', code: right });
+            if (!on) { l.value = 0; r.value = 0; }
+            else if (l.value < 0.5 && r.value < 0.5) l.value = 1;
+        }
+    }
+
     private _onKeyDown(event: KeyboardEvent): void {
         if (isEditable(event.target)) return;
 
-        if (this._options.preventDefault && this._isBound(b => b.type === 'key' && b.code === event.code)) {
+        this._syncModifiers(event);
+
+        // (only where a context that gets the key binds it with these modifiers: an R binding
+        // leaves Ctrl+R to the browser, and a turned-off context's keys do nothing)
+        if (this._options.preventDefault && !this._capture) {
+            const held = eventBits(event);
+            const bound = this._route().some((c) => c.actions.names.some((name) => c.actions.get(name)!.bindings.some((b) =>
+                b.type === 'key' && b.code === event.code && this._modsMatch(b.modifiers, held))));
+            if (bound) event.preventDefault();
+        } else if (this._capture) {
             event.preventDefault();
         }
 
@@ -1127,6 +1154,14 @@ export class InputManager {
     }
 
     private _onKeyUp(event: KeyboardEvent): void {
+        this._syncModifiers(event);
+
+        // (on a Mac, keys let go while Command is held send no keyup: they go up with it)
+        if (event.code === 'MetaLeft' || event.code === 'MetaRight') {
+            for (const [id, state] of this._controls.get(0) ?? []) {
+                if (id.startsWith('key:') && !MODIFIER_KEYS.some(([code]) => id === `key:${code}`) && state.value > 0) state.value = 0;
+            }
+        }
         const capture = this._capture;
         if (capture?.modifier === event.code) {
             this._capture = undefined;
@@ -1175,6 +1210,7 @@ export class InputManager {
 
     // mouse and pen buttons; Input also reports the primary finger as button 0, which touch handles itself
     private _onButton(event: PointerEvent, value: number): void {
+        this._syncModifiers(event);
         if (event.pointerType === 'touch') return;
 
         this._track(event, value > 0 && !this._anyButtonHeld());
@@ -1225,6 +1261,7 @@ export class InputManager {
     }
 
     private _onWheel(event: WheelEvent & { wheelDeltaY?: number }): void {
+        this._syncModifiers(event);
         this._track(event);
 
         // a trackpad pinch: Chrome and Firefox send it as a wheel with ctrlKey (no key is held)

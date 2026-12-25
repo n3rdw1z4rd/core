@@ -40,8 +40,12 @@ function drop(target: Element, files: File[]): void {
 // a 2 m cube of quads (read as 12 triangles), its bottom at y = 0
 const CUBE_OBJ = 'v -1 0 -1\nv 1 0 -1\nv 1 2 -1\nv -1 2 -1\nv -1 0 1\nv 1 0 1\nv 1 2 1\nv -1 2 1\n'
     + 'f 1 4 3 2\nf 5 6 7 8\nf 1 5 8 4\nf 2 3 7 6\nf 4 8 7 3\nf 1 2 6 5\n';
-const key = (k: string, code = k.length === 1 ? `Key${k.toUpperCase()}` : k, mods: KeyboardEventInit = {}) =>
-    dispatchEvent(new KeyboardEvent('keydown', { key: k, code, bubbles: true, cancelable: true, ...mods }));
+/** presses and lets go of a key, as a real one does (the modeler's keys act as it goes down) */
+const key = (k: string, code = k.length === 1 ? `Key${k.toUpperCase()}` : k, mods: KeyboardEventInit = {}) => {
+    const down = dispatchEvent(new KeyboardEvent('keydown', { key: k, code, bubbles: true, cancelable: true, ...mods }));
+    dispatchEvent(new KeyboardEvent('keyup', { key: k, code, bubbles: true, cancelable: true, ...mods }));
+    return down;
+};
 
 /** opens the cube, selects it, and looks at it from the front (the face at z = 1 towards the view) */
 async function cube() {
@@ -94,15 +98,15 @@ export const modelerBrowserTests: TestSuite = {
             assert.ok(props.includes('Tri') && props.includes('Atlas_Mat'), props);
 
             // H hides what's selected, Alt+H shows it again
-            dispatchEvent(new KeyboardEvent('keydown', { key: 'h' }));
+            key('h');
             assert.equal(mesh.visible, false);
             assert.deepEqual(modeler.selection.get(), []);
-            dispatchEvent(new KeyboardEvent('keydown', { key: 'h', altKey: true }));
+            key('h', 'KeyH', { altKey: true });
             assert.equal(mesh.visible, true);
             // A selects all; Alt+A none
-            dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
+            key('a');
             assert.ok(modeler.selection.get().includes(mesh), 'A selects the mesh');
-            dispatchEvent(new KeyboardEvent('keydown', { key: 'a', altKey: true }));
+            key('a', 'KeyA', { altKey: true });
             assert.deepEqual(modeler.selection.get(), []);
         } finally {
             done();
@@ -1345,6 +1349,56 @@ export const modelerBrowserTests: TestSuite = {
             assert.equal(modeler.uv.view.navigation.settings.get().device, 'mouse');
         } finally {
             storage?.removeItem('core-modeler-controls');
+            done();
+        }
+    },
+
+    async 'modeler: Preferences → Keys changes a key (the new one works, the old one not, menus show it, kept); keys wait while it is open; Reset puts them back'() {
+        const storage = (() => { try { return localStorage; } catch { return null; } })();
+        storage?.removeItem('core-modeler-keys');
+        const { modeler, host, done } = await cube();
+        try {
+            key(',', 'Comma', { ctrlKey: true });
+            const dialog = document.querySelector<HTMLDialogElement>('dialog.modeler-preferences')!;
+            assert.ok(dialog.open, 'Preferences opened');
+            [...dialog.querySelectorAll<HTMLButtonElement>('[role=tab]')].find((b) => b.textContent === 'Keys')!.click();
+            const row = () => dialog.querySelector<HTMLElement>('tr[data-command="edit.extrude"]')!;
+            row().querySelector<HTMLButtonElement>('.smoke-keys-key')!.click();
+            assert.equal(row().querySelector('.smoke-keys-key')!.textContent, 'Press a key…');
+            key('k', 'KeyK');
+            await frame(); // (the capture finishes after the key)
+            assert.equal(row().querySelector('.smoke-keys-key')!.textContent, 'K');
+            assert.equal(modeler.keys.label('edit.extrude'), 'K');
+            if (storage) assert.ok(JSON.parse(storage.getItem('core-modeler-keys')!)['edit.extrude'], 'kept');
+            // while Preferences is open, Tab doesn't switch modes
+            key('Tab');
+            assert.equal(modeler.edit.mesh.get(), null);
+            dialog.close();
+
+            key('Tab');
+            assert.ok(modeler.edit.mesh.get(), 'edit mode');
+            const edit = modeler.edit.edit!;
+            key('3', 'Digit3');
+            key('a');
+            key('e');
+            assert.ok(!modeler.viewport.modalActive, 'E does nothing now');
+            key('k', 'KeyK');
+            assert.ok(modeler.viewport.modalActive, 'K extrudes');
+            key('Escape', 'Escape');
+            assert.equal(edit.faceCount, 12);
+
+            // the Mesh menu shows the new key
+            [...host.querySelectorAll<HTMLButtonElement>('.smoke-menu-button')].find((b) => b.textContent?.startsWith('Mesh'))!.click();
+            const extrude = [...host.querySelectorAll<HTMLElement>('.smoke-menu-item')].find((x) => x.textContent?.startsWith('Extrude'))!;
+            assert.equal(extrude.querySelector('.smoke-menu-shortcut')!.textContent, 'K');
+            key('Escape', 'Escape');
+            (document.activeElement as HTMLElement | null)?.blur();
+
+            modeler.keys.reset();
+            assert.equal(modeler.keys.label('edit.extrude'), 'E');
+            if (storage) assert.deepEqual(JSON.parse(storage.getItem('core-modeler-keys')!), {});
+        } finally {
+            storage?.removeItem('core-modeler-keys');
             done();
         }
     },

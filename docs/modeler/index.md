@@ -74,6 +74,8 @@ The keys are Blender's. **Edit → Preferences…** (Ctrl + ,) says how the view
 
 These are kept for next time, and the UV view follows them too.
 
+**Preferences → Keys** lists every shortcut by where it works: General, Object mode, Edit mode and the UV view. Click a key and press a new one to change it (Esc cancels); **+** adds another key, **×** takes one away, **↺** puts a command's keys back, and **Reset keys** puts them all back. A key two commands share is marked. The search box finds a command by name or key. Changes are kept for next time, and the menus show them.
+
 | | |
 |---|---|
 | Orbit | middle-drag, Alt + left-drag, or two fingers on a trackpad |
