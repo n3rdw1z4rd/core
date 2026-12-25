@@ -696,7 +696,9 @@ export const inputTests: TestSuite = {
 
         assert.equal(bindingLabel(key('KeyW')), 'W');
         assert.equal(bindingLabel(key('KeyW'), new Map([['KeyW', 'z']])), 'Z'); // AZERTY layout
-        assert.equal(bindingLabel(key('KeyS', { ctrl: true })), 'Ctrl+S');
+        // (labels follow the platform unless told: Ctrl+S elsewhere, ⌃S on a Mac)
+        assert.equal(bindingLabel(key('KeyS', { ctrl: true }), undefined, { mac: false }), 'Ctrl+S');
+        assert.equal(bindingLabel(key('KeyS', { ctrl: true }), undefined, { mac: true }), '⌃S');
         assert.equal(bindingLabel(padAxis('leftX', -1)), 'Left Stick Left');
         assert.equal(bindingLabel(mouse('right')), 'Mouse Right');
     },
