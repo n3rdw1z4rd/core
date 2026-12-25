@@ -2,8 +2,10 @@
 import { assert, type TestSuite } from '../assert';
 import { Signal } from '../../signal';
 import { unmount } from '../../smoke-ui';
+import { DEFAULT_NAVIGATION, type NavigationSettings } from '../../input/navigation';
+import type { ScrollDevice } from '../../input/bindings';
 import {
-    ActionBar, ActionButton, BottomSheet, FullscreenButton, Icon, Menu, Meter, PadButton, PageConsole, promptBox,
+    ActionBar, ActionButton, BottomSheet, ControlsPanel, FullscreenButton, Icon, Menu, Meter, PadButton, PageConsole, promptBox,
     registerIcons, Select, SheetGrip, StatusBar, Stick, toast, touchMode, Tree, Vec3Group, type TreeNode,
 } from '../../smoke-ui/components';
 
@@ -20,6 +22,44 @@ const pointer = (el: Element, type: string, x = 0, y = 0, pointerId = 7) =>
     el.dispatchEvent(new PointerEvent(type, { pointerId, clientX: x, clientY: y, bubbles: true, cancelable: true, pointerType: 'touch' }));
 
 export const uiTests: TestSuite = {
+    'ControlsPanel: the list follows the device; Orbit with hides for a trackpad; changes and Reset reach the settings'() {
+        const settings = new Signal<NavigationSettings>({ ...DEFAULT_NAVIGATION });
+        const detected = new Signal<ScrollDevice>('mouse');
+        const host = mount(<ControlsPanel settings={settings} detected={detected} look="WASD to fly" keys={[['Tab', 'Edit mode']]} />);
+        const rows = () => Object.fromEntries([...host.querySelectorAll('table[aria-label="Moving the view"] tr')].map((tr) => [tr.children[0].textContent, [...tr.querySelectorAll('kbd')].map((k) => k.textContent)]));
+        const radio = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('[role=radio]')].find((b) => b.textContent === label)!;
+        const orbitWith = () => host.querySelector<HTMLElement>('.smoke-controls-orbit')!;
+
+        assert.ok(!host.textContent!.includes('null') && !host.textContent!.includes('undefined'), 'no null or undefined shown');
+        assert.ok(rows()['Orbit'].includes('Two-Finger Scroll') && rows()['Orbit'].includes('Middle Drag'), `auto orbit: ${JSON.stringify(rows())}`);
+        assert.ok(host.textContent!.includes('WASD to fly'), 'the fly hint');
+        detected.set('trackpad');
+        assert.ok(host.textContent!.includes('the last scroll was a trackpad'), 'the auto note');
+
+        radio('Trackpad').click();
+        assert.equal(settings.get().device, 'trackpad');
+        assert.ok(!rows()['Orbit'].includes('Middle Drag') && rows()['Zoom'].includes('Pinch') && !rows()['Look around'], `trackpad: ${JSON.stringify(rows())}`);
+        assert.equal(orbitWith().style.display, 'none');
+
+        radio('Mouse').click();
+        assert.deepEqual(rows()['Orbit'], ['Middle Drag']);
+        radio('Right button').click();
+        assert.equal(settings.get().orbitButton, 'right');
+        assert.deepEqual(rows()['Orbit'], ['Right Drag']);
+        assert.ok(!rows()['Look around'], 'the right button orbits: no looking around');
+
+        const box = host.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+        box.click();
+        assert.ok(settings.get().invertZoom, 'the invert box');
+        assert.ok(host.textContent!.includes('Edit mode'), 'the keys');
+
+        [...host.querySelectorAll('button')].find((b) => b.textContent === 'Reset to defaults')!.click();
+        assert.deepEqual(settings.get(), DEFAULT_NAVIGATION);
+        assert.ok(!box.checked, 'reset unticks it');
+        unmount(host);
+        host.remove();
+    },
+
     'Icon: a path by name, filled media icons, registered icons, and a warning for a typo'() {
         const play = Icon({ name: 'play' });
         assert.equal(play.querySelector('path')!.getAttribute('d'), 'M8 5v14l11-7z');

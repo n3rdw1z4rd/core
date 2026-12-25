@@ -4,7 +4,9 @@ import { unmount } from '../smoke-ui/cleanup';
 import { Choices } from '../smoke-ui/components/Choices';
 import { pickFiles } from '../smoke-ui/components/files';
 import { Menu, type MenuEntry } from '../smoke-ui/components/Menu';
-import { alertBox, ask, busyBox, confirmBox, promptBox } from '../smoke-ui/components/Sheet';
+import { alertBox, ask, busyBox, confirmBox, promptBox, Sheet } from '../smoke-ui/components/Sheet';
+import { ControlsPanel } from '../smoke-ui/components/ControlsPanel';
+import { navigationSettings, type NavigationSettings } from '../input/navigation';
 import { injectStyle } from '../smoke-ui/components/style';
 import { ensureTheme } from '../smoke-ui/components/theme';
 import { toast } from '../smoke-ui/components/Toast';
@@ -116,6 +118,26 @@ const isPackage = (name: string) => name.toLowerCase().endsWith('.unitypackage')
 const isTyping = (t: EventTarget | null) =>
     t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 const mod = (e: KeyboardEvent) => e.ctrlKey || e.metaKey;
+
+/** where the controls settings are kept */
+const CONTROLS_KEY = 'core-modeler-controls';
+const loadControls = (): NavigationSettings => {
+    try { return navigationSettings(JSON.parse(localStorage.getItem(CONTROLS_KEY) ?? 'null')); } catch { return navigationSettings(null); }
+};
+
+/** the keys the Preferences list, beside moving the view */
+const PREFERENCE_KEYS: [string, string][] = [
+    ['Tab', 'Edit mode on or off'],
+    ['G · R · S', 'Move, rotate, scale (X, Y, Z: one axis; type an amount)'],
+    ['E · I · Ctrl+R · Ctrl+B', 'Extrude, inset, loop cut, bevel'],
+    ['1 · 2 · 3', 'Select vertices, edges, faces'],
+    ['A · Alt+A', 'Select all, none'],
+    ['Shift+A', 'Add a shape'],
+    ['Numpad 1 · 3 · 7 · 5', 'Front, right, top view; perspective or orthographic'],
+    ['Numpad . · Home', 'Frame the selection, frame everything'],
+    ['Ctrl+Z · Ctrl+Shift+Z', 'Undo, redo'],
+    ['Ctrl+,', 'Preferences'],
+];
 /** Shade auto smooth's angle in degrees, as Blender's default */
 const AUTO_SMOOTH = 30;
 const range = (n: number) => Array.from({ length: n }, (_, i) => i);
@@ -145,7 +167,10 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     const stage = <div className="modeler-stage" /> as HTMLElement;
     const root = <div className="modeler">{stage}</div> as HTMLElement;
     container.append(root);
-    const viewport = new ModelViewport(stage);
+    /** how the views are moved: shared by the 3D and UV views, and kept for next time */
+    const controls = new Signal<NavigationSettings>(loadControls());
+    const offControls = controls.subscribe((c) => { try { localStorage.setItem(CONTROLS_KEY, JSON.stringify(c)); } catch { /* storage blocked: not kept */ } });
+    const viewport = new ModelViewport(stage, controls);
     const editMode = new EditMode(viewport);
     const editing = () => editMode.mesh.get();
 
@@ -1049,7 +1074,14 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     /* ── UVs ───────────────────────────────────────────────────── */
 
     const showUV = new Signal(false);
-    const uvView = new UVView(() => showUV.set(false));
+    const uvView = new UVView(() => showUV.set(false), controls);
+    const preferencesOpen = new Signal(false);
+    const preferences = (
+        <Sheet title="Preferences" open={preferencesOpen} width="32rem">
+            <ControlsPanel settings={controls} detected={viewport.navigation.scrollDevice} look="W A S D to fly, Q E down and up" keys={PREFERENCE_KEYS} />
+        </Sheet>
+    ) as HTMLDialogElement;
+    preferences.classList.add('modeler-preferences');
     uvView.element.hidden = true;
     const uvEditor = new UVEditor(uvView, { editMode, say });
     /** the base colour texture of the material the selected faces (or the first) draw with */
@@ -1184,6 +1216,8 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         'separator',
         { label: editing() ? 'Object mode' : 'Edit mode', shortcut: 'Tab', onSelect: toggleEdit, disabled: !model.get() },
         { label: viewport.xray.get() ? 'X-ray off' : 'X-ray', shortcut: 'Alt+Z', title: 'In edit mode: see and select through the mesh', onSelect: () => viewport.xray.set(!viewport.xray.get()) },
+        'separator',
+        { label: 'Preferences…', shortcut: 'Ctrl+,', title: 'How the view moves with a mouse or a trackpad, and the keys', onSelect: () => preferencesOpen.set(true) },
     ];
     const side = (label: string, s: ViewSide, shortcut: string): MenuEntry => ({ label, shortcut, onSelect: () => viewport.viewFrom(s) });
     const viewMenu = (): MenuEntry[] => [
@@ -1674,6 +1708,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         // letters by the key pressed, not what it types: on a Mac, Alt+A types å
         const k = /^Key[A-Z]$/.test(e.code) ? e.code.slice(3).toLowerCase() : e.key.toLowerCase();
         if (mod(e) && k === 'o') return run(openAction('open'));
+        if (mod(e) && e.code === 'Comma') return run(() => preferencesOpen.set(true));
         if (mod(e) && ((k === 'z' && e.shiftKey) || k === 'y')) return run(redo);
         if (mod(e) && k === 'z') return run(undo);
         // Tab still moves the focus in the panels
@@ -1780,6 +1815,9 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             disposed = true;
             offThumbAssets();
             offLibraryOpen();
+            offControls();
+            preferencesOpen.set(false);
+            preferences.remove();
             for (const url of thumbUrls.get().values()) URL.revokeObjectURL(url);
             thumbRenderer.release();
             library.dispose();

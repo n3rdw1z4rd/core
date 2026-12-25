@@ -133,6 +133,32 @@ shortcuts.onAction("undo", "pressed", undo);
 shortcuts.onAction("redo", "pressed", redo);
 ```
 
+## Moving a view
+
+`ViewNavigation` orbits, pans and zooms a view with a mouse, a trackpad and touch, by `NavigationSettings`. It has its own `InputManager` on the view's element, and leaves clicks to the view.
+
+```ts
+import { ViewNavigation, navigationSettings } from "@n3rdw1z4rd/core";
+import { ControlsPanel } from "@n3rdw1z4rd/core/smoke-ui/components";
+
+const settings = new Signal(navigationSettings(JSON.parse(localStorage.getItem("controls") ?? "null")));
+settings.subscribe((s) => localStorage.setItem("controls", JSON.stringify(s)));
+
+const nav = new ViewNavigation(canvas, {
+    orbit: (dx, dy) => camera.rotate(dx, dy),   // leave it out for a 2D view: orbiting pans
+    pan: (dx, dy) => camera.pan(dx, dy),
+    zoom: (factor, x, y) => camera.zoomAt(x, y, factor),
+    look: (dx, dy) => camera.look(dx, dy),      // optional: hold the right button
+}, { settings, paused: () => toolRunning });
+
+// in a Settings window
+<ControlsPanel settings={settings} detected={nav.scrollDevice} look="WASD to fly" keys={[["Tab", "Edit mode"]]} />
+```
+
+- **The settings:** `device` (`"auto"`, `"mouse"` or `"trackpad"`), `orbitButton` (`"middle"` or `"right"`), the speeds and the inverts. `navigationSettings(saved)` reads stored ones back, with defaults for anything missing.
+- **The bindings:** `navigationBindings(settings)` gives each move's bindings. `ViewNavigation` binds those, and the panel lists them.
+- **The panel's list** only shows what works with the device chosen, so it never lists every way at once.
+
 ## Porting
 
 Projects that use core input may have worked around what it couldn't do before. Each of these workarounds can now go:
@@ -147,6 +173,7 @@ Projects that use core input may have worked around what it couldn't do before. 
 | has a running tool grab the window's keys (typed numbers, Esc, Enter) | an `exclusive`, `stacked` context with `onKey` and its own actions |
 | has its own `wheel` handler, mouse-vs-trackpad guess or Safari `gesture*` listeners | `scroll("mouse")`, `scroll("trackpad")`, `pinch()`, and `wheelMode` for the setting |
 | tracks drags itself (`pointerdown` button checks, `movementX`) | `motion(button, modifiers)` |
+| orbits, pans and zooms a view by hand, with its own mouse-or-trackpad setting | `ViewNavigation`, with `ControlsPanel` for the setting |
 | makes a second canvas share `Input.instance` | `new Input(canvas)`, with `new InputManager({ input })` |
 | adds modifiers to captured bindings by hand | `captureBinding({ modifiers: true })` |
 | builds "⌘S" labels itself | `bindingLabel(binding)` (or pass `{ mac }` to choose) |

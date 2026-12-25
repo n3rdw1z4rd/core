@@ -2,6 +2,8 @@ import { bindingLabel, bindingsEqual, key, motion, mouse, pinch, scroll, touchDr
 import { Input } from '../input/input';
 import { InputManager, type InputManagerOptions } from '../input/input-manager';
 import { WheelClassifier, classifyWheel } from '../input/wheel';
+import { DEFAULT_NAVIGATION, ViewNavigation, navigationBindings, navigationSettings } from '../input/navigation';
+import { Signal } from '../signal';
 import { assert, type TestSuite } from './assert';
 
 // a plain Event carrying the given properties (Node has no KeyboardEvent / PointerEvent / WheelEvent)
@@ -358,5 +360,66 @@ export const inputManagerTests: TestSuite = {
         assert.ok(Input.instance !== one && Input.instance !== two);
         one.dispose();
         two.dispose();
+    },
+
+    'navigation: settings read back safely; bindings follow the orbit button; a 2D view pans instead'() {
+        assert.deepEqual(navigationSettings(null), DEFAULT_NAVIGATION);
+        assert.deepEqual(navigationSettings({ device: 'trackpad', orbitSpeed: 99, orbitButton: 'left', invertZoom: true }),
+            { ...DEFAULT_NAVIGATION, device: 'trackpad', invertZoom: true });
+
+        const middle = navigationBindings(DEFAULT_NAVIGATION, { look: true });
+        assert.deepEqual(middle.orbit[0], motion('middle'));
+        assert.deepEqual(middle.look, [motion('right')]);
+
+        const right = navigationBindings({ ...DEFAULT_NAVIGATION, orbitButton: 'right' }, { look: true });
+        assert.deepEqual(right.orbit[0], motion('right'));
+        assert.ok(right.pan.some((b) => bindingsEqual(b, motion('middle'))), 'the middle button pans');
+        assert.deepEqual(right.look, []); // the right button orbits: no looking around
+
+        const flat = navigationBindings(DEFAULT_NAVIGATION, { orbit: false });
+        assert.deepEqual(flat.orbit, []);
+        assert.ok(flat.pan.some((b) => bindingsEqual(b, motion('middle'))) && flat.pan.some((b) => bindingsEqual(b, scroll('trackpad', undefined, -1))));
+    },
+
+    'ViewNavigation: scrolling and drags move the target by the settings, live'() {
+        Input.instance.dispose();
+        const element = new EventTarget();
+        const calls: string[] = [];
+        const settings = new Signal({ ...DEFAULT_NAVIGATION });
+        let paused = false;
+        const nav = new ViewNavigation(element, {
+            orbit: (dx, dy) => calls.push(`orbit ${dx},${dy}`),
+            pan: (dx, dy) => calls.push(`pan ${dx},${dy}`),
+            zoom: (f) => calls.push(`zoom ${f > 1 ? 'in' : 'out'}`),
+        }, { settings, paused: () => paused });
+        const wheelEvent = (props: object) => fire(element, 'wheel', { deltaX: 0, deltaY: 0, deltaMode: 0, timeStamp: performance.now(), ...props });
+
+        wheelEvent({ deltaY: 100, wheelDeltaY: -120 });
+        assert.deepEqual(calls.splice(0), ['zoom out']);
+
+        wheelEvent({ deltaX: 4, deltaY: 2, wheelDeltaY: -6, timeStamp: performance.now() + 1000 });
+        assert.deepEqual(calls.splice(0), ['orbit -4,-2']);
+        assert.equal(nav.scrollDevice.get(), 'trackpad');
+
+        settings.set({ ...settings.get(), orbitSpeed: 2, invertOrbitY: true });
+        wheelEvent({ deltaX: 4, deltaY: 2, wheelDeltaY: -6 });
+        assert.deepEqual(calls.splice(0), ['orbit -8,4']);
+
+        // Shift + middle drag pans
+        fire(window as EventTarget, 'keydown', { code: 'ShiftLeft' });
+        fire(element, 'pointerdown', { isPrimary: true, pointerType: 'mouse', button: 1, buttons: 4, target: element });
+        fire(element, 'pointermove', { isPrimary: true, pointerType: 'mouse', movementX: 3, movementY: 1, buttons: 4, target: element });
+        fire(element, 'pointerup', { isPrimary: true, pointerType: 'mouse', button: 1, buttons: 0, target: element });
+        fire(window as EventTarget, 'keyup', { code: 'ShiftLeft' });
+        assert.deepEqual(calls.splice(0), ['pan 3,1']);
+
+        // the mouse setting: two fingers zoom too; paused, nothing moves
+        settings.set({ ...settings.get(), device: 'mouse' });
+        wheelEvent({ deltaX: 0, deltaY: -6, wheelDeltaY: 18 });
+        assert.deepEqual(calls.splice(0), ['zoom in']);
+        paused = true;
+        wheelEvent({ deltaY: 100, wheelDeltaY: -120 });
+        assert.deepEqual(calls.splice(0), []);
+        nav.dispose();
     },
 };
