@@ -1,10 +1,12 @@
 // The modeler in a real page: opening a Unity package and one of its prefabs, picking in the
 // outliner and the view, hiding, and exporting glTF (which needs a browser) that reads back.
-import { Vector3, type Mesh, type MeshStandardMaterial, type Object3D } from 'three';
+import { Bone, CylinderGeometry, Float32BufferAttribute, Group, MeshStandardMaterial as StandardMaterial, Skeleton, SkinnedMesh, Uint16BufferAttribute, Vector3, type Mesh, type MeshStandardMaterial, type Object3D } from 'three';
+import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { assert, type TestSuite } from '../assert';
 import { createModeler, exportGlb, exportGltf, exportObj, memoryLibraryStore, type ModelerOptions } from '../../modeler';
 import { loadTexture } from '../../modeler/materials-panel';
+import { isBone } from '../../modeler/armature';
 import { triangleGlb } from '../gltf-fixture';
 import { unityPackageBytes } from '../unity-fixture';
 
@@ -1416,6 +1418,118 @@ export const modelerBrowserTests: TestSuite = {
             assert.ok(captured.every((c) => c.tagName === 'CANVAS'), `only canvases capture: ${captured.map((c) => c.tagName).join()}`);
         } finally {
             Element.prototype.setPointerCapture = real;
+            done();
+        }
+    },
+
+    async 'modeler: pose mode (Shift+Tab) on a skinned mesh: a click picks a bone, R turns it and the mesh follows, Alt+R puts it back to where it was bound, undo; the export keeps the skin'() {
+        // a 2 m cylinder on two bones, saved posed: its upper bone turned away from the bind pose
+        const lower = new Bone(); lower.name = 'Lower';
+        const upper = new Bone(); upper.name = 'Upper'; upper.position.set(0, 1, 0);
+        lower.add(upper);
+        const geometry = new CylinderGeometry(0.2, 0.2, 2, 8, 4).translate(0, 1, 0);
+        const ys = geometry.getAttribute('position');
+        const index: number[] = [], weight: number[] = [];
+        for (let i = 0; i < ys.count; i++) { index.push(ys.getY(i) > 1 ? 1 : 0, 0, 0, 0); weight.push(1, 0, 0, 0); }
+        geometry.setAttribute('skinIndex', new Uint16BufferAttribute(index, 4));
+        geometry.setAttribute('skinWeight', new Float32BufferAttribute(weight, 4));
+        const skinned = new SkinnedMesh(geometry, new StandardMaterial());
+        skinned.name = 'Arm';
+        const rig = new Group(); rig.name = 'Rig';
+        rig.add(lower, skinned);
+        rig.updateMatrixWorld(true);
+        skinned.bind(new Skeleton([lower, upper]));
+        upper.rotation.z = 0.8;
+        rig.updateMatrixWorld(true);
+        const bytes = new Uint8Array(await new GLTFExporter().parseAsync(rig, { binary: true }) as ArrayBuffer);
+
+        const { modeler, done } = mount();
+        try {
+            await modeler.openFiles([{ name: 'arm.glb', bytes }]);
+            const root = modeler.model.get()!.root;
+            const arm = root.getObjectByName('Arm') as SkinnedMesh;
+            const up = root.getObjectByName('Upper') as Bone;
+            assert.ok(arm.isSkinnedMesh && isBone(up), 'a skinned mesh and its bones');
+            assert.ok(Math.abs(up.rotation.z - 0.8) < 1e-4, 'opened as it was posed');
+            const v = modeler.viewport;
+            v.viewFrom('front');
+            v.frame(undefined, false);
+            v.step(0);
+            (document.activeElement as HTMLElement | null)?.blur();
+
+            // pose mode from the skinned mesh: its armature
+            modeler.selection.set([arm]);
+            key('Tab', 'Tab', { shiftKey: true });
+            assert.ok(modeler.pose.get(), 'pose mode');
+            assert.ok(v.bones.count >= 2, 'the bones are drawn');
+            const head = up.getWorldPosition(new Vector3()), tip = new Vector3(0, 0.5, 0).applyMatrix4(up.matrixWorld);
+            const at = v.view.worldToScreen(head.clone().lerp(tip, 0.5));
+            assert.equal(v.pick(at.x, at.y), up);
+            modeler.selection.set([up]);
+
+            // where the cylinder's top is drawn, through its skin
+            const top = () => {
+                let best = -Infinity;
+                const p = new Vector3();
+                for (let i = 0; i < arm.geometry.getAttribute('position').count; i++) {
+                    arm.getVertexPosition(i, p);
+                    arm.applyBoneTransform(i, p);
+                    best = Math.max(best, p.y);
+                }
+                return best;
+            };
+            const posed = top();
+            assert.ok(posed < 1.95, `the top leans: ${posed}`);
+            key('r', 'KeyR', { altKey: true });
+            assert.ok(Math.abs(up.rotation.z) < 1e-4, `Alt+R clears to the bind pose: ${up.rotation.z}`);
+            assert.ok(Math.abs(top() - 2) < 1e-3, 'the cylinder stands straight');
+            key('z', 'KeyZ', { ctrlKey: true });
+            assert.ok(Math.abs(up.rotation.z - 0.8) < 1e-4, 'undo puts the pose back');
+
+            // R with a typed amount turns the bone, and the mesh with it
+            const turned = up.quaternion.clone();
+            key('r');
+            key('9', 'Digit9'); key('0', 'Digit0');
+            key('Enter', 'Enter');
+            assert.ok(up.quaternion.angleTo(turned) > 0.1, 'turned');
+            assert.ok(Math.abs(top() - posed) > 1e-3, 'the mesh follows');
+
+            // Shift+Tab again: object mode, the armature selected; the export still has the skin
+            key('Tab', 'Tab', { shiftKey: true });
+            assert.equal(modeler.pose.get(), null);
+            const back = await new GLTFLoader().parseAsync((await exportGlb(modeler.model.get()!)).buffer as ArrayBuffer, '');
+            let skins = 0, bones = 0;
+            back.scene.traverse((o) => { if ((o as SkinnedMesh).isSkinnedMesh) skins++; if (isBone(o)) bones++; });
+            assert.equal(skins, 1);
+            assert.equal(bones, 2);
+        } finally {
+            done();
+        }
+    },
+
+    async 'modeler: Add → Armature puts one bone in; Shift+Tab poses it, G moves the bone, Alt+G clears; Tab leaves pose mode'() {
+        const { modeler, host, done } = mount();
+        try {
+            [...host.querySelectorAll<HTMLButtonElement>('.smoke-menu-button')].find((b) => b.textContent?.startsWith('Add'))!.click();
+            [...host.querySelectorAll<HTMLButtonElement>('.smoke-menu-item')].find((x) => x.textContent?.startsWith('Armature'))!.click();
+            (document.activeElement as HTMLElement | null)?.blur();
+            const armature = modeler.selection.get()[0];
+            assert.equal(armature.name, 'Armature');
+            const bone = armature.children[0];
+            assert.ok(isBone(bone));
+            key('Tab', 'Tab', { shiftKey: true });
+            assert.equal(modeler.pose.get(), armature);
+            key('a');
+            assert.ok(modeler.selection.get().length === 1 && modeler.selection.get()[0] === bone, 'A selects its bones');
+            key('g');
+            key('x', 'KeyX'); key('2', 'Digit2'); key('Enter', 'Enter');
+            assert.ok(Math.abs(bone.position.x - 2) < 1e-6, `moved: ${bone.position.x}`);
+            key('g', 'KeyG', { altKey: true });
+            assert.ok(bone.position.x === 0, 'Alt+G clears');
+            key('Tab');
+            assert.ok(modeler.pose.get() === null, 'Tab leaves pose mode');
+            assert.deepEqual(modeler.selection.get(), [armature]);
+        } finally {
             done();
         }
     },

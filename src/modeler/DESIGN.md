@@ -102,6 +102,16 @@ on the left, a grid of the folder's assets on the right, as in voxel-editor's li
    objects and nothing to undo), otherwise into a new tab.
 4. **Materials and UVs:** PBR materials, textures, a material per face, unwrapping and a UV view, then UV editing.
 5. **Armature and skinning:** bones, parenting a mesh to the armature, and automatic weights, then weight painting.
+   - **Bones and pose mode (built):** bones are drawn as octahedra (`BoneView`), see-through and
+     in front, and picked on screen by their length. A bone's tail is its length along its own +Y
+     (bones the modeler makes, and Blender's), else its first child bone, else half its parent's
+     length. Pose mode (Shift+Tab; Ctrl+Tab in the desktop app) turns the object-mode G, R and S on
+     to the selected bones. Alt+G, Alt+R and Alt+S clear to the rest pose, noted per bone when a
+     model is shown (`captureRest`): for a skinned bone, its bind pose, from the inverse bind
+     matrix; for the others, the pose it was opened in. Lengths and rest poses are kept beside the
+     bones, not in `userData`, which glTF export would write out. Add → Armature makes one bone.
+   - **Next:** armature edit mode (the rest pose: joints, E to extrude, X to delete), Ctrl+P with
+     automatic weights, then weight painting.
 6. **Animation:** a timeline, keyframes on bones and objects, several clips per model, a dope sheet, then curves and shape keys.
 
 After these: subdivision and array modifiers, LODs, sculpting, other export formats, a right-click

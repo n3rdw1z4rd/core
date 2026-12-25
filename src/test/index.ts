@@ -22,6 +22,7 @@ import { exportTests } from "./export-test";
 import { modelerTests } from "./modeler-test";
 import { modelerMeshTests } from "./modeler-mesh-test";
 import { modelerUVTests } from "./modeler-uv-test";
+import { modelerArmatureTests } from "./modeler-armature-test";
 import { graphAnimationTests, graphMultiTests, graphSkipTests, graphDisableTests, graphTests, builtinSourceTests, graphGroupTests, moduleKindTests, subgraphTests } from "./graph-test";
 
 declare const process: { argv: string[], exitCode?: number };
@@ -33,7 +34,7 @@ const astar = args.indexOf('astar');
 const seedArg = astar >= 0 ? args[astar + 1] : undefined;
 const seed = seedArg === undefined ? undefined : Number(seedArg);
 
-runTests([regressionTests, signalTests, numbersTests, windowsTests, fixesTests, inputTests, inputManagerTests, worldTests, editorTests, graphTests, graphAnimationTests, graphMultiTests, graphSkipTests, graphDisableTests, builtinSourceTests, graphGroupTests, moduleKindTests, subgraphTests, desktopTests, viteTests, engineTests, assetsTests, editorSessionTests, assetSessionTests, prefabTests, visualTests, unityTests, physicsTests, exportTests, modelerTests, modelerMeshTests, modelerUVTests]).then(() => {
+runTests([regressionTests, signalTests, numbersTests, windowsTests, fixesTests, inputTests, inputManagerTests, worldTests, editorTests, graphTests, graphAnimationTests, graphMultiTests, graphSkipTests, graphDisableTests, builtinSourceTests, graphGroupTests, moduleKindTests, subgraphTests, desktopTests, viteTests, engineTests, assetsTests, editorSessionTests, assetSessionTests, prefabTests, visualTests, unityTests, physicsTests, exportTests, modelerTests, modelerMeshTests, modelerUVTests, modelerArmatureTests]).then(() => {
     if (astar < 0) return;
 
     if (seed !== undefined && !Number.isFinite(seed)) {
