@@ -32,3 +32,4 @@ export * from './thumbnails';
 export * from './uv';
 export * from './uv-view';
 export * from './uv-edit';
+export { BoneView, type BoneLook, type BoneViewState } from './bone-view';

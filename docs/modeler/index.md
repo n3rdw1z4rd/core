@@ -182,6 +182,20 @@ A corner selected picks the others at the same point, so islands stay joined as 
 
 Each change is one step of undo, a UV selection too, and exports have the UVs.
 
+## Armatures and posing
+
+Bones are drawn as Blender's octahedral bones, see-through and in front of the model, since they usually sit inside the meshes they move. A selected armature's bones are orange.
+
+- **Add → Armature** adds one bone, a metre tall, at the origin.
+- **Pose mode:** Shift+Tab, or Ctrl+Tab in the desktop app (a browser keeps Ctrl+Tab for its own tabs), with an armature selected, or a mesh it moves. The toolbar's **Pose** button and Edit → Pose mode do the same.
+  - Click a bone to select it; Shift+click adds or takes away. A selects all of the armature's bones, and Alt+A none.
+  - G, R and S move, turn and scale the selected bones, with the same axes and typed numbers as objects. The meshes they skin follow.
+  - Alt+G, Alt+R and Alt+S clear the location, rotation or scale back to the rest pose. For bones that skin a mesh, that's the pose it was bound in, where the mesh isn't deformed, even if the file was saved posed.
+  - Tab, Shift+Tab, or picking something that isn't one of its bones goes back to object mode.
+- **Exports** keep the bones, the skin and the pose.
+
+Coming next: editing the bones themselves, then parenting a mesh to an armature with automatic weights, and weight painting.
+
 ## Exporting
 
 **File → Export**, or **Export .glb** at the top right. With objects selected, each format asks whether to export only them.

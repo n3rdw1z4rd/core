@@ -10,6 +10,8 @@ import { EditorCamera, type ViewInsets } from '../three/editor-camera';
 import { EditView, type ScreenRect } from './edit-view';
 import type { EditMesh, SelectMode } from './mesh';
 import type { ModelDoc } from './model';
+import { armatureOf, isArmature, isBone } from './armature';
+import { BoneView } from './bone-view';
 
 /**
  * How the viewport draws the model: with its materials (lit, as in a game), in one plain grey
@@ -88,6 +90,13 @@ export class ModelViewport {
     onEditPick: ((element: number | null, add: boolean) => void) | null = null;
     /** in edit mode, a box was dragged: Shift adds to the selection, Ctrl takes away */
     onBoxSelect: ((rect: ScreenRect, how: 'set' | 'add' | 'subtract') => void) | null = null;
+    /** the bones of armatures, drawn in front of the model */
+    readonly showBones = new Signal(true);
+    /** the armature in pose mode: a click picks its bones */
+    posing: Object3D | null = null;
+    /** the bones' drawing (and picking) */
+    readonly bones = new BoneView();
+    private selected: Object3D[] = [];
 
     private readonly scene = new Scene();
     private readonly overlay = new Scene();
@@ -318,9 +327,10 @@ export class ModelViewport {
         }
     }
 
-    /** Outlines these objects. */
+    /** Outlines these objects (bones and armatures show it in the bones' colours instead). */
     select(objects: Object3D[]): void {
-        const keep = new Set(objects);
+        this.selected = objects;
+        const keep = new Set(objects.filter((o) => !isBone(o) && !isArmature(o)));
         for (const [o, box] of this.outlines) {
             if (keep.has(o)) continue;
             box.removeFromParent();
@@ -328,7 +338,7 @@ export class ModelViewport {
             this.outlines.delete(o);
         }
         objects.forEach((o, i) => {
-            if (this.outlines.has(o)) return;
+            if (this.outlines.has(o) || !keep.has(o)) return;
             // the last one picked (the active one) brighter, as in Blender
             const box = new BoxHelper(o, i === objects.length - 1 ? 0xffa040 : 0xd06a20);
             this.outlines.set(o, box);
@@ -380,6 +390,11 @@ export class ModelViewport {
             r.render(this.grid, cam);
         }
         r.render(this.scene, cam);
+        this.layOutBones();
+        if (this.bones.count) {
+            r.clearDepth();
+            r.render(this.bones.scene, cam);
+        }
         if (this.edit) {
             r.clearDepth();
             this.edit.draw(r, cam);
@@ -401,9 +416,22 @@ export class ModelViewport {
 
     /* ── picking and framing ───────────────────────────────────── */
 
-    /** The model's object under a screen point (CSS px on the canvas): the mesh hit first. */
+    private layOutBones(): void {
+        const root = this.doc && this.showBones.get() ? this.doc.root : null;
+        this.bones.update(root, { selected: new Set(this.selected), active: this.selected[this.selected.length - 1] ?? null, posing: this.posing });
+    }
+
+    /**
+     * The model's object under a screen point (CSS px on the canvas). Bones go first, as they're
+     * drawn in front: in pose mode a bone of the posed armature (or nothing), else a bone's
+     * armature; then the mesh hit first.
+     */
     pick(x: number, y: number): Object3D | null {
         if (!this.doc) return null;
+        this.layOutBones();
+        const bone = this.bones.pick(x, y, this.view.camera, this.width, this.height);
+        if (this.posing) return bone && armatureOf(bone) === this.posing ? bone : null;
+        if (bone) return armatureOf(bone);
         const ndc = new Vector2((x / this.width) * 2 - 1, -(y / this.height) * 2 + 1);
         this.raycaster.setFromCamera(ndc, this.view.camera);
         this.updateMirrors();
@@ -610,6 +638,7 @@ export class ModelViewport {
     }
 
     dispose(): void {
+        this.bones.dispose();
         this.stop();
         this.setEdit(null);
         this.setModel(null);
