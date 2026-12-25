@@ -1402,6 +1402,23 @@ export const modelerBrowserTests: TestSuite = {
             done();
         }
     },
+
+    async 'modeler: a press on a button or panel isn\'t captured by the keys\' input, so its click still lands (pointer capture only on the canvas itself)'() {
+        const { modeler, host, done } = await cube();
+        const captured: Element[] = [];
+        const real = Element.prototype.setPointerCapture;
+        Element.prototype.setPointerCapture = function (this: Element) { captured.push(this); };
+        try {
+            const button = [...host.querySelectorAll<HTMLButtonElement>('.smoke-menu-button')].find((b) => b.textContent?.startsWith('File'))!;
+            button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, isPrimary: true, pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1 }));
+            button.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, isPrimary: true, pointerId: 1, pointerType: 'mouse', button: 0 }));
+            assert.ok(!captured.includes(modeler.root), 'the modeler root does not capture a press on a menu button');
+            assert.ok(captured.every((c) => c.tagName === 'CANVAS'), `only canvases capture: ${captured.map((c) => c.tagName).join()}`);
+        } finally {
+            Element.prototype.setPointerCapture = real;
+            done();
+        }
+    },
 };
 
 const range = (n: number) => Array.from({ length: n }, (_, i) => i);

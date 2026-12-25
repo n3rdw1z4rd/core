@@ -231,7 +231,11 @@ export class Input extends Emitter {
         if (ev.pointerType === 'touch') this.emit('touch_down', ev);
         if (!ev.isPrimary) return;
 
-        (this._target as Element).setPointerCapture?.(ev.pointerId); // keep receiving moves outside the target
+        // keep receiving moves outside the target; only for a press on the target itself (a canvas):
+        // a press on a control inside it (a button, a menu) would have its click taken away
+        if (ev.target === this._target) {
+            try { (this._target as Element).setPointerCapture?.(ev.pointerId); } catch { /* a pointer that's gone */ }
+        }
 
         this._updatePointer(ev);
         this.pointerDelta.set(0, 0);
