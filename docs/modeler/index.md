@@ -192,9 +192,14 @@ Bones are drawn as Blender's octahedral bones, see-through and in front of the m
   - G, R and S move, turn and scale the selected bones, with the same axes and typed numbers as objects. The meshes they skin follow.
   - Alt+G, Alt+R and Alt+S clear the location, rotation or scale back to the rest pose. For bones that skin a mesh, that's the pose it was bound in, where the mesh isn't deformed, even if the file was saved posed.
   - Tab, Shift+Tab, or picking something that isn't one of its bones goes back to object mode.
+- **Edit mode** (Tab with an armature selected, or from pose mode) changes the armature's rest pose, as Blender's does. The bones stand at rest, and the meshes they skin stay where they are while you work.
+  - The bones meet at **joints**, drawn as dots: a bone's head, and its tip, where the bones connected to it start. Click a joint to select it, or a bone to select both its ends; Shift+click adds or takes away, and a drag selects in a box. A selects all, Alt+A none, Ctrl+I inverts.
+  - G, R and S move the selected joints. Every bone with a joint that moves points from its head to its tip again, keeping its roll as near as it can; moving the joint between two connected bones moves both.
+  - **E** extrudes a new bone from each selected tip, connected to it, and moves its tip. **Shift+A** (or Add → Bone) adds a bone a metre tall at the armature's origin. **X** deletes the bones whose two ends are selected: their children go to the bone above, and so does any weight they had in a skin.
+  - Each change is one step of undo. Tab goes back to object mode: the bones as you left them become the rest pose, and any pose goes back on from there.
 - **Exports** keep the bones, the skin and the pose.
 
-Coming next: editing the bones themselves, then parenting a mesh to an armature with automatic weights, and weight painting.
+Coming next: parenting a mesh to an armature with automatic weights, then weight painting.
 
 ## Exporting
 

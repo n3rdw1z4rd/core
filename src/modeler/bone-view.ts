@@ -1,7 +1,7 @@
 // Draws an armature's bones as Blender's octahedral bones, in front of the model (bones sit inside
 // the meshes they move), and finds the bone under a point on screen.
 import {
-    BufferGeometry, Color, Float32BufferAttribute, Group, InstancedMesh, Matrix4, MeshBasicMaterial, Vector3,
+    BufferGeometry, Color, Float32BufferAttribute, Group, InstancedMesh, Matrix4, MeshBasicMaterial, Points, PointsMaterial, Vector3,
     type Bone, type Camera, type Object3D,
 } from 'three';
 import { boneEnds, isBone } from './armature';
@@ -37,6 +37,8 @@ export interface BoneViewState {
     active: Object3D | null;
     /** the armature in pose mode, if any */
     posing: Object3D | null;
+    /** in armature edit mode: its joints, drawn as dots */
+    joints?: { position: Vector3; selected: boolean }[];
 }
 
 const visible = (o: Object3D) => { for (let at: Object3D | null = o; at; at = at.parent) if (!at.visible) return false; return true; };
@@ -54,6 +56,7 @@ export class BoneView {
     private readonly fill = new MeshBasicMaterial({ transparent: true, opacity: 0.45, depthTest: false, depthWrite: false });
     private readonly edges = new MeshBasicMaterial({ wireframe: true, transparent: true, opacity: 0.9, depthTest: false, depthWrite: false });
     private solid: InstancedMesh | null = null;
+    private readonly dots = new Points(new BufferGeometry(), new PointsMaterial({ size: 8, sizeAttenuation: false, vertexColors: true, depthTest: false, depthWrite: false, transparent: true }));
     private wire: InstancedMesh | null = null;
     /** the bones drawn last, with their ends in world space */
     private drawn: { bone: Bone; head: Vector3; tail: Vector3 }[] = [];
@@ -91,6 +94,17 @@ export class BoneView {
         for (const mesh of [solid, wire]) {
             mesh.instanceMatrix.needsUpdate = true;
             if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+        }
+        const joints = state.joints ?? [];
+        this.dots.visible = joints.length > 0;
+        if (joints.length) {
+            if (!this.dots.parent) { this.dots.renderOrder = 11; this.dots.frustumCulled = false; this.scene.add(this.dots); }
+            const g = new BufferGeometry();
+            g.setAttribute('position', new Float32BufferAttribute(joints.flatMap((j) => j.position.toArray()), 3));
+            const on = new Color(0xffa040), off = new Color(0x1a1d22);
+            g.setAttribute('color', new Float32BufferAttribute(joints.flatMap((j) => (j.selected ? on : off).toArray()), 3));
+            this.dots.geometry.dispose();
+            this.dots.geometry = g;
         }
     }
 
@@ -143,6 +157,8 @@ export class BoneView {
     dispose(): void {
         for (const mesh of [this.solid, this.wire]) if (mesh) { mesh.removeFromParent(); mesh.dispose(); }
         this.geometry.dispose();
+        this.dots.geometry.dispose();
+        (this.dots.material as PointsMaterial).dispose();
         this.fill.dispose();
         this.edges.dispose();
     }
