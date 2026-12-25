@@ -24,6 +24,7 @@ import { mergeModel, ModelLibrary, type ModelerFile, type OpenedPackage, type Un
 import { isModelFile, MODEL_FILES } from './load';
 import { describeStats, emptyModel, materialsOf, modelStats, texturesOf, type ModelDoc } from './model';
 import { buildPrimitive, PRIMITIVE_NAMES, type PrimitiveKind } from './primitives';
+import { ArmatureEdit, restoreArmature, snapshotArmature, type ArmatureSnapshot } from './armature-edit';
 import { armatureOf, bonesOf, isBone, captureRest, clearPose, isArmature, newArmature, poseOf, setPose, type BonePose, type PoseChannel } from './armature';
 import { zip } from '../zip';
 import { ThumbnailRenderer } from './thumbnails';
@@ -86,6 +87,8 @@ export interface Modeler {
     readonly keys: Keymap;
     /** the armature in pose mode, if any (Ctrl+Tab or Shift+Tab) */
     readonly pose: Signal<Object3D | null>;
+    /** the armature in edit mode, if any (Tab on an armature) */
+    readonly armatureEdit: Signal<ArmatureEdit | null>;
     /** the model showing (the tab picked's), if any */
     readonly model: Signal<ModelDoc | null>;
     /** the models open, a tab each; there's always one, which may be empty */
@@ -163,6 +166,8 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     const version = new Signal(0);
     /** the armature in pose mode, if any: clicks pick its bones, and G R S move them */
     const pose = new Signal<Object3D | null>(null);
+    /** the armature in edit mode, if any (Tab on an armature): its joints are what's selected */
+    const armatureEdit = new Signal<ArmatureEdit | null>(null);
     const bump = () => version.set(version.get() + 1);
 
     const stage = <div className="modeler-stage" /> as HTMLElement;
@@ -173,6 +178,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     const offControls = controls.subscribe((c) => { try { localStorage.setItem(CONTROLS_KEY, JSON.stringify(c)); } catch { /* storage blocked: not kept */ } });
     const viewport = new ModelViewport(stage, controls);
     pose.subscribe((armature) => { viewport.posing = armature; });
+    armatureEdit.subscribe((edit) => { viewport.armatureEdit = edit; });
     const editMode = new EditMode(viewport);
     const editing = () => editMode.mesh.get();
 
@@ -223,6 +229,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     /** shows a tab's model as it was left */
     const showTab = (tab: Tab) => {
         const doc = tab.doc;
+        leaveArmatureEdit(true);
         pose.set(null);
         if (doc) captureRest(doc.root);
         model.set(doc);
@@ -740,10 +747,12 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     /** Tab: edits the active mesh, or goes back to object mode */
     const toggleEdit = () => {
         if (editing()) return editMode.toggle(null);
-        if (pose.get()) return togglePose();
+        if (armatureEdit.get()) return leaveArmatureEdit();
+        const posed = pose.get();
+        if (posed) { togglePose(); return enterArmatureEdit(posed); }
         const sel = selection.get();
         const o = sel[sel.length - 1];
-        if (o && armatureOf(o)) return say(`${armatureOf(o)!.name || 'This'} is an armature: ${keys.label('mode.pose')} poses it (editing its bones comes later)`);
+        if (o && armatureOf(o)) return enterArmatureEdit(armatureOf(o)!);
         if (!isMesh(o)) return say(o ? `${o.name || 'This'} is not a mesh: select a mesh to edit it` : 'Select a mesh to edit it (Tab)');
         if (!isShown(o)) return say(`${o.name || 'This mesh'} is hidden`);
         selection.set([o]);
@@ -842,7 +851,9 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             return say('Object mode');
         }
         if (editing()) return say('Tab to object mode first, to pose an armature');
-        const armature = armatureToPose();
+        const edited = armatureEdit.get()?.armature;
+        if (edited) leaveArmatureEdit();
+        const armature = edited ?? armatureToPose();
         if (!armature) return say(`Select an armature (or a mesh it moves) to pose it (${keys.label('mode.pose')})`);
         captureRest(armature);
         pose.set(armature);
@@ -877,6 +888,93 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             revert: () => { pose.set(null); doc.root.remove(armature); selection.set(before.filter((o) => o.parent)); bump(); },
         });
         say(`Added ${armature.name}: ${keys.label('mode.pose')} poses it`);
+    };
+
+    /** Tab on an armature: edits its rest pose, as joints (the meshes it skins stay still) */
+    function enterArmatureEdit(armature: Object3D) {
+        const doc = model.get();
+        if (!doc) return;
+        const edit = new ArmatureEdit(armature, doc.root);
+        selection.set([armature]);
+        armatureEdit.set(edit);
+        bump();
+        say(`Editing ${armature.name || 'the armature'}: click joints, G R S move them, E extrudes a bone from a tip, X deletes; Tab when done`);
+    }
+    /** back to object mode: the bones as they stand become the rest pose, and the pose goes back on */
+    function leaveArmatureEdit(quiet = false) {
+        const edit = armatureEdit.get();
+        if (!edit) return;
+        if (viewport.modalActive) viewport.endModal(false);
+        edit.finish();
+        armatureEdit.set(null);
+        bump();
+        if (!quiet) say('Object mode');
+    }
+    /** an undo step for a change to the armature being edited: `run` says why it can't, or null */
+    const armatureStep = (label: string, run: (edit: ArmatureEdit) => string | null) => {
+        const edit = armatureEdit.get();
+        const doc = model.get();
+        if (!edit || !doc) return;
+        const before = snapshotArmature(edit.armature, doc.root);
+        const why = run(edit);
+        if (why) { restoreArmature(before); return say(why); }
+        pushArmature(label, before, snapshotArmature(edit.armature, doc.root));
+    };
+    const pushArmature = (label: string, before: ArmatureSnapshot, after: ArmatureSnapshot) => {
+        editMode.history.push({
+            label,
+            apply: () => { restoreArmature(after); bump(); },
+            revert: () => { restoreArmature(before); bump(); },
+        });
+    };
+    /** G, R, S (and the move after E) on the selected joints; `start` was taken before any change the move belongs with */
+    const transformJoints = (kind: TransformKind, label: string, start?: ArmatureSnapshot) => {
+        const edit = armatureEdit.get();
+        const doc = model.get();
+        if (!edit || !doc) return;
+        const before = start ?? snapshotArmature(edit.armature, doc.root);
+        const from = snapshotArmature(edit.armature, doc.root);
+        const keysMoving = edit.joints().filter((j) => edit.selection.has(j.key));
+        if (!keysMoving.length) return say('Select joints to move: click a joint or a bone');
+        const why = editMode.transformPoints(kind, keysMoving.map((j) => j.position), {
+            label,
+            move: (points) => edit.place(from, new Map(points.map((p, i) => [keysMoving[i].key, p]))),
+            done: (applied) => {
+                if (!applied) { restoreArmature(before); bump(); return; }
+                pushArmature(label, before, snapshotArmature(edit.armature, doc.root));
+                bump();
+            },
+        });
+        if (why) say(why);
+    };
+    const extrudeBones = () => {
+        const edit = armatureEdit.get();
+        const doc = model.get();
+        if (!edit || !doc) return;
+        const before = snapshotArmature(edit.armature, doc.root);
+        if (!edit.extrude().length) return say('Select the tip of a bone to extrude from');
+        bump();
+        transformJoints('move', 'Extrude', before);
+    };
+    const selectJoints = (keys: string[] | null, add: boolean) => {
+        const edit = armatureEdit.get();
+        if (!edit) return;
+        if (!add) edit.selection.clear();
+        for (const k of keys ?? []) {
+            if (add && keys!.every((x) => edit.selection.has(x))) edit.selection.delete(k);
+            else edit.selection.add(k);
+        }
+        bump();
+    };
+    const allJoints = (how: 'all' | 'none' | 'invert') => {
+        const edit = armatureEdit.get();
+        if (!edit) return;
+        const every = edit.joints().map((j) => j.key);
+        const was = new Set(edit.selection);
+        edit.selection.clear();
+        if (how === 'all') every.forEach((k) => edit.selection.add(k));
+        if (how === 'invert') every.filter((k) => !was.has(k)).forEach((k) => edit.selection.add(k));
+        bump();
     };
 
     /** G, R, S in object mode */
@@ -1110,7 +1208,15 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     };
     editMode.onEnter = (mesh) => { if (selection.get().at(-1) !== mesh) selection.set([mesh]); };
     viewport.onEditPick = (element, add) => editMode.click(element, add);
-    viewport.onBoxSelect = (rect, how) => editMode.box(rect, how);
+    viewport.onBoxSelect = (rect, how) => {
+        const edit = armatureEdit.get();
+        if (!edit) return editMode.box(rect, how);
+        const inside = viewport.jointsInRect(rect);
+        if (how === 'set') edit.selection.clear();
+        for (const k of inside) { if (how === 'subtract') edit.selection.delete(k); else edit.selection.add(k); }
+        bump();
+    };
+    viewport.onJointPick = selectJoints;
     const undo = () => { const c = editMode.history.undoLabel; editMode.undo(); if (c) say(`Undid ${c}`); };
     const redo = () => { const c = editMode.history.redoLabel; editMode.redo(); if (c) say(`Redid ${c}`); };
 
@@ -1254,7 +1360,10 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             ] },
         ];
     };
-    const addMenu = (): MenuEntry[] => [
+    const addMenu = (): MenuEntry[] => armatureEdit.get() ? [
+        { note: `Into ${armatureEdit.get()!.armature.name || 'the armature'}` },
+        { label: 'Bone', shortcut: L('armature.add'), title: 'A bone a metre tall, at the armature\'s origin', onSelect: () => armatureStep('Add bone', (e) => { e.addBone(); return null; }) },
+    ] : [
         { label: 'From Asset Library…', title: editing() ? 'Tab to object mode to add from the Asset Library' : 'Prefabs and models imported into the library', onSelect: showLibrary, disabled: !!editing() },
         'separator',
         ...(editing() ? [{ note: `Into ${editing()!.name || 'the mesh'}, at the origin` } as MenuEntry] : [{ note: 'A new object, at the origin' } as MenuEntry]),
@@ -1266,6 +1375,20 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     ];
     const objectMenu = (): MenuEntry[] => {
         const off = !!editing() || !selection.get().length;
+        const edit = armatureEdit.get();
+        if (edit) {
+            const none = !edit.selection.size;
+            return [
+                { note: `Editing ${edit.armature.name || 'the armature'}` },
+                { label: 'Move joints', shortcut: L('armature.move'), onSelect: () => transformJoints('move', 'Move joints'), disabled: none },
+                { label: 'Rotate joints', shortcut: L('armature.rotate'), onSelect: () => transformJoints('rotate', 'Rotate joints'), disabled: none },
+                { label: 'Scale joints', shortcut: L('armature.scale'), onSelect: () => transformJoints('scale', 'Scale joints'), disabled: none },
+                'separator',
+                { label: 'Extrude a bone', shortcut: L('armature.extrude'), title: 'A new bone from each selected tip', onSelect: extrudeBones, disabled: none },
+                { label: 'Add a bone', shortcut: L('armature.add'), onSelect: () => armatureStep('Add bone', (e) => { e.addBone(); return null; }) },
+                { label: 'Delete bones', shortcut: L('armature.delete'), title: 'Their weights go to the bone above them', onSelect: () => armatureStep('Delete bones', (e) => e.deleteSelected()), disabled: !edit.selectedBones().length },
+            ];
+        }
         if (pose.get()) {
             const none = !selection.get().length;
             return [
@@ -1301,7 +1424,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         { label: editMode.history.undoLabel ? `Undo ${editMode.history.undoLabel}` : 'Undo', shortcut: L('undo'), onSelect: undo, disabled: !editMode.history.canUndo.get() },
         { label: editMode.history.redoLabel ? `Redo ${editMode.history.redoLabel}` : 'Redo', shortcut: L('redo'), onSelect: redo, disabled: !editMode.history.canRedo.get() },
         'separator',
-        { label: editing() ? 'Object mode' : 'Edit mode', shortcut: L('mode.toggle'), onSelect: toggleEdit, disabled: !model.get() },
+        { label: editing() || armatureEdit.get() ? 'Object mode' : 'Edit mode', shortcut: L('mode.toggle'), onSelect: toggleEdit, disabled: !model.get() },
         { label: pose.get() ? 'Leave pose mode' : 'Pose mode', shortcut: L('mode.pose'), title: 'Pose an armature: its bones move the meshes they skin', onSelect: togglePose, disabled: !pose.get() && !armatureToPose() },
         { label: viewport.xray.get() ? 'X-ray off' : 'X-ray', shortcut: L('view.xray'), title: 'In edit mode: see and select through the mesh', onSelect: () => viewport.xray.set(!viewport.xray.get()) },
         'separator',
@@ -1375,7 +1498,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     // the toolbar's mode buttons, in step with edit mode (a click goes through it, for undo)
     type Mode = 'object' | 'edit' | 'pose';
     const modeChoice = new Signal<Mode>('object');
-    const modeNow = (): Mode => (editing() ? 'edit' : pose.get() ? 'pose' : 'object');
+    const modeNow = (): Mode => (editing() || armatureEdit.get() ? 'edit' : pose.get() ? 'pose' : 'object');
     const selectModeChoice = new Signal<SelectMode>('vertex');
     const frameSelected = () => (editing() ? viewport.frameElements() : viewport.frame(selection.get()));
 
@@ -1402,7 +1525,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
                 </span>
                 <Choices<Mode> signal={modeChoice} options={[
                     { value: 'object', label: 'Object', title: 'Object mode: select objects (Tab)' },
-                    { value: 'edit', label: 'Edit', title: 'Edit mode: select the vertices, edges and faces of a mesh (Tab)' },
+                    { value: 'edit', label: 'Edit', title: 'Edit mode: select the vertices, edges and faces of a mesh, or the bones of an armature (Tab)' },
                     { value: 'pose', label: 'Pose', title: 'Pose mode: turn and move the bones of an armature (Shift+Tab)' },
                 ]} />
                 <Choices<Shading> signal={viewport.shading} options={[
@@ -1647,7 +1770,9 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         <footer className="modeler-status" role="status">
             {options.version ? <span className="modeler-status-version" title="Core Modeler version">{options.version}</span> : []}
             <span className="modeler-status-message">{message}</span>
-            <span className="modeler-status-hint">{Signal.computed(() => (pose.get()
+            <span className="modeler-status-hint">{Signal.computed(() => (armatureEdit.get()
+                ? 'click joints or bones (Shift adds) · drag a box · G R S move/rotate/scale · E extrudes a bone · Shift+A adds one · X deletes · A all · Tab object mode'
+                : pose.get()
                 ? 'click bones (Shift adds) · G R S move/rotate/scale them · Alt+G Alt+R Alt+S clear · A all bones · Shift+Tab object mode'
                 : editMode.mesh.get()
                 ? 'G R S move/rotate/scale · E extrude · I inset · Ctrl+B bevel · Ctrl+R loop cut · F fill · X delete · M merge · Shift+N normals out · click/drag selects · 1 2 3 vertex/edge/face · Alt+Z X-ray · Tab object mode'
@@ -1720,6 +1845,9 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             // and picking what isn't a bone of the posed armature leaves pose mode
             const posed = pose.get();
             if (posed && list.some((o) => !isBone(o) || armatureOf(o) !== posed)) pose.set(null);
+            // and picking anything but the armature being edited leaves armature edit mode
+            const editingArmature = armatureEdit.get()?.armature;
+            if (editingArmature && list.some((o) => o !== editingArmature)) leaveArmatureEdit();
             viewport.select(list);
             syncing = true;
             active.set(list.length ? list[list.length - 1].uuid : null);
@@ -1746,6 +1874,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             root.classList.toggle('modeler-editing', !!m);
         }),
         pose.subscribe(() => modeChoice.set(modeNow())),
+        armatureEdit.subscribe(() => modeChoice.set(modeNow())),
         editMode.selectMode.subscribe((m) => selectModeChoice.set(m)),
         modeChoice.subscribe((m) => {
             const now = modeNow();
@@ -1814,6 +1943,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     const editKeys = keyManager.addContext('edit', { when: () => !blocked() && !!editing() });
     // (pose mode's keys go before object mode's: A picks bones)
     const poseKeys = keyManager.addContext('pose', { priority: 1, when: () => !blocked() && !!pose.get() });
+    const armatureKeys = keyManager.addContext('armature', { priority: 1, when: () => !blocked() && !!armatureEdit.get() });
     // (over the UV view, its keys go first; the others go on to the modeler: Tab, U, undo…)
     const uvKeys = keyManager.addContext('uv', { priority: 10, when: () => !blocked() && uvView.hovered && !!uvView.shown && !!editMode.edit });
     const keys = new Keymap(keyManager, loadKeys());
@@ -1822,7 +1952,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     const command = (fn: () => unknown) => () => guard(() => { const r = fn(); if (typeof r === 'string') say(r); return r; })();
     const K = shortcut;
     const mod = { mod: true }, shift = { shift: true }, alt = { alt: true };
-    const GENERAL = 'General', OBJECT = 'Object mode', POSE = 'Pose mode', EDIT = 'Edit mode', UV = 'UV view';
+    const GENERAL = 'General', OBJECT = 'Object mode', POSE = 'Pose mode', ARMATURE = 'Armature edit mode', EDIT = 'Edit mode', UV = 'UV view';
     const add = (context: typeof anywhere, id: string, label: string, bindings: ReturnType<typeof K>[], fn: () => unknown, group: string, repeat = false) =>
         keys.add(context, id, label, bindings, command(fn), { group, repeat });
 
@@ -1862,6 +1992,16 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         const clip = model.get()?.clips[0];
         if (!editing() && clip) viewport.play(viewport.playing.get() ? null : clip);
     }, OBJECT);
+
+    add(armatureKeys, 'armature.move', 'Move joints', [K('KeyG')], () => transformJoints('move', 'Move joints'), ARMATURE);
+    add(armatureKeys, 'armature.rotate', 'Rotate joints', [K('KeyR')], () => transformJoints('rotate', 'Rotate joints'), ARMATURE);
+    add(armatureKeys, 'armature.scale', 'Scale joints', [K('KeyS')], () => transformJoints('scale', 'Scale joints'), ARMATURE);
+    add(armatureKeys, 'armature.extrude', 'Extrude a bone', [K('KeyE')], extrudeBones, ARMATURE);
+    add(armatureKeys, 'armature.add', 'Add a bone', [K('KeyA', shift)], () => armatureStep('Add bone', (e) => { e.addBone(); return null; }), ARMATURE);
+    add(armatureKeys, 'armature.delete', 'Delete bones', [K('KeyX'), K('Delete')], () => armatureStep('Delete bones', (e) => e.deleteSelected()), ARMATURE);
+    add(armatureKeys, 'armature.select_all', 'Select all joints', [K('KeyA')], () => allJoints('all'), ARMATURE);
+    add(armatureKeys, 'armature.select_none', 'Select no joints', [K('KeyA', alt)], () => allJoints('none'), ARMATURE);
+    add(armatureKeys, 'armature.select_invert', 'Invert the joint selection', [K('KeyI', mod)], () => allJoints('invert'), ARMATURE);
 
     add(poseKeys, 'pose.select_all', 'Select all bones', [K('KeyA')], selectAll, POSE);
     add(poseKeys, 'pose.select_none', 'Select no bones', [K('KeyA', alt), K('Escape')], () => selection.set([]), POSE);
@@ -1932,6 +2072,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         viewport,
         keys,
         pose,
+        armatureEdit,
         tabs: tabs as unknown as Signal<readonly ModelTab[]>,
         activeTab,
         switchTab,

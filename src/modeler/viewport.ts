@@ -12,6 +12,7 @@ import type { EditMesh, SelectMode } from './mesh';
 import type { ModelDoc } from './model';
 import { armatureOf, isArmature, isBone } from './armature';
 import { BoneView } from './bone-view';
+import type { ArmatureEdit } from './armature-edit';
 
 /**
  * How the viewport draws the model: with its materials (lit, as in a game), in one plain grey
@@ -94,6 +95,10 @@ export class ModelViewport {
     readonly showBones = new Signal(true);
     /** the armature in pose mode: a click picks its bones */
     posing: Object3D | null = null;
+    /** the armature being edited: clicks and boxes pick its joints */
+    armatureEdit: ArmatureEdit | null = null;
+    /** in armature edit mode, a click: the joints under it (null: none) */
+    onJointPick: ((joints: string[] | null, add: boolean) => void) | null = null;
     /** the bones' drawing (and picking) */
     readonly bones = new BoneView();
     private selected: Object3D[] = [];
@@ -242,7 +247,8 @@ export class ModelViewport {
         return this.modal !== null;
     }
 
-    private endModal(apply: boolean): void {
+    /** Ends the running tool (G, R, S…): applied, or cancelled. */
+    endModal(apply: boolean): void {
         const m = this.modal;
         this.modal = null;
         if (apply) m?.confirm(); else m?.cancel();
@@ -417,8 +423,19 @@ export class ModelViewport {
     /* ── picking and framing ───────────────────────────────────── */
 
     private layOutBones(): void {
-        const root = this.doc && this.showBones.get() ? this.doc.root : null;
+        const edit = this.armatureEdit;
+        const root = this.doc && (this.showBones.get() || edit) ? this.doc.root : null;
+        if (edit) {
+            const joints = edit.joints().map((j) => ({ position: j.position, selected: edit.selection.has(j.key) }));
+            this.bones.update(root, { selected: new Set(edit.selectedBones()), active: null, posing: edit.armature, joints });
+            return;
+        }
         this.bones.update(root, { selected: new Set(this.selected), active: this.selected[this.selected.length - 1] ?? null, posing: this.posing });
+    }
+
+    /** In armature edit mode, the joints inside a rectangle on screen. */
+    jointsInRect(rect: ScreenRect): string[] {
+        return this.armatureEdit ? this.armatureEdit.inRect(rect, this.view.camera, this.width, this.height) : [];
     }
 
     /**
@@ -543,7 +560,7 @@ export class ModelViewport {
             down = { button: e.button, alt: e.altKey, x: e.offsetX, y: e.offsetY };
             moved = 0;
             boxing = false;
-            if (this.edit && e.button === 0 && !e.altKey) c.setPointerCapture(e.pointerId);
+            if ((this.edit || this.armatureEdit) && e.button === 0 && !e.altKey) c.setPointerCapture(e.pointerId);
             if (e.button === 1) e.preventDefault(); // no auto-scroll (the navigation drags)
         };
         const onMove = (e: PointerEvent) => {
@@ -559,7 +576,7 @@ export class ModelViewport {
             // (drags that move the view are the navigation's)
             if (down.button === 0 && !down.alt) {
                 // left-drag in edit mode: a box to select in
-                if (!this.edit || moved < 4) return;
+                if ((!this.edit && !this.armatureEdit) || moved < 4) return;
                 boxing = true;
                 const r = boxRect(e);
                 Object.assign(this.box.style, {
@@ -575,7 +592,8 @@ export class ModelViewport {
                 this.box.hidden = true;
                 if (e.type === 'pointerup') this.onBoxSelect?.(boxRect(e), e.shiftKey ? 'add' : e.ctrlKey || e.metaKey ? 'subtract' : 'set');
             } else if (down.button === 0 && !down.alt && moved < 4 && e.type === 'pointerup') {
-                if (this.edit) this.onEditPick?.(this.pickElement(e.offsetX, e.offsetY), e.shiftKey);
+                if (this.armatureEdit) this.onJointPick?.(this.armatureEdit.pick(e.offsetX, e.offsetY, this.view.camera, this.width, this.height), e.shiftKey);
+                else if (this.edit) this.onEditPick?.(this.pickElement(e.offsetX, e.offsetY), e.shiftKey);
                 else this.onPick?.(this.pick(e.offsetX, e.offsetY), e.shiftKey);
             }
             boxing = false;

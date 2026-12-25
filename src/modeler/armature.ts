@@ -107,6 +107,23 @@ export function captureRest(root: Object3D): void {
     });
 }
 
+/** A bone's rest pose (noting the armature's first, if it wasn't). */
+export function restOf(bone: Bone): BonePose {
+    if (!REST.has(bone)) captureRest(armatureOf(bone) ?? bone);
+    const r = REST.get(bone)!;
+    return { position: r.position.clone(), quaternion: r.quaternion.clone(), scale: r.scale.clone() };
+}
+
+/** Sets a bone's rest pose (armature edit mode does). */
+export function setRest(bone: Bone, pose: BonePose): void {
+    REST.set(bone, { position: pose.position.clone(), quaternion: pose.quaternion.clone(), scale: pose.scale.clone() });
+}
+
+/** Takes a bone's length away: its tail is found as for a bone from a file. */
+export function forgetBoneLength(bone: Bone): void {
+    LENGTH.delete(bone);
+}
+
 /** what a pose transform clears */
 export type PoseChannel = 'location' | 'rotation' | 'scale';
 

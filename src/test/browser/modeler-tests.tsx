@@ -6,7 +6,8 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { assert, type TestSuite } from '../assert';
 import { createModeler, exportGlb, exportGltf, exportObj, memoryLibraryStore, type ModelerOptions } from '../../modeler';
 import { loadTexture } from '../../modeler/materials-panel';
-import { isBone } from '../../modeler/armature';
+import { armatureOf, isBone } from '../../modeler/armature';
+const armatureOfBone = (b: Bone) => armatureOf(b)!;
 import { triangleGlb } from '../gltf-fixture';
 import { unityPackageBytes } from '../unity-fixture';
 
@@ -64,6 +65,29 @@ async function cube() {
 }
 
 const row = (root: Element, id: string) => root.querySelector<HTMLElement>(`.smoke-tree-row[data-id="${id}"]`);
+
+/** a 2 m cylinder on two bones (Lower, Upper) in a group "Rig", saved posed: Upper turned 0.8 rad from where it was bound */
+async function skinnedArmGlb(): Promise<Uint8Array> {
+    // a 2 m cylinder on two bones, saved posed: its upper bone turned away from the bind pose
+    const lower = new Bone(); lower.name = 'Lower';
+    const upper = new Bone(); upper.name = 'Upper'; upper.position.set(0, 1, 0);
+    lower.add(upper);
+    const geometry = new CylinderGeometry(0.2, 0.2, 2, 8, 4).translate(0, 1, 0);
+    const ys = geometry.getAttribute('position');
+    const index: number[] = [], weight: number[] = [];
+    for (let i = 0; i < ys.count; i++) { index.push(ys.getY(i) > 1 ? 1 : 0, 0, 0, 0); weight.push(1, 0, 0, 0); }
+    geometry.setAttribute('skinIndex', new Uint16BufferAttribute(index, 4));
+    geometry.setAttribute('skinWeight', new Float32BufferAttribute(weight, 4));
+    const skinned = new SkinnedMesh(geometry, new StandardMaterial());
+    skinned.name = 'Arm';
+    const rig = new Group(); rig.name = 'Rig';
+    rig.add(lower, skinned);
+    rig.updateMatrixWorld(true);
+    skinned.bind(new Skeleton([lower, upper]));
+    upper.rotation.z = 0.8;
+    rig.updateMatrixWorld(true);
+    return new Uint8Array(await new GLTFExporter().parseAsync(rig, { binary: true }) as ArrayBuffer);
+}
 
 export const modelerBrowserTests: TestSuite = {
     async 'modeler: a dropped .unitypackage goes into the Asset Library, which shows its prefabs and models; a double-click adds one, with its material'() {
@@ -1423,25 +1447,7 @@ export const modelerBrowserTests: TestSuite = {
     },
 
     async 'modeler: pose mode (Shift+Tab) on a skinned mesh: a click picks a bone, R turns it and the mesh follows, Alt+R puts it back to where it was bound, undo; the export keeps the skin'() {
-        // a 2 m cylinder on two bones, saved posed: its upper bone turned away from the bind pose
-        const lower = new Bone(); lower.name = 'Lower';
-        const upper = new Bone(); upper.name = 'Upper'; upper.position.set(0, 1, 0);
-        lower.add(upper);
-        const geometry = new CylinderGeometry(0.2, 0.2, 2, 8, 4).translate(0, 1, 0);
-        const ys = geometry.getAttribute('position');
-        const index: number[] = [], weight: number[] = [];
-        for (let i = 0; i < ys.count; i++) { index.push(ys.getY(i) > 1 ? 1 : 0, 0, 0, 0); weight.push(1, 0, 0, 0); }
-        geometry.setAttribute('skinIndex', new Uint16BufferAttribute(index, 4));
-        geometry.setAttribute('skinWeight', new Float32BufferAttribute(weight, 4));
-        const skinned = new SkinnedMesh(geometry, new StandardMaterial());
-        skinned.name = 'Arm';
-        const rig = new Group(); rig.name = 'Rig';
-        rig.add(lower, skinned);
-        rig.updateMatrixWorld(true);
-        skinned.bind(new Skeleton([lower, upper]));
-        upper.rotation.z = 0.8;
-        rig.updateMatrixWorld(true);
-        const bytes = new Uint8Array(await new GLTFExporter().parseAsync(rig, { binary: true }) as ArrayBuffer);
+        const bytes = await skinnedArmGlb();
 
         const { modeler, done } = mount();
         try {
@@ -1529,6 +1535,83 @@ export const modelerBrowserTests: TestSuite = {
             key('Tab');
             assert.ok(modeler.pose.get() === null, 'Tab leaves pose mode');
             assert.deepEqual(modeler.selection.get(), [armature]);
+        } finally {
+            done();
+        }
+    },
+
+    async 'modeler: armature edit mode (Tab): G on a joint moves both bones meeting there, and the skinned mesh stays put; E extrudes, X deletes, undo; Tab puts the pose back'() {
+        const { modeler, done } = mount();
+        try {
+            await modeler.openFiles([{ name: 'arm.glb', bytes: await skinnedArmGlb() }]);
+            const root = modeler.model.get()!.root;
+            const arm = root.getObjectByName('Arm') as SkinnedMesh;
+            const lower = root.getObjectByName('Lower') as Bone, up = root.getObjectByName('Upper') as Bone;
+            const v = modeler.viewport;
+            v.viewFrom('front');
+            v.frame(undefined, false);
+            v.step(0);
+            (document.activeElement as HTMLElement | null)?.blur();
+            const drawn = () => {
+                const out: number[] = [];
+                const p = new Vector3();
+                arm.updateMatrixWorld(true);
+                arm.skeleton.update();
+                for (let i = 0; i < arm.geometry.getAttribute('position').count; i++) {
+                    arm.getVertexPosition(i, p);
+                    arm.applyBoneTransform(i, p);
+                    out.push(...p.toArray());
+                }
+                return out;
+            };
+            const same = (a: number[], b: number[]) => a.every((x, i) => Math.abs(x - b[i]) < 1e-4);
+            const posed = drawn();
+
+            // Tab on the skinned mesh's armature: the bones at rest, the cylinder straight
+            modeler.selection.set([armatureOfBone(lower)]);
+            key('Tab', 'Tab');
+            const edit = modeler.armatureEdit.get()!;
+            assert.ok(edit, 'armature edit mode');
+            assert.ok(Math.abs(up.rotation.z) < 1e-4, 'at rest');
+            const rest = drawn();
+            assert.ok(!same(rest, posed), 'not posed while editing');
+
+            // click the knee (lower's tip, upper's head), then G X 0.5
+            const knee = new Vector3().setFromMatrixPosition(up.matrixWorld);
+            const at = v.view.worldToScreen(knee);
+            v.onJointPick?.(edit.pick(at.x, at.y, v.view.camera, v.size.width, v.size.height), false);
+            assert.equal([...edit.selection].join(), edit.keyOf(lower, 'tail'));
+            key('g'); key('x', 'KeyX'); key('.', 'Period'); key('5', 'Digit5'); key('Enter', 'Enter');
+            assert.ok(new Vector3().setFromMatrixPosition(up.matrixWorld).distanceTo(knee.clone().add(new Vector3(0.5, 0, 0))) < 1e-4, 'the knee moved');
+            assert.ok(same(drawn(), rest), 'the mesh stays put');
+
+            // E from Upper's tip, Z 1: a third bone; X deletes it again; undo twice
+            for (const k of [...edit.selection]) edit.selection.delete(k);
+            edit.selection.add(edit.keyOf(up, 'tail'));
+            key('e'); key('z', 'KeyZ'); key('1', 'Digit1'); key('Enter', 'Enter');
+            assert.equal(edit.bones.length, 3);
+            key('a');
+            for (const k of edit.jointsOf([lower, up])) edit.selection.delete(k);
+            for (const k of edit.jointsOf([edit.bones[2]])) edit.selection.add(k);
+            key('x', 'KeyX');
+            assert.ok(edit.bones.length === 2, 'X deletes it');
+            key('z', 'KeyZ', { ctrlKey: true });
+            assert.ok(edit.bones.length === 3, 'undo brings it back');
+            key('z', 'KeyZ', { ctrlKey: true });
+            key('z', 'KeyZ', { ctrlKey: true });
+            assert.ok(edit.bones.length === 2, 'and the extrude goes');
+            assert.ok(new Vector3().setFromMatrixPosition(up.matrixWorld).distanceTo(knee) < 1e-4, 'the knee back');
+            key('z', 'KeyZ', { ctrlKey: true, shiftKey: true });
+
+            // Tab: object mode, posed again (from the new rest: the knee where it was moved)
+            key('Tab', 'Tab');
+            assert.ok(!modeler.armatureEdit.get(), 'object mode');
+            assert.ok(!same(drawn(), rest), 'posed again');
+            assert.ok(new Vector3().setFromMatrixPosition(up.matrixWorld).distanceTo(knee.clone().add(new Vector3(0.5, 0, 0))) < 1e-4, 'the knee where it was moved');
+            const back = await new GLTFLoader().parseAsync((await exportGlb(modeler.model.get()!)).buffer as ArrayBuffer, '');
+            let bones = 0;
+            back.scene.traverse((o) => { if (isBone(o)) bones++; });
+            assert.equal(bones, 2);
         } finally {
             done();
         }

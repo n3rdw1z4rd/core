@@ -334,6 +334,27 @@ export class EditMode {
     }
 
     /**
+     * G, R, S on points that aren't a mesh's (an armature's joints, in edit mode): `move` is
+     * given their new world positions as the pointer moves; `done` says whether it was applied
+     * (the undo step is the caller's). Returns why it can't, or null.
+     */
+    transformPoints(kind: TransformKind, points: Vector3[], tool: { label: string; move(points: Vector3[]): void; done(applied: boolean): void }): string | null {
+        if (!points.length) return 'Select something to transform';
+        const v = this.viewport;
+        const t = new PointTransform(kind, points.map((p) => p.toArray()), new Matrix4(), v.view.camera, v.size.width, v.size.height, v.pointerAt);
+        const input: TransformInput = { axis: null, plane: false, typed: '', snap: false };
+        this.runModal(input, {
+            update: (at) => {
+                tool.move(t.apply(at, input).map((p) => new Vector3(...p)));
+                return `${tool.label}: ${t.describe(input)}`;
+            },
+            confirm: () => tool.done(true),
+            cancel: () => { tool.move(points); tool.done(false); },
+        });
+        return null;
+    }
+
+    /**
      * Adds an edit mesh's faces to the mesh being edited (Add in edit mode), placed by `matrix`
      * (into the mesh's space), and selects them alone. One undo step. Returns why it can't, or null.
      */

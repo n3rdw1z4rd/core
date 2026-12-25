@@ -110,8 +110,18 @@ on the left, a grid of the folder's assets on the right, as in voxel-editor's li
      model is shown (`captureRest`): for a skinned bone, its bind pose, from the inverse bind
      matrix; for the others, the pose it was opened in. Lengths and rest poses are kept beside the
      bones, not in `userData`, which glTF export would write out. Add → Armature makes one bone.
-   - **Next:** armature edit mode (the rest pose: joints, E to extrude, X to delete), Ctrl+P with
-     automatic weights, then weight painting.
+   - **Armature edit mode (built):** `ArmatureEdit` edits the rest pose as joints (a bone's head
+     and tail; a connected child's head is its parent's tail), in world space. Entering stores
+     each bone's pose as a change of its rest pose and stands the bones at rest; leaving makes
+     the bones as they stand the rest pose and puts each change back on. While editing, each
+     skin's inverse bind matrices follow the bones (keeping `boneWorld × inverse` as it was), so
+     meshes don't move. A moved bone points from head to tail and keeps its roll by projecting
+     its old X axis; the others keep their world matrices. Deleting gives a bone's skin weights
+     to the nearest bone kept above it, renumbering `skinIndex`, and refuses if there is none.
+     Undo steps are snapshots (`snapshotArmature`): bones with their parents, rest poses, pose
+     changes and lengths, and each skin's skeleton, inverses and skin attributes. They put back
+     right in either mode.
+   - **Next:** Ctrl+P with automatic weights, then weight painting.
 6. **Animation:** a timeline, keyframes on bones and objects, several clips per model, a dope sheet, then curves and shape keys.
 
 After these: subdivision and array modifiers, LODs, sculpting, other export formats, a right-click
