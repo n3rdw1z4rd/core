@@ -19,10 +19,10 @@ const PICK_PX = 8;
 const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 
 /**
- * Selects and transforms UVs in a {@link UVView}. Keys go to it while the pointer is over the
- * view ({@link handleKey}): G, R and S (X or Y keeps to an axis, a typed number gives the amount,
- * Ctrl snaps), A, Alt+A, Ctrl+I, L (the island under the pointer), Ctrl+L (the islands of the
- * selection), P and Alt+P (pin and unpin), Home (frame).
+ * Selects and transforms UVs in a {@link UVView}. The modeler's keys run these while the pointer
+ * is over the view (its "UV view" keys): G, R and S ({@link UVEditor.transform}: X or Y keeps to an
+ * axis, a typed number gives the amount, Ctrl snaps), A, Alt+A, Ctrl+I, L (the island under the
+ * pointer), Ctrl+L (the islands of the selection), P and Alt+P (pin and unpin), Home (frame).
  *
  * @category Modeler
  */
@@ -301,28 +301,5 @@ export class UVEditor {
         update();
         return null;
     }
-
-    /**
-     * A key while the pointer is over the UV view: handles it and returns true if it's one of the
-     * view's (the others go on to the modeler: Tab, U, undo…).
-     */
-    handleKey(e: KeyboardEvent): boolean {
-        if (this.busy || !this.view.hovered || !this.view.shown) return false;
-        const k = /^Key[A-Z]$/.test(e.code) ? e.code.slice(3).toLowerCase() : e.key.toLowerCase();
-        const mod = e.ctrlKey || e.metaKey;
-        const run = (fn: () => unknown) => {
-            e.preventDefault();
-            const why = fn();
-            if (typeof why === 'string') this.host.say(why);
-            return true;
-        };
-        if (e.key === 'Home') return run(() => this.view.frame());
-        if (!this.edit) return false;
-        if (!mod && !e.altKey && !e.shiftKey && (k === 'g' || k === 'r' || k === 's')) return run(() => this.transform(k === 'g' ? 'move' : k === 'r' ? 'rotate' : 'scale'));
-        if (!mod && k === 'a') return run(() => (e.altKey ? this.selectNone() : this.selectAll()));
-        if (mod && k === 'i') return run(() => this.invert());
-        if (k === 'l' && !e.altKey) return run(() => this.selectLinked(mod ? undefined : this.view.pointer));
-        if (!mod && k === 'p') return run(() => this.pin(!e.altKey));
-        return false;
-    }
 }
+

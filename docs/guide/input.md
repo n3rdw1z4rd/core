@@ -61,6 +61,12 @@ key("KeyQ", { shift: false })            // false: must not be held
 
 Within a context, the most specific binding on an input wins. Ctrl+Z hides a plain Z, and Ctrl+Shift+Z hides Ctrl+Z. Callbacks don't need to check modifiers themselves.
 
+For an app's keys, where each combination does one thing, `shortcut(code, { mod?, shift?, alt? })` needs exactly those modifiers: `shortcut("KeyZ")` is Z alone, not Alt+Z or Ctrl+Z.
+
+The modifiers come from the key event's own flags (`shiftKey`, `ctrlKey`…), so a modifier let go in another window doesn't stick. On a Mac, keys pressed while Command is held go up with it, since the browser sends them no keyup.
+
+A bound key is kept from the browser (`preventDefault`) only when a context that gets it binds it with the modifiers held: an R binding leaves Ctrl+R (reload) to the browser.
+
 ### Movement
 
 These bindings give movement rather than a press:
@@ -114,6 +120,7 @@ Within each group, higher `priority` goes first, then the order they were added.
 | `stacked` | only gets input while on the stack |
 | `element` | an area: a view or panel |
 | `enabled: false` | gets nothing |
+| `when: () => boolean` | gets nothing while it returns false: for state kept elsewhere (a mode, "no dialog is open") |
 
 A press belongs to the first context in the order that binds it. The ones below don't see it, even after the context above goes away, until the key is let go.
 
@@ -159,6 +166,32 @@ const nav = new ViewNavigation(canvas, {
 - **The bindings:** `navigationBindings(settings)` gives each move's bindings. `ViewNavigation` binds those, and the panel lists them.
 - **The panel's list** only shows what works with the device chosen, so it never lists every way at once.
 
+## Keyboard shortcuts
+
+`Keymap` keeps an app's shortcuts as commands on the manager's contexts. Each has a name to show, a group to list it under, default keys the user can change, and what it runs. The keys are actions' bindings, so contexts, areas and modifiers work as above.
+
+```ts
+import { InputManager, Keymap, shortcut } from "@n3rdw1z4rd/core";
+import { KeysPanel } from "@n3rdw1z4rd/core/smoke-ui/components";
+
+const input = new InputManager({ updateOnInput: true, defaults: false });
+const edit = input.addContext("edit", { when: () => editing });
+const keys = new Keymap(input, JSON.parse(localStorage.getItem("keys") ?? "{}"));
+keys.changed.subscribe(() => localStorage.setItem("keys", JSON.stringify(keys.toJSON())));
+
+keys.add(input.main, "undo", "Undo", [shortcut("KeyZ", { mod: true })], undo, { group: "General", repeat: true });
+keys.add(edit, "edit.extrude", "Extrude", [shortcut("KeyE")], extrude, { group: "Edit mode" });
+
+menuItem.shortcut = keys.label("edit.extrude");   // "E", or what the user chose
+
+// in a Settings window: lists the commands; click a key to change it
+<KeysPanel keymap={keys} />
+```
+
+- **Changing keys:** `capture(id, index?)` waits for the next key with its modifiers (Esc cancels). `set`, `remove`, `reset(id?)` change them directly.
+- **Clashes:** `conflicts(id, binding)` gives the other commands with that key that could run at the same time. That's the same context, or the main context and another of the same rank. A context that goes first on purpose, like an area or a higher priority, isn't a clash.
+- **Saving:** `toJSON()` holds only what changed. A damaged save is ignored rather than breaking the app.
+
 ## Porting
 
 Projects that use core input may have worked around what it couldn't do before. Each of these workarounds can now go:
@@ -177,6 +210,8 @@ Projects that use core input may have worked around what it couldn't do before. 
 | makes a second canvas share `Input.instance` | `new Input(canvas)`, with `new InputManager({ input })` |
 | adds modifiers to captured bindings by hand | `captureBinding({ modifiers: true })` |
 | builds "⌘S" labels itself | `bindingLabel(binding)` (or pass `{ mac }` to choose) |
+| has one `keydown` handler that checks modes, dialogs and modifiers before each shortcut | contexts with `when`, `shortcut()` bindings, and a `Keymap` for names, rebinding and saving |
+| keeps the labels in its menus by hand | `keymap.label(id)` |
 
 **What behaves differently.** These are the breaking changes, worth a minor version:
 - **Specific bindings win.** A binding is now hidden by a more specific binding on the same input in the same context. Before, a binding's modifiers were only a minimum, so both fired. If a project relied on both firing (Ctrl+Shift+Z also running undo), add the longer shortcut to that action too.
@@ -185,6 +220,8 @@ Projects that use core input may have worked around what it couldn't do before. 
 - **A trackpad pinch** no longer sends `wheel` presses or counts in `pointer.wheelY`. It's a pinch now.
 - **`bindingsEqual`** compares modifiers on mouse, wheel, motion and scroll bindings, and `mod`.
 - **`Input`** can be constructed. Disposing one you made yourself leaves `Input.instance` alone.
+- **`preventDefault` on keys** happens only when a context that gets the key binds it with the modifiers held. Before, any binding on that key's code kept it from the browser, Ctrl+R included.
+- **Held modifiers** follow the key, button and wheel events' own flags. Before, only the modifier keys' own keydown and keyup counted.
 
 **Porting steps:**
 1. Keep `InputActionMap`, or rename it to `InputManager`; they are the same.

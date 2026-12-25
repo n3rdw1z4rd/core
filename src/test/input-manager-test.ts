@@ -1,4 +1,5 @@
-import { bindingLabel, bindingsEqual, key, motion, mouse, pinch, scroll, touchDrag, wheel } from '../input/bindings';
+import { bindingLabel, bindingsEqual, key, motion, mouse, pinch, scroll, shortcut, touchDrag, wheel } from '../input/bindings';
+import { Keymap } from '../input/keymap';
 import { Input } from '../input/input';
 import { InputManager, type InputManagerOptions } from '../input/input-manager';
 import { WheelClassifier, classifyWheel } from '../input/wheel';
@@ -421,5 +422,107 @@ export const inputManagerTests: TestSuite = {
         wheelEvent({ deltaY: 100, wheelDeltaY: -120 });
         assert.deepEqual(calls.splice(0), []);
         nav.dispose();
+    },
+
+    'shortcut: exactly its modifiers; a context with when gets keys only while it says yes; the key event\'s own flags decide the modifiers'() {
+        const { input, down, up } = setup({ updateOnInput: true });
+        let editing = false;
+        const edit = input.addContext('edit', { when: () => editing });
+        const fired: string[] = [];
+        input.actions.add('undo', [shortcut('KeyZ', { mod: true })]);
+        input.actions.add('shade', [shortcut('KeyZ')]);
+        edit.actions.add('extrude', [shortcut('KeyE')]);
+        for (const [c, name] of [[input.main, 'undo'], [input.main, 'shade'], [edit, 'extrude']] as const) c.onAction(name, 'pressed', () => fired.push(name));
+
+        // Ctrl + Shift + Z is neither (no modifier keys went down: the event's flags say what is held)
+        const flags = (f: object) => ({ ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...f });
+        down('KeyZ', flags({ ctrlKey: true, shiftKey: true })); up('KeyZ');
+        down('KeyZ', flags({ ctrlKey: true })); up('KeyZ');
+        down('KeyZ', flags({ altKey: true })); up('KeyZ');
+        down('KeyZ', flags({})); up('KeyZ');
+        assert.deepEqual(fired.splice(0), ['undo', 'shade']);
+
+        down('KeyE', {}); up('KeyE');
+        editing = true;
+        down('KeyE', {}); up('KeyE');
+        assert.deepEqual(fired.splice(0), ['extrude']);
+
+        // a Ctrl let go while the page wasn't looking doesn't stick
+        down('ControlLeft');
+        down('KeyZ', flags({})); up('KeyZ');
+        assert.deepEqual(fired.splice(0), ['shade']);
+        assert.equal(shortcut('KeyS', { mod: true }).modifiers!.mod, true);
+        input.dispose();
+    },
+
+    'InputManager: only a key bound with the modifiers held is kept from the browser (R leaves Ctrl+R alone)'() {
+        const { input, down, up } = setup({ updateOnInput: true });
+        input.actions.add('rotate', [shortcut('KeyR')]);
+        const off = input.addContext('off', { when: () => false });
+        off.actions.add('save', [shortcut('KeyS', { mod: true })]);
+
+        assert.ok(down('KeyR', {}).defaultPrevented, 'R is the app\'s');
+        up('KeyR');
+        assert.ok(!down('KeyR', { ctrlKey: true }).defaultPrevented, 'Ctrl+R is the browser\'s');
+        up('KeyR');
+        assert.ok(!down('KeyS', { ctrlKey: true }).defaultPrevented, 'a context that is off keeps nothing');
+        up('KeyS');
+        input.dispose();
+    },
+
+    async 'Keymap: commands with default keys run, show labels, change and capture keys, find clashes, save only changes and load them back'() {
+        const { input, down, up } = setup({ updateOnInput: true });
+        const edit = input.addContext('edit');
+        const uv = input.addContext('uv', { priority: 10 });
+        const runs: string[] = [];
+        const keys = new Keymap(input, { 'edit.fill': [shortcut('KeyK')], 'gone.command': [shortcut('KeyQ')], broken: 'x', 'edit.extrude': [{ type: 'nope' }] });
+        keys.add(input.main, 'undo', 'Undo', [shortcut('KeyZ', { mod: true })], () => runs.push('undo'), { group: 'General', repeat: true });
+        keys.add(input.main, 'frame', 'Frame all', [shortcut('Home')], () => runs.push('frame'), { group: 'General' });
+        keys.add(edit, 'edit.extrude', 'Extrude', [shortcut('KeyE')], () => runs.push('extrude'), { group: 'Edit mode' });
+        keys.add(edit, 'edit.fill', 'Fill', [shortcut('KeyF')], () => runs.push('fill'), { group: 'Edit mode' });
+        keys.add(uv, 'uv.frame', 'Frame the UVs', [shortcut('Home')], () => runs.push('uv'), { group: 'UV' });
+
+        assert.deepEqual(keys.groups, ['General', 'Edit mode', 'UV']);
+        assert.equal(keys.label('undo'), 'Ctrl+Z');
+        assert.equal(keys.label('edit.fill'), 'K'); // the saved key
+        assert.deepEqual(keys.bindings('edit.extrude'), []); // a damaged save: no keys rather than a crash
+        assert.ok(keys.isChanged('edit.fill'));
+
+        down('KeyK', {}); up('KeyK');
+        assert.deepEqual(runs.splice(0), ['fill']);
+
+        // the UV view's Home goes first on purpose: no clash; two commands in one context: a clash
+        assert.deepEqual(keys.conflicts('frame', shortcut('Home')), []);
+        keys.set('edit.extrude', [shortcut('KeyK')]);
+        assert.deepEqual(keys.conflicts('edit.extrude', shortcut('KeyK')).map((c) => c.id), ['edit.fill']);
+        keys.reset('edit.fill');
+        assert.equal(keys.label('edit.fill'), 'F');
+
+        // capture: the next key, with its modifiers, replaces the first one; Esc cancels
+        let changes = 0;
+        keys.changed.subscribe(() => changes++);
+        const got = keys.capture('edit.extrude', 0);
+        down('KeyX', { shiftKey: true }); up('KeyX');
+        assert.ok(bindingsEqual((await got)!, shortcut('KeyX', { shift: true })));
+        assert.equal(keys.label('edit.extrude'), 'Shift+X');
+        const cancelled = keys.capture('edit.extrude');
+        down('Escape', {}); up('Escape');
+        assert.equal(await cancelled, null);
+        assert.deepEqual(keys.bindings('edit.extrude').length, 1);
+        assert.ok(changes > 0, 'changed fires');
+
+        // only changes are saved (and a saved command this app doesn't have is kept)
+        const json = keys.toJSON();
+        assert.deepEqual(Object.keys(json).sort(), ['edit.extrude', 'gone.command']);
+        keys.reset();
+        assert.equal(keys.label('edit.extrude'), 'E');
+        keys.load(json);
+        assert.equal(keys.label('edit.extrude'), 'Shift+X');
+        keys.remove('edit.extrude', 0);
+        assert.equal(keys.label('edit.extrude'), '');
+        keys.dispose();
+        down('KeyF', {}); up('KeyF');
+        assert.deepEqual(runs, []);
+        input.dispose();
     },
 };

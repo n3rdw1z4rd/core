@@ -6,7 +6,13 @@ import { pickFiles } from '../smoke-ui/components/files';
 import { Menu, type MenuEntry } from '../smoke-ui/components/Menu';
 import { alertBox, ask, busyBox, confirmBox, promptBox, Sheet } from '../smoke-ui/components/Sheet';
 import { ControlsPanel } from '../smoke-ui/components/ControlsPanel';
+import { KeysPanel } from '../smoke-ui/components/KeysPanel';
+import { Tabs } from '../smoke-ui/components/Tabs';
 import { navigationSettings, type NavigationSettings } from '../input/navigation';
+import { Input } from '../input/input';
+import { InputManager } from '../input/input-manager';
+import { Keymap } from '../input/keymap';
+import { shortcut } from '../input/bindings';
 import { injectStyle } from '../smoke-ui/components/style';
 import { ensureTheme } from '../smoke-ui/components/theme';
 import { toast } from '../smoke-ui/components/Toast';
@@ -75,6 +81,8 @@ export interface Modeler {
     readonly root: HTMLElement;
     readonly library: ModelLibrary;
     readonly viewport: ModelViewport;
+    /** the keyboard shortcuts (Preferences → Keys changes them; kept for next time) */
+    readonly keys: Keymap;
     /** the model showing (the tab picked's), if any */
     readonly model: Signal<ModelDoc | null>;
     /** the models open, a tab each; there's always one, which may be empty */
@@ -115,9 +123,6 @@ const OPENABLE = [...MODEL_FILES, '.bin', '.mtl', ...ASSET_TYPES.texture];
 /** what Import asset… offers: those, and Unity packages */
 const IMPORTABLE = [...OPENABLE, '.unitypackage'];
 const isPackage = (name: string) => name.toLowerCase().endsWith('.unitypackage');
-const isTyping = (t: EventTarget | null) =>
-    t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
-const mod = (e: KeyboardEvent) => e.ctrlKey || e.metaKey;
 
 /** where the controls settings are kept */
 const CONTROLS_KEY = 'core-modeler-controls';
@@ -125,20 +130,11 @@ const loadControls = (): NavigationSettings => {
     try { return navigationSettings(JSON.parse(localStorage.getItem(CONTROLS_KEY) ?? 'null')); } catch { return navigationSettings(null); }
 };
 
-/** the keys the Preferences list, beside moving the view */
-const PREFERENCE_KEYS: [string, string][] = [
-    ['Tab', 'Edit mode on or off'],
-    ['G · R · S', 'Move, rotate, scale (X, Y, Z: one axis; type an amount)'],
-    ['E · I · Ctrl+R · Ctrl+B', 'Extrude, inset, loop cut, bevel'],
-    ['1 · 2 · 3', 'Select vertices, edges, faces'],
-    ['A · Alt+A', 'Select all, none'],
-    ['Shift+A', 'Add a shape'],
-    ['Numpad 1 · 3 · 7 · 5', 'Front, right, top view; perspective or orthographic'],
-    ['Numpad . · Home', 'Frame the selection, frame everything'],
-    ['Ctrl+Z · Ctrl+Shift+Z', 'Undo, redo'],
-    ['Ctrl+,', 'Preferences'],
-];
-/** Shade auto smooth's angle in degrees, as Blender's default */
+/** where changed keys are kept */
+const KEYS_KEY = 'core-modeler-keys';
+const loadKeys = (): unknown => {
+    try { return JSON.parse(localStorage.getItem(KEYS_KEY) ?? '{}'); } catch { return {}; }
+};/** Shade auto smooth's angle in degrees, as Blender's default */
 const AUTO_SMOOTH = 30;
 const range = (n: number) => Array.from({ length: n }, (_, i) => i);
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -1053,9 +1049,11 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     /* ── the toolbar ───────────────────────────────────────────── */
 
     const noModel = Signal.computed(() => !model.get());
+    /** a command's keys, for its menu item (they can be changed in Preferences → Keys) */
+    const L = (id: string) => keys.label(id);
     const fileMenu = (): MenuEntry[] => [
         { label: 'New', title: 'An empty model, to add shapes to (Shift+A)', onSelect: newModel },
-        { label: 'Open…', shortcut: 'Ctrl+O', onSelect: openAction('open') },
+        { label: 'Open…', shortcut: L('file.open'), onSelect: openAction('open') },
         { label: 'Import asset…', title: 'Unity packages and model files, into the Asset Library: kept there between visits', onSelect: importAction },
         { label: 'Asset Library…', title: 'What was imported: add it to the model, or open it', onSelect: showLibrary },
         'separator',
@@ -1076,9 +1074,15 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     const showUV = new Signal(false);
     const uvView = new UVView(() => showUV.set(false), controls);
     const preferencesOpen = new Signal(false);
+    const preferencesTab = new Signal('controls');
+    // (the Keys tab is filled in once the keys exist, below)
+    const keysPage = <div /> as HTMLElement;
     const preferences = (
-        <Sheet title="Preferences" open={preferencesOpen} width="32rem">
-            <ControlsPanel settings={controls} detected={viewport.navigation.scrollDevice} look="W A S D to fly, Q E down and up" keys={PREFERENCE_KEYS} />
+        <Sheet title="Preferences" open={preferencesOpen} width="34rem">
+            <Tabs selected={preferencesTab} pages={[
+                { id: 'controls', label: 'Controls', content: <ControlsPanel settings={controls} detected={viewport.navigation.scrollDevice} look="W A S D to fly, Q E down and up" /> },
+                { id: 'keys', label: 'Keys', content: keysPage },
+            ]} />
         </Sheet>
     ) as HTMLDialogElement;
     preferences.classList.add('modeler-preferences');
@@ -1142,10 +1146,10 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
             { label: 'Seams from islands', title: 'Marks seams where the selected faces\' UV islands meet', onSelect: guard(() => seams('islands')), disabled: off },
             'separator',
             { note: 'In the UV view: click, Shift+click or drag to select; G R S move, rotate, scale' },
-            { label: 'Select all UVs', shortcut: 'A', onSelect: () => uvEditor.selectAll(), disabled: off || !showUV.get() },
-            { label: 'Select linked UVs', shortcut: 'Ctrl+L', title: 'The whole islands of what is selected (L: the island under the pointer)', onSelect: () => uvEditor.selectLinked(), disabled: off || !showUV.get() },
-            { label: 'Pin', shortcut: 'P', title: 'Unwrap keeps pinned UVs where they are', onSelect: () => uvEditor.pin(true), disabled: off || !showUV.get() },
-            { label: 'Unpin', shortcut: 'Alt+P', onSelect: () => uvEditor.pin(false), disabled: off || !showUV.get() },
+            { label: 'Select all UVs', shortcut: L('uv.select_all'), onSelect: () => uvEditor.selectAll(), disabled: off || !showUV.get() },
+            { label: 'Select linked UVs', shortcut: L('uv.select_linked'), title: `The whole islands of what is selected (${L('uv.select_island')}: the island under the pointer)`, onSelect: () => uvEditor.selectLinked(), disabled: off || !showUV.get() },
+            { label: 'Pin', shortcut: L('uv.pin'), title: 'Unwrap keeps pinned UVs where they are', onSelect: () => uvEditor.pin(true), disabled: off || !showUV.get() },
+            { label: 'Unpin', shortcut: L('uv.unpin'), onSelect: () => uvEditor.pin(false), disabled: off || !showUV.get() },
             'separator',
             { label: showUV.get() ? 'Hide the UV view' : 'Show the UV view', title: 'The edited mesh\'s UVs over its texture, beside the 3D view', onSelect: () => showUV.set(!showUV.get()) },
         ];
@@ -1154,30 +1158,30 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     const meshMenu = (): MenuEntry[] => {
         const off = !editing();
         return [
-            { label: 'Move', shortcut: 'G', onSelect: () => transform('move'), disabled: off },
-            { label: 'Rotate', shortcut: 'R', onSelect: () => transform('rotate'), disabled: off },
-            { label: 'Scale', shortcut: 'S', onSelect: () => transform('scale'), disabled: off },
+            { label: 'Move', shortcut: L('edit.move'), onSelect: () => transform('move'), disabled: off },
+            { label: 'Rotate', shortcut: L('edit.rotate'), onSelect: () => transform('rotate'), disabled: off },
+            { label: 'Scale', shortcut: L('edit.scale'), onSelect: () => transform('scale'), disabled: off },
             'separator',
-            { label: 'Extrude', shortcut: 'E', title: 'The selected faces (along their normal), or else the selected edges', onSelect: extrude, disabled: off },
-            { label: 'Inset faces', shortcut: 'I', title: 'A rim inside the selected faces', onSelect: inset, disabled: off },
-            { label: 'Bevel edges', shortcut: 'Ctrl+B', title: 'A strip of face along each selected edge', onSelect: bevel, disabled: off },
-            { label: 'Loop cut', shortcut: 'Ctrl+R', title: 'Cuts a ring of quads: point at an edge across it', onSelect: loopCut, disabled: off },
-            { label: 'Fill', shortcut: 'F', title: 'A face across selected open edges round a hole, or through 3 or 4 vertices', onSelect: fill, disabled: off },
+            { label: 'Extrude', shortcut: L('edit.extrude'), title: 'The selected faces (along their normal), or else the selected edges', onSelect: extrude, disabled: off },
+            { label: 'Inset faces', shortcut: L('edit.inset'), title: 'A rim inside the selected faces', onSelect: inset, disabled: off },
+            { label: 'Bevel edges', shortcut: L('edit.bevel'), title: 'A strip of face along each selected edge', onSelect: bevel, disabled: off },
+            { label: 'Loop cut', shortcut: L('edit.loop_cut'), title: 'Cuts a ring of quads: point at an edge across it', onSelect: loopCut, disabled: off },
+            { label: 'Fill', shortcut: L('edit.fill'), title: 'A face across selected open edges round a hole, or through 3 or 4 vertices', onSelect: fill, disabled: off },
             'separator',
-            { label: 'Delete vertices', shortcut: 'X in vertex mode', onSelect: () => deleteSelected('vertex'), disabled: off },
-            { label: 'Delete edges', shortcut: 'X in edge mode', onSelect: () => deleteSelected('edge'), disabled: off },
-            { label: 'Delete faces', shortcut: 'X in face mode', onSelect: () => deleteSelected('face'), disabled: off },
+            { label: 'Delete vertices', shortcut: L('edit.delete') && `${L('edit.delete')} in vertex mode`, onSelect: () => deleteSelected('vertex'), disabled: off },
+            { label: 'Delete edges', shortcut: L('edit.delete') && `${L('edit.delete')} in edge mode`, onSelect: () => deleteSelected('edge'), disabled: off },
+            { label: 'Delete faces', shortcut: L('edit.delete') && `${L('edit.delete')} in face mode`, onSelect: () => deleteSelected('face'), disabled: off },
             'separator',
-            { label: 'Merge at center', shortcut: 'M', onSelect: mergeAtCenter, disabled: off },
+            { label: 'Merge at center', shortcut: L('edit.merge'), onSelect: mergeAtCenter, disabled: off },
             { label: 'Merge by distance', title: 'Joins selected vertices closer than 0.1 mm', onSelect: mergeByDistance, disabled: off },
-            { label: 'Tris to quads', shortcut: 'Alt+J', title: 'Joins pairs of selected triangles into quads', onSelect: trisToQuads, disabled: off },
+            { label: 'Tris to quads', shortcut: L('edit.tris_to_quads'), title: 'Joins pairs of selected triangles into quads', onSelect: trisToQuads, disabled: off },
             'separator',
             { label: 'Normals', title: 'In edit mode, the selected faces; in object mode, the selected meshes', disabled: off && !selection.get().length, items: [
                 { label: 'Shade smooth', onSelect: guard(() => normals('smooth')) },
                 { label: 'Shade auto smooth (30°)', title: 'Smooth, but edges bent more than 30° stay sharp', onSelect: guard(() => normals('auto')) },
                 { label: 'Shade flat', onSelect: guard(() => normals('flat')) },
                 'separator',
-                { label: 'Recalculate outside', shortcut: 'Shift+N', title: 'Turns faces so each part faces outward', onSelect: guard(() => normals('outside')) },
+                { label: 'Recalculate outside', shortcut: L('edit.normals_outside'), title: 'Turns faces so each part faces outward', onSelect: guard(() => normals('outside')) },
                 { label: 'Flip', title: 'Turns the faces over', onSelect: guard(() => normals('flip')) },
             ] },
         ];
@@ -1193,12 +1197,12 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
     const objectMenu = (): MenuEntry[] => {
         const off = !!editing() || !selection.get().length;
         return [
-            { label: 'Move', shortcut: 'G', onSelect: () => transformObjects('move'), disabled: off },
-            { label: 'Rotate', shortcut: 'R', onSelect: () => transformObjects('rotate'), disabled: off },
-            { label: 'Scale', shortcut: 'S', onSelect: () => transformObjects('scale'), disabled: off },
+            { label: 'Move', shortcut: L('object.move'), onSelect: () => transformObjects('move'), disabled: off },
+            { label: 'Rotate', shortcut: L('object.rotate'), onSelect: () => transformObjects('rotate'), disabled: off },
+            { label: 'Scale', shortcut: L('object.scale'), onSelect: () => transformObjects('scale'), disabled: off },
             'separator',
-            { label: 'Duplicate', shortcut: 'Shift+D', title: 'Copies with meshes of their own, then moves them', onSelect: guard(duplicateObjects), disabled: off },
-            { label: 'Delete', shortcut: 'X', onSelect: guard(deleteObjects), disabled: off },
+            { label: 'Duplicate', shortcut: L('object.duplicate'), title: 'Copies with meshes of their own, then moves them', onSelect: guard(duplicateObjects), disabled: off },
+            { label: 'Delete', shortcut: L('object.delete'), onSelect: guard(deleteObjects), disabled: off },
             'separator',
             { label: 'Mirror modifier', disabled: !modifierTargets().length, items: () => {
                 const has = modifierTargets().some((m) => mirrors.has(m));
@@ -1211,45 +1215,45 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         ];
     };
     const editMenu = (): MenuEntry[] => [
-        { label: editMode.history.undoLabel ? `Undo ${editMode.history.undoLabel}` : 'Undo', shortcut: 'Ctrl+Z', onSelect: undo, disabled: !editMode.history.canUndo.get() },
-        { label: editMode.history.redoLabel ? `Redo ${editMode.history.redoLabel}` : 'Redo', shortcut: 'Ctrl+Shift+Z', onSelect: redo, disabled: !editMode.history.canRedo.get() },
+        { label: editMode.history.undoLabel ? `Undo ${editMode.history.undoLabel}` : 'Undo', shortcut: L('undo'), onSelect: undo, disabled: !editMode.history.canUndo.get() },
+        { label: editMode.history.redoLabel ? `Redo ${editMode.history.redoLabel}` : 'Redo', shortcut: L('redo'), onSelect: redo, disabled: !editMode.history.canRedo.get() },
         'separator',
-        { label: editing() ? 'Object mode' : 'Edit mode', shortcut: 'Tab', onSelect: toggleEdit, disabled: !model.get() },
-        { label: viewport.xray.get() ? 'X-ray off' : 'X-ray', shortcut: 'Alt+Z', title: 'In edit mode: see and select through the mesh', onSelect: () => viewport.xray.set(!viewport.xray.get()) },
+        { label: editing() ? 'Object mode' : 'Edit mode', shortcut: L('mode.toggle'), onSelect: toggleEdit, disabled: !model.get() },
+        { label: viewport.xray.get() ? 'X-ray off' : 'X-ray', shortcut: L('view.xray'), title: 'In edit mode: see and select through the mesh', onSelect: () => viewport.xray.set(!viewport.xray.get()) },
         'separator',
-        { label: 'Preferences…', shortcut: 'Ctrl+,', title: 'How the view moves with a mouse or a trackpad, and the keys', onSelect: () => preferencesOpen.set(true) },
+        { label: 'Preferences…', shortcut: L('preferences'), title: 'How the view moves with a mouse or a trackpad, and the keys', onSelect: () => preferencesOpen.set(true) },
     ];
-    const side = (label: string, s: ViewSide, shortcut: string): MenuEntry => ({ label, shortcut, onSelect: () => viewport.viewFrom(s) });
+    const side = (label: string, s: ViewSide): MenuEntry => ({ label, shortcut: L(`view.${s}`), onSelect: () => viewport.viewFrom(s) });
     const viewMenu = (): MenuEntry[] => [
-        { label: 'Frame selected', shortcut: 'Numpad .', onSelect: () => frameSelected() },
-        { label: 'Frame all', shortcut: 'Home', onSelect: () => viewport.frame() },
+        { label: 'Frame selected', shortcut: L('view.frame_selected'), onSelect: () => frameSelected() },
+        { label: 'Frame all', shortcut: L('view.frame_all'), onSelect: () => viewport.frame() },
         'separator',
-        side('Front', 'front', 'Numpad 1'), side('Back', 'back', 'Ctrl+Numpad 1'),
-        side('Right', 'right', 'Numpad 3'), side('Left', 'left', 'Ctrl+Numpad 3'),
-        side('Top', 'top', 'Numpad 7'), side('Bottom', 'bottom', 'Ctrl+Numpad 7'),
-        { label: viewport.view.projection === 'perspective' ? 'Orthographic' : 'Perspective', shortcut: 'Numpad 5', onSelect: () => viewport.toggleProjection() },
+        side('Front', 'front'), side('Back', 'back'),
+        side('Right', 'right'), side('Left', 'left'),
+        side('Top', 'top'), side('Bottom', 'bottom'),
+        { label: viewport.view.projection === 'perspective' ? 'Orthographic' : 'Perspective', shortcut: L('view.projection'), onSelect: () => viewport.toggleProjection() },
         'separator',
         { label: viewport.showGrid.get() ? 'Hide the grid' : 'Show the grid', onSelect: () => viewport.showGrid.set(!viewport.showGrid.get()) },
         { label: viewport.showNormals.get() ? 'Hide face normals' : 'Show face normals', title: 'In edit mode: a line from each face, the way it faces', onSelect: () => viewport.showNormals.set(!viewport.showNormals.get()) },
         { label: showUV.get() ? 'Hide the UV view' : 'Show the UV view', title: 'The edited mesh\'s UVs over its texture, beside the 3D view', onSelect: () => showUV.set(!showUV.get()) },
     ];
     const selectMenu = (): MenuEntry[] => editing() ? [
-        { label: 'All', shortcut: 'A', onSelect: editAll },
-        { label: 'None', shortcut: 'Alt+A', onSelect: editNone },
-        { label: 'Invert', shortcut: 'Ctrl+I', onSelect: editInvert },
-        { label: 'Linked', shortcut: 'Ctrl+L', title: 'Everything connected to what is selected', onSelect: editLinked },
+        { label: 'All', shortcut: L('edit.select_all'), onSelect: editAll },
+        { label: 'None', shortcut: L('edit.select_none'), onSelect: editNone },
+        { label: 'Invert', shortcut: L('edit.select_invert'), onSelect: editInvert },
+        { label: 'Linked', shortcut: L('edit.select_linked'), title: 'Everything connected to what is selected', onSelect: editLinked },
         'separator',
         ...(['vertex', 'edge', 'face'] as SelectMode[]).map((m, i): MenuEntry => ({
-            label: `${editMode.selectMode.get() === m ? '● ' : ''}${m === 'vertex' ? 'Vertices' : m === 'edge' ? 'Edges' : 'Faces'}`, shortcut: String(i + 1), onSelect: () => editMode.setSelectMode(m),
+            label: `${editMode.selectMode.get() === m ? '● ' : ''}${m === 'vertex' ? 'Vertices' : m === 'edge' ? 'Edges' : 'Faces'}`, shortcut: L(`edit.${m}`), onSelect: () => editMode.setSelectMode(m),
         })),
     ] : [
-        { label: 'All', shortcut: 'A', onSelect: selectAll, disabled: !model.get() },
-        { label: 'None', shortcut: 'Alt+A', onSelect: () => selection.set([]) },
-        { label: 'Invert', shortcut: 'Ctrl+I', onSelect: invert, disabled: !model.get() },
+        { label: 'All', shortcut: L('object.select_all'), onSelect: selectAll, disabled: !model.get() },
+        { label: 'None', shortcut: L('object.select_none'), onSelect: () => selection.set([]) },
+        { label: 'Invert', shortcut: L('object.select_invert'), onSelect: invert, disabled: !model.get() },
         'separator',
-        { label: 'Hide selected', shortcut: 'H', onSelect: hideSelected, disabled: !selection.get().length },
-        { label: 'Hide the others', shortcut: 'Shift+H', onSelect: hideOthers, disabled: !selection.get().length },
-        { label: 'Show all', shortcut: 'Alt+H', onSelect: revealAll, disabled: !model.get() },
+        { label: 'Hide selected', shortcut: L('object.hide'), onSelect: hideSelected, disabled: !selection.get().length },
+        { label: 'Hide the others', shortcut: L('object.hide_others'), onSelect: hideOthers, disabled: !selection.get().length },
+        { label: 'Show all', shortcut: L('object.reveal'), onSelect: revealAll, disabled: !model.get() },
     ];
     // the tabs, in the toolbar: the models open (just the app's name while the only tab is empty)
     const tabStrip = <div className="modeler-tabs" role="tablist" aria-label="Models open" /> as HTMLElement;
@@ -1700,65 +1704,99 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
 
     // Blender's keys, where they mean something here
     const cycle: Shading[] = ['material', 'solid', 'wireframe'];
-    const onKey = (e: KeyboardEvent) => {
-        if (isTyping(e.target) || document.querySelector('.smoke-sheet-backdrop, dialog[open]') || viewport.flying || viewport.modalActive || uvEditor.busy) return;
-        // with the pointer over the UV view, its keys go to it
-        if (uvEditor.handleKey(e)) return;
-        const run = (fn: () => unknown) => { e.preventDefault(); guard(fn)(); };
-        // letters by the key pressed, not what it types: on a Mac, Alt+A types å
-        const k = /^Key[A-Z]$/.test(e.code) ? e.code.slice(3).toLowerCase() : e.key.toLowerCase();
-        if (mod(e) && k === 'o') return run(openAction('open'));
-        if (mod(e) && e.code === 'Comma') return run(() => preferencesOpen.set(true));
-        if (mod(e) && ((k === 'z' && e.shiftKey) || k === 'y')) return run(redo);
-        if (mod(e) && k === 'z') return run(undo);
-        // Tab still moves the focus in the panels
-        const inView = !document.activeElement || document.activeElement === document.body || document.activeElement === viewport.canvas;
-        if (e.key === 'Tab' && inView && !mod(e) && !e.altKey) return run(toggleEdit);
-        if (k === 'z' && e.altKey && !mod(e)) return run(() => viewport.xray.set(!viewport.xray.get()));
-        if (!mod(e) && !e.altKey && e.shiftKey && k === 'a') return run(openAddMenu);
-        if (editing()) {
-            if (mod(e) && !e.shiftKey && k === 'r') return run(loopCut);
-            if (mod(e) && !e.shiftKey && k === 'b') return run(bevel);
-            if (!mod(e) && !e.altKey && k === 'f') return run(fill);
-            if (mod(e) && k === 'i') return run(editInvert);
-            if (mod(e) && k === 'l') return run(editLinked);
-            if (!mod(e) && !e.altKey && /^Digit[123]$/.test(e.code)) return run(() => editMode.setSelectMode((['vertex', 'edge', 'face'] as const)[+e.code.slice(5) - 1]));
-            if (!mod(e) && k === 'a') return run(e.altKey ? editNone : editAll);
-            if (!mod(e) && !e.altKey && e.shiftKey && k === 'n') return run(() => normals('outside'));
-            if (!mod(e) && !e.altKey && (k === 'g' || k === 'r' || k === 's')) return run(() => transform(k === 'g' ? 'move' : k === 'r' ? 'rotate' : 'scale'));
-            if (!mod(e) && !e.altKey && (k === 'x' || e.key === 'Delete')) return run(() => deleteSelected());
-            if (!mod(e) && !e.altKey && k === 'e') return run(extrude);
-            if (!mod(e) && !e.altKey && k === 'i') return run(inset);
-            if (!mod(e) && !e.altKey && k === 'm') return run(mergeAtCenter);
-            if (!mod(e) && !e.altKey && !e.shiftKey && k === 'u') return run(() => openMenu('UV'));
-            if (!mod(e) && e.altKey && k === 'j') return run(trisToQuads);
-            if (!mod(e) && (k === 'h' || e.key === ' ' || e.key === 'Escape')) return;
-        }
-        if (!editing()) {
-            if (!mod(e) && !e.altKey && !e.shiftKey && (k === 'g' || k === 'r' || k === 's')) return run(() => transformObjects(k === 'g' ? 'move' : k === 'r' ? 'rotate' : 'scale'));
-            if (!mod(e) && !e.altKey && !e.shiftKey && (k === 'x' || e.key === 'Delete')) return run(deleteObjects);
-            if (!mod(e) && !e.altKey && e.shiftKey && k === 'd') return run(duplicateObjects);
-        }
-        if (mod(e) && k === 'i') return run(invert);
-        if (e.code.startsWith('Numpad')) {
-            const n = e.code.slice(6);
-            const sides: Record<string, [ViewSide, ViewSide]> = { '1': ['front', 'back'], '3': ['right', 'left'], '7': ['top', 'bottom'] };
-            if (sides[n]) return run(() => viewport.viewFrom(sides[n][mod(e) ? 1 : 0]));
-            if (n === '5') return run(() => viewport.toggleProjection());
-            if (n === 'Decimal') return run(frameSelected);
-        }
-        if (mod(e)) return;
-        if (e.key === 'Home') return run(() => viewport.frame());
-        if (k === 'f') return run(frameSelected);
-        if (k === 'a' && e.altKey) return run(() => selection.set([]));
-        if (k === 'a') return run(selectAll);
-        if (k === 'h' && e.altKey) return run(revealAll);
-        if (k === 'h' && e.shiftKey) return run(hideOthers);
-        if (k === 'h') return run(hideSelected);
-        if (k === 'z' && !e.altKey) return run(() => viewport.shading.set(cycle[(cycle.indexOf(viewport.shading.get()) + 1) % cycle.length]));
-        if (e.key === ' ' && model.get()?.clips.length) return run(() => viewport.play(viewport.playing.get() ? null : model.get()!.clips[0]));
-        if (e.key === 'Escape' && selection.get().length) return run(() => selection.set([]));
-    };
+    // ---- keys: commands on contexts of an InputManager, by mode; Preferences → Keys changes them ----
+    const keyManager = new InputManager({ input: new Input(root), updateOnInput: true, defaults: false, preventContextMenu: false });
+    /** a dialog, flying or a running tool has the keys */
+    const blocked = () => !!document.querySelector('.smoke-sheet-backdrop, dialog[open]') || viewport.flying || viewport.modalActive || uvEditor.busy;
+    /** the focus is in the view, not a panel: Tab and Space are the view's, not the page's */
+    const inView = () => !document.activeElement || document.activeElement === document.body || document.activeElement === viewport.canvas;
+    const anywhere = keyManager.main;
+    anywhere.when = () => !blocked();
+    const viewKeys = keyManager.addContext('view', { when: () => !blocked() && inView() });
+    const objectKeys = keyManager.addContext('object', { when: () => !blocked() && !editing() });
+    const editKeys = keyManager.addContext('edit', { when: () => !blocked() && !!editing() });
+    // (over the UV view, its keys go first; the others go on to the modeler: Tab, U, undo…)
+    const uvKeys = keyManager.addContext('uv', { priority: 10, when: () => !blocked() && uvView.hovered && !!uvView.shown && !!editMode.edit });
+    const keys = new Keymap(keyManager, loadKeys());
+    const offKeys = keys.changed.subscribe(() => { try { localStorage.setItem(KEYS_KEY, JSON.stringify(keys.toJSON())); } catch { /* storage blocked: not kept */ } });
+    /** runs a command; text it gives back goes to the status bar */
+    const command = (fn: () => unknown) => () => guard(() => { const r = fn(); if (typeof r === 'string') say(r); return r; })();
+    const K = shortcut;
+    const mod = { mod: true }, shift = { shift: true }, alt = { alt: true };
+    const GENERAL = 'General', OBJECT = 'Object mode', EDIT = 'Edit mode', UV = 'UV view';
+    const add = (context: typeof anywhere, id: string, label: string, bindings: ReturnType<typeof K>[], fn: () => unknown, group: string, repeat = false) =>
+        keys.add(context, id, label, bindings, command(fn), { group, repeat });
+
+    add(anywhere, 'file.open', 'Open…', [K('KeyO', mod)], openAction('open'), GENERAL);
+    add(anywhere, 'preferences', 'Preferences…', [K('Comma', mod)], () => preferencesOpen.set(true), GENERAL);
+    add(anywhere, 'undo', 'Undo', [K('KeyZ', mod)], undo, GENERAL, true);
+    add(anywhere, 'redo', 'Redo', [K('KeyZ', { mod: true, shift: true }), K('KeyY', mod)], redo, GENERAL, true);
+    add(viewKeys, 'mode.toggle', 'Edit mode or object mode', [K('Tab')], toggleEdit, GENERAL);
+    add(anywhere, 'add.menu', 'Add a shape…', [K('KeyA', shift)], () => openAddMenu(), GENERAL);
+    add(anywhere, 'view.xray', 'X-ray', [K('KeyZ', alt)], () => viewport.xray.set(!viewport.xray.get()), GENERAL);
+    add(anywhere, 'view.front', 'Front view', [K('Numpad1')], () => viewport.viewFrom('front'), GENERAL);
+    add(anywhere, 'view.back', 'Back view', [K('Numpad1', mod)], () => viewport.viewFrom('back'), GENERAL);
+    add(anywhere, 'view.right', 'Right view', [K('Numpad3')], () => viewport.viewFrom('right'), GENERAL);
+    add(anywhere, 'view.left', 'Left view', [K('Numpad3', mod)], () => viewport.viewFrom('left'), GENERAL);
+    add(anywhere, 'view.top', 'Top view', [K('Numpad7')], () => viewport.viewFrom('top'), GENERAL);
+    add(anywhere, 'view.bottom', 'Bottom view', [K('Numpad7', mod)], () => viewport.viewFrom('bottom'), GENERAL);
+    add(anywhere, 'view.projection', 'Perspective or orthographic', [K('Numpad5')], () => viewport.toggleProjection(), GENERAL);
+    add(anywhere, 'view.frame_selected', 'Frame selected', [K('NumpadDecimal')], frameSelected, GENERAL);
+    add(anywhere, 'view.frame_all', 'Frame all', [K('Home')], () => viewport.frame(), GENERAL);
+
+    add(objectKeys, 'object.move', 'Move', [K('KeyG')], () => transformObjects('move'), OBJECT);
+    add(objectKeys, 'object.rotate', 'Rotate', [K('KeyR')], () => transformObjects('rotate'), OBJECT);
+    add(objectKeys, 'object.scale', 'Scale', [K('KeyS')], () => transformObjects('scale'), OBJECT);
+    add(objectKeys, 'object.duplicate', 'Duplicate', [K('KeyD', shift)], duplicateObjects, OBJECT);
+    add(objectKeys, 'object.delete', 'Delete', [K('KeyX'), K('Delete')], deleteObjects, OBJECT);
+    add(objectKeys, 'object.select_all', 'Select all', [K('KeyA')], selectAll, OBJECT);
+    add(objectKeys, 'object.select_none', 'Select none', [K('KeyA', alt), K('Escape')], () => selection.set([]), OBJECT);
+    add(objectKeys, 'object.select_invert', 'Invert the selection', [K('KeyI', mod)], invert, OBJECT);
+    add(objectKeys, 'object.frame_selected', 'Frame selected', [K('KeyF')], frameSelected, OBJECT);
+    add(objectKeys, 'object.hide', 'Hide selected', [K('KeyH')], hideSelected, OBJECT);
+    add(objectKeys, 'object.hide_others', 'Hide the others', [K('KeyH', shift)], hideOthers, OBJECT);
+    add(objectKeys, 'object.reveal', 'Show all', [K('KeyH', alt)], revealAll, OBJECT);
+    add(objectKeys, 'object.shading', 'Next shading', [K('KeyZ')], () => viewport.shading.set(cycle[(cycle.indexOf(viewport.shading.get()) + 1) % cycle.length]), OBJECT);
+    add(viewKeys, 'object.play', 'Play or stop the animation', [K('Space')], () => {
+        const clip = model.get()?.clips[0];
+        if (!editing() && clip) viewport.play(viewport.playing.get() ? null : clip);
+    }, OBJECT);
+
+    add(editKeys, 'edit.move', 'Move', [K('KeyG')], () => transform('move'), EDIT);
+    add(editKeys, 'edit.rotate', 'Rotate', [K('KeyR')], () => transform('rotate'), EDIT);
+    add(editKeys, 'edit.scale', 'Scale', [K('KeyS')], () => transform('scale'), EDIT);
+    add(editKeys, 'edit.extrude', 'Extrude', [K('KeyE')], extrude, EDIT);
+    add(editKeys, 'edit.inset', 'Inset faces', [K('KeyI')], inset, EDIT);
+    add(editKeys, 'edit.bevel', 'Bevel edges', [K('KeyB', mod)], bevel, EDIT);
+    add(editKeys, 'edit.loop_cut', 'Loop cut', [K('KeyR', mod)], loopCut, EDIT);
+    add(editKeys, 'edit.fill', 'Fill', [K('KeyF')], fill, EDIT);
+    add(editKeys, 'edit.merge', 'Merge at center', [K('KeyM')], mergeAtCenter, EDIT);
+    add(editKeys, 'edit.tris_to_quads', 'Tris to quads', [K('KeyJ', alt)], trisToQuads, EDIT);
+    add(editKeys, 'edit.delete', 'Delete (vertices, edges or faces, by the select mode)', [K('KeyX'), K('Delete')], () => deleteSelected(), EDIT);
+    add(editKeys, 'edit.vertex', 'Select vertices', [K('Digit1')], () => editMode.setSelectMode('vertex'), EDIT);
+    add(editKeys, 'edit.edge', 'Select edges', [K('Digit2')], () => editMode.setSelectMode('edge'), EDIT);
+    add(editKeys, 'edit.face', 'Select faces', [K('Digit3')], () => editMode.setSelectMode('face'), EDIT);
+    add(editKeys, 'edit.select_all', 'Select all', [K('KeyA')], editAll, EDIT);
+    add(editKeys, 'edit.select_none', 'Select none', [K('KeyA', alt)], editNone, EDIT);
+    add(editKeys, 'edit.select_invert', 'Invert the selection', [K('KeyI', mod)], editInvert, EDIT);
+    add(editKeys, 'edit.select_linked', 'Select linked', [K('KeyL', mod)], editLinked, EDIT);
+    add(editKeys, 'edit.normals_outside', 'Recalculate normals outside', [K('KeyN', shift)], () => normals('outside'), EDIT);
+    add(editKeys, 'edit.uv_menu', 'UV menu', [K('KeyU')], () => openMenu('UV'), EDIT);
+
+    add(uvKeys, 'uv.move', 'Move UVs', [K('KeyG')], () => uvEditor.transform('move'), UV);
+    add(uvKeys, 'uv.rotate', 'Rotate UVs', [K('KeyR')], () => uvEditor.transform('rotate'), UV);
+    add(uvKeys, 'uv.scale', 'Scale UVs', [K('KeyS')], () => uvEditor.transform('scale'), UV);
+    add(uvKeys, 'uv.select_all', 'Select all UVs', [K('KeyA')], () => uvEditor.selectAll(), UV);
+    add(uvKeys, 'uv.select_none', 'Select no UVs', [K('KeyA', alt)], () => uvEditor.selectNone(), UV);
+    add(uvKeys, 'uv.select_invert', 'Invert the UV selection', [K('KeyI', mod)], () => uvEditor.invert(), UV);
+    add(uvKeys, 'uv.select_island', 'Select the island under the pointer', [K('KeyL')], () => uvEditor.selectLinked(uvView.pointer), UV);
+    add(uvKeys, 'uv.select_linked', 'Select linked UVs', [K('KeyL', mod)], () => uvEditor.selectLinked(), UV);
+    add(uvKeys, 'uv.pin', 'Pin', [K('KeyP')], () => uvEditor.pin(true), UV);
+    add(uvKeys, 'uv.unpin', 'Unpin', [K('KeyP', alt)], () => uvEditor.pin(false), UV);
+    add(uvKeys, 'uv.frame', 'Show the whole square', [K('Home')], () => uvView.frame(), UV);
+
+    keysPage.append(<KeysPanel keymap={keys} />);
+
     // a menu command clicked with the mouse gives the keys back to the view (Tab, G…), not to the
     // menu's button; chosen with the keyboard, the focus stays in the menus
     const onMenuClick = (e: MouseEvent) => {
@@ -1774,7 +1812,6 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         if (button.getAttribute('aria-expanded') !== 'true') button.click();
         requestAnimationFrame(() => button.parentElement?.querySelector<HTMLElement>('.smoke-menu-item:not(:disabled)')?.focus());
     };
-    addEventListener('keydown', onKey);
     const onResize = () => requestAnimationFrame(layout);
     addEventListener('resize', onResize);
 
@@ -1785,6 +1822,7 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         root,
         library,
         viewport,
+        keys,
         tabs: tabs as unknown as Signal<readonly ModelTab[]>,
         activeTab,
         switchTab,
@@ -1802,7 +1840,9 @@ export function createModeler(container: HTMLElement, options: ModelerOptions = 
         openFromPackage,
         exportAs,
         dispose() {
-            removeEventListener('keydown', onKey);
+            keys.dispose();
+            offKeys();
+            keyManager.dispose();
             removeEventListener('resize', onResize);
             root.removeEventListener('dragover', onDragOver);
             root.removeEventListener('dragleave', onDragLeave);

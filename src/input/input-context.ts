@@ -78,6 +78,11 @@ export interface InputContextOptions {
     stacked?: boolean,
     /** default true */
     enabled?: boolean,
+    /**
+     * Asked as input arrives: while it returns false the context gets nothing, as if turned off.
+     * For a state that lives elsewhere: a mode (edit or object), or "no dialog is open".
+     */
+    when?: () => boolean,
 }
 
 /** @internal */
@@ -130,6 +135,8 @@ export class InputContext {
     stacked: boolean;
     /** turned off, it gets no input (its held actions are released at the next update) */
     enabled: boolean;
+    /** see {@link InputContextOptions.when} */
+    when?: () => boolean;
 
     /** @internal */ readonly _states = new Map<string, Map<InputDevice, ActionState>>();
     /** @internal */ readonly _listeners: { action: string, phase: ActionPhase, device: InputDevice, callback: (event: ActionEvent) => void }[] = [];
@@ -147,7 +154,11 @@ export class InputContext {
         this.exclusive = options.exclusive ?? false;
         this.stacked = options.stacked ?? false;
         this.enabled = options.enabled ?? true;
+        this.when = options.when;
     }
+
+    /** @internal enabled, and its `when` (if any) says yes */
+    get _live(): boolean { return this.enabled && (this.when?.() ?? true); }
 
     /** Whether it got input in the last update (enabled, and not shadowed or out of the pointer's area). */
     get active(): boolean { return this._active; }

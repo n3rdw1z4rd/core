@@ -34,3 +34,7 @@ The user's guide is `docs/guide/input.md`, and its Porting section lists what ch
 - `mod` resolves to Meta on a Mac and Ctrl elsewhere (`InputManager.mac`).
 - Scrolling's mouse-or-trackpad guess is decided by the first event of a gesture (`WheelClassifier`). Ctrl + wheel is a pinch unless it reads as a mouse notch.
 - Typing into text fields never reaches actions or `onKey`.
+- A context's `when` is asked as routing happens (each update and each key), so it can read state kept anywhere.
+- Held modifiers follow each key, button and wheel event's flags (`_syncModifiers`); a Mac's Command keyup also lets go of the keys pressed with it.
+- `preventDefault` on a key only where a routed context binds it with the held modifiers.
+- `Keymap` is a layer on top: it adds names, groups, defaults and saving to actions it puts in contexts; routing is the manager's.

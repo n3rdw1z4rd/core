@@ -29,6 +29,7 @@ export { Section } from "./Section";
 export { Stat } from "./Stat";
 export { Toggle } from "./Toggle";
 export { ControlsPanel, type ControlsPanelProps } from "./ControlsPanel";
+export { KeysPanel, type KeysPanelProps } from "./KeysPanel";
 export { visibleWhen } from "./visibility";
 export { Checkbox } from "./Checkbox";
 export { Vec3Group } from "./Vec3Group";
