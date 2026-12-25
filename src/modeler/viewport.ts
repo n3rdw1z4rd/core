@@ -5,6 +5,7 @@ import {
 } from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Signal } from '../signal';
+import { DEFAULT_NAVIGATION, type NavigationSettings, ViewNavigation } from '../input/navigation';
 import { EditorCamera, type ViewInsets } from '../three/editor-camera';
 import { EditView, type ScreenRect } from './edit-view';
 import type { EditMesh, SelectMode } from './mesh';
@@ -59,10 +60,11 @@ export interface ModelViewState {
  * grid and axes, lighting for PBR materials, outlines of what's selected, clicking to select, and
  * animation playback.
  *
- * Controls (Blender's): middle-drag orbits, Shift+middle-drag pans, Ctrl+middle-drag or the wheel
- * zooms. Alt+left-drag orbits and Alt+Shift+left-drag pans, for a touchpad. Holding the right
- * button looks around, with WASD (Q and E down and up) to fly. A click selects, Shift+click adds
- * or takes away.
+ * Moving the view follows {@link NavigationSettings} (see {@link ModelViewport.navigation}): by default
+ * Blender's middle-drag orbits, Shift+middle-drag pans, Ctrl+middle-drag or the mouse wheel zooms;
+ * Alt+left-drag orbits and Alt+Shift+left-drag pans; two fingers on a trackpad orbit (Shift: pan)
+ * and a pinch zooms. Holding the right button looks around, with WASD (Q and E down and up) to fly.
+ * A click selects, Shift+click adds or takes away.
  *
  * @category Modeler
  */
@@ -112,8 +114,11 @@ export class ModelViewport {
     private looking = false;
     private tween: { from: Vector3; to: Vector3; zoomFrom: number; zoomTo: number; t: number } | null = null;
     private readonly off: (() => void)[] = [];
+    /** orbiting, panning, zooming and looking around, by the controls settings */
+    readonly navigation: ViewNavigation;
 
-    constructor(readonly container: HTMLElement) {
+    /** @param controls how the view is moved (shared with other views, and the Controls panel); default {@link DEFAULT_NAVIGATION} */
+    constructor(readonly container: HTMLElement, controls: Signal<NavigationSettings> = new Signal({ ...DEFAULT_NAVIGATION })) {
         this.renderer = new WebGLRenderer({ antialias: true });
         this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
         this.renderer.autoClear = false;
@@ -160,6 +165,21 @@ export class ModelViewport {
         this.box.hidden = true;
         container.append(this.box);
         this.listen();
+        const moved = () => { this.tween = null; };
+        this.navigation = new ViewNavigation(this.canvas, {
+            orbit: (dx, dy) => { moved(); this.view.rotate(dx, dy); },
+            pan: (dx, dy) => { moved(); this.view.pan(dx, dy); },
+            zoom: (f, x, y) => { moved(); this.view.zoomAt(x, y, f); },
+            look: (dx, dy) => { moved(); this.view.look(dx, dy); },
+        }, {
+            settings: controls,
+            // (a running tool that takes the wheel: it steps the tool, not the view)
+            paused: () => !!this.modal,
+            onLook: (on) => {
+                this.looking = on;
+                if (!on) this.held.clear();
+            },
+        });
         this.resize();
     }
 
@@ -496,14 +516,7 @@ export class ModelViewport {
             moved = 0;
             boxing = false;
             if (this.edit && e.button === 0 && !e.altKey) c.setPointerCapture(e.pointerId);
-            if (e.button === 2) {
-                this.looking = true;
-                this.tween = null;
-            }
-            if (e.button !== 0 || e.altKey) {
-                c.setPointerCapture(e.pointerId);
-                if (e.button === 1) e.preventDefault(); // no auto-scroll
-            }
+            if (e.button === 1) e.preventDefault(); // no auto-scroll (the navigation drags)
         };
         const onMove = (e: PointerEvent) => {
             this.pointer.x = e.offsetX;
@@ -515,14 +528,10 @@ export class ModelViewport {
             }
             if (!down) return;
             moved += Math.abs(e.movementX) + Math.abs(e.movementY);
-            const navigating = down.button === 1 || (down.button === 0 && down.alt);
-            if (down.button === 2) this.view.look(e.movementX, e.movementY);
-            else if (navigating && e.shiftKey) this.view.pan(e.movementX, e.movementY);
-            else if (navigating && (e.ctrlKey || e.metaKey)) this.view.zoomAt(this.width / 2, this.height / 2, Math.exp(-e.movementY * 0.01));
-            else if (navigating) this.view.rotate(e.movementX, e.movementY);
-            else {
+            // (drags that move the view are the navigation's)
+            if (down.button === 0 && !down.alt) {
                 // left-drag in edit mode: a box to select in
-                if (down.button !== 0 || !this.edit || moved < 4) return;
+                if (!this.edit || moved < 4) return;
                 boxing = true;
                 const r = boxRect(e);
                 Object.assign(this.box.style, {
@@ -530,9 +539,7 @@ export class ModelViewport {
                     width: `${Math.abs(r.x1 - r.x0)}px`, height: `${Math.abs(r.y1 - r.y0)}px`,
                 });
                 this.box.hidden = false;
-                return;
             }
-            this.tween = null;
         };
         const onUp = (e: PointerEvent) => {
             if (!down) return;
@@ -544,17 +551,13 @@ export class ModelViewport {
                 else this.onPick?.(this.pick(e.offsetX, e.offsetY), e.shiftKey);
             }
             boxing = false;
-            if (down.button === 2) {
-                this.looking = false;
-                this.held.clear();
-            }
             down = null;
         };
+        // (the wheel moves the view through the navigation; a running tool may step with it instead)
         const onWheel = (e: WheelEvent) => {
+            if (!this.modal) return;
             e.preventDefault();
-            if (this.modal?.wheel) return this.modal.wheel(e.deltaY < 0 ? 1 : -1);
-            this.tween = null;
-            this.view.zoomAt(e.offsetX, e.offsetY, e.deltaY < 0 ? 1.12 : 1 / 1.12);
+            if (this.modal.wheel && e.deltaY !== 0) this.modal.wheel(e.deltaY < 0 ? 1 : -1);
         };
         const onModalKey = (e: KeyboardEvent) => {
             if (!this.modal) return;
@@ -612,6 +615,7 @@ export class ModelViewport {
         this.setModel(null);
         this.box.remove();
         for (const off of this.off) off();
+        this.navigation.dispose();
         this.scene.environment?.dispose();
         for (const m of [this.solid, this.wire] as Material[]) m.dispose();
         this.renderer.dispose();

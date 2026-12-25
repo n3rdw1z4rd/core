@@ -1,6 +1,8 @@
 // The UV view: the edited mesh's UVs over its texture, in a pane beside the 3D view. It draws,
 // and pans and zooms; `uv-edit.ts` selects and moves the UVs in it.
 import type { Texture } from 'three';
+import { Signal } from '../signal';
+import { DEFAULT_NAVIGATION, type NavigationSettings, ViewNavigation } from '../input/navigation';
 import type { EditMesh } from './mesh';
 
 /** What the UV view shows. @category Modeler */
@@ -45,7 +47,8 @@ function drawable(texture: Texture): CanvasImageSource | null {
 }
 
 /**
- * The UV view. Wheel zooms (about the pointer), a middle drag (or Alt and a drag) pans, Home (or
+ * The UV view. It moves by the same {@link NavigationSettings} as the 3D view: the mouse wheel or a
+ * pinch zooms (about the pointer); a middle drag, Alt and a drag, or two fingers pan. Home (or
  * the Frame button) shows the whole square. All faces' UVs are drawn faintly; the faces selected
  * in the 3D view are the ones to edit, with their corners as points: selected ones orange,
  * pinned ones red.
@@ -71,7 +74,11 @@ export class UVView {
     /** a left button press (not with Alt), for selecting: given the point on the canvas */
     onLeft: ((e: PointerEvent, x: number, y: number) => void) | null = null;
 
-    constructor(onClose: () => void) {
+    /** panning and zooming, by the controls settings */
+    readonly navigation: ViewNavigation;
+
+    /** @param controls how the view is moved (shared with the 3D view); default {@link DEFAULT_NAVIGATION} */
+    constructor(onClose: () => void, controls: Signal<NavigationSettings> = new Signal({ ...DEFAULT_NAVIGATION })) {
         this.canvas = document.createElement('canvas');
         this.canvas.className = 'modeler-uv-canvas';
         this.canvas.tabIndex = 0;
@@ -95,8 +102,11 @@ export class UVView {
         this.element.className = 'modeler-uv';
         this.element.setAttribute('aria-label', 'UV view');
         this.element.append(head, this.canvas);
-        this.canvas.addEventListener('wheel', this.onWheel, { passive: false });
         this.canvas.addEventListener('pointerdown', this.onPointerDown);
+        this.navigation = new ViewNavigation(this.canvas, {
+            pan: (dx, dy) => this.panBy(dx, dy),
+            zoom: (k, x, y) => this.zoomAt(k, x, y),
+        }, { settings: controls });
         this.canvas.addEventListener('pointermove', (e) => { this.pointer = this.local(e); });
         this.canvas.addEventListener('pointerenter', (e) => { this.hovered = true; this.pointer = this.local(e); });
         this.canvas.addEventListener('pointerleave', () => { this.hovered = false; });
@@ -280,47 +290,36 @@ export class UVView {
         }
     }
 
-    private readonly onWheel = (e: WheelEvent) => {
-        e.preventDefault();
+    /** Zooms by `k` (above 1: closer) about `x, y`, px from the canvas's top-left: the point there stays put. */
+    zoomAt(k: number, x: number, y: number): void {
         const r = this.canvas.getBoundingClientRect();
-        // about the pointer: the point under it stays there
-        const px = e.clientX - r.left - r.width / 2, py = e.clientY - r.top - r.height / 2;
-        const k = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0015));
+        const px = x - r.width / 2, py = y - r.height / 2;
         const zoom = Math.min(64, Math.max(0.05, this.zoom * k));
         const f = zoom / this.zoom;
         this.pan = [px - (px - this.pan[0]) * f, py - (py - this.pan[1]) * f];
         this.zoom = zoom;
         this.draw();
-    };
+    }
+
+    /** Moves the view by a screen delta, px: the UVs follow. */
+    panBy(dx: number, dy: number): void {
+        this.pan = [this.pan[0] + dx, this.pan[1] + dy];
+        this.draw();
+    }
 
     private readonly onPointerDown = (e: PointerEvent) => {
         this.canvas.focus({ preventScroll: true });
-        // a middle drag (or Alt and a left one, for a touchpad) pans; a left press selects
+        // a left press selects (with Alt, it pans: the navigation's); a middle one pans
         if (e.button === 0 && !e.altKey) {
             const at = this.local(e);
             this.onLeft?.(e, at.x, at.y);
             return;
         }
-        if (e.button !== 1 && !(e.button === 0 && e.altKey)) return;
-        e.preventDefault();
-        try { this.canvas.setPointerCapture(e.pointerId); } catch { /* a pointer that is already gone */ }
-        let [lx, ly] = [e.clientX, e.clientY];
-        const move = (m: PointerEvent) => {
-            this.pan = [this.pan[0] + m.clientX - lx, this.pan[1] + m.clientY - ly];
-            [lx, ly] = [m.clientX, m.clientY];
-            this.draw();
-        };
-        const up = () => {
-            this.canvas.removeEventListener('pointermove', move);
-            this.canvas.removeEventListener('pointerup', up);
-            this.canvas.removeEventListener('pointercancel', up);
-        };
-        this.canvas.addEventListener('pointermove', move);
-        this.canvas.addEventListener('pointerup', up);
-        this.canvas.addEventListener('pointercancel', up);
+        if (e.button === 1) e.preventDefault(); // no auto-scroll
     };
 
     dispose(): void {
+        this.navigation.dispose();
         this.resize.disconnect();
         this.element.remove();
     }

@@ -5,6 +5,13 @@ import { Signal } from '../../signal';
 import { Fragment, onCleanup, unmount } from '../../smoke-ui';
 
 export const jsxTests: TestSuite = {
+    'jsx: null, undefined and booleans render nothing; 0 renders'() {
+        const no = false as boolean;
+        const el = <p>{null}{undefined}{no}{true}{no && <b />}{no ? <i /> : null}{0}{[null, 'x']}</p> as HTMLElement;
+        assert.equal(el.textContent, '0x');
+        assert.equal(el.children.length, 0);
+    },
+
     'jsx: builds real elements, with props, className and children'() {
         const el = <div className="box" id="a" title="t"><span>hi</span>{' '}{42}</div> as HTMLElement;
 

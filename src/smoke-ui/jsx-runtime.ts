@@ -65,6 +65,9 @@ function applyProp(el: HTMLElement, key: string, value: any) {
 }
 
 function appendChild(el: Element | DocumentFragment, child: any) {
+    // nothing for null, undefined and booleans, as in React: `{cond && <x />}`, `{cond ? <x /> : null}`
+    if (child === null || child === undefined || typeof child === 'boolean') return;
+
     if (Array.isArray(child)) {
         child.forEach((c) => appendChild(el, c));
         return;

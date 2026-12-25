@@ -1306,6 +1306,48 @@ export const modelerBrowserTests: TestSuite = {
             done();
         }
     },
+
+    async 'modeler: the views move by the controls settings (a wheel notch zooms, two fingers orbit, a pinch zooms); Ctrl+, opens Preferences, kept for next time'() {
+        // (where the page may keep things: not every test page may)
+        const storage = (() => { try { return localStorage; } catch { return null; } })();
+        storage?.removeItem('core-modeler-controls');
+        const { modeler, done, v } = await cube();
+        try {
+            const c = v.canvas, r = c.getBoundingClientRect();
+            const wheel = (init: WheelEventInit, wheelDeltaY?: number) => {
+                const e = new WheelEvent('wheel', { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true, ...init });
+                if (wheelDeltaY !== undefined) Object.defineProperty(e, 'wheelDeltaY', { value: wheelDeltaY });
+                c.dispatchEvent(e);
+                return e;
+            };
+            const zoom0 = v.view.zoom, yaw0 = v.view.yaw;
+            assert.ok(wheel({ deltaY: 100 }, -120).defaultPrevented, 'the page does not scroll');
+            assert.ok(v.view.zoom < zoom0, 'a notch down zooms out');
+            await new Promise((res) => setTimeout(res, 300)); // a new gesture
+            wheel({ deltaX: 6, deltaY: 0 }, 0);
+            assert.ok(v.view.yaw !== yaw0, 'two fingers orbit');
+            const zoom1 = v.view.zoom;
+            wheel({ deltaY: -4.5, ctrlKey: true });
+            assert.ok(v.view.zoom > zoom1, 'a pinch apart zooms in');
+
+            key(',', 'Comma', { ctrlKey: true });
+            const dialog = document.querySelector<HTMLDialogElement>('dialog.modeler-preferences');
+            assert.ok(dialog?.open, 'Preferences opened');
+            [...dialog!.querySelectorAll<HTMLButtonElement>('[role=radio]')].find((b) => b.textContent === 'Mouse')!.click();
+            if (storage) assert.equal(JSON.parse(storage.getItem('core-modeler-controls')!).device, 'mouse');
+            dialog!.close();
+
+            // the mouse setting: two fingers zoom now, in the UV view too (it shares the settings)
+            const yaw1 = v.view.yaw, zoom2 = v.view.zoom;
+            await new Promise((res) => setTimeout(res, 300));
+            wheel({ deltaX: 6, deltaY: -6 }, 18);
+            assert.ok(v.view.yaw === yaw1 && v.view.zoom > zoom2, 'with the mouse setting, scrolling zooms');
+            assert.equal(modeler.uv.view.navigation.settings.get().device, 'mouse');
+        } finally {
+            storage?.removeItem('core-modeler-controls');
+            done();
+        }
+    },
 };
 
 const range = (n: number) => Array.from({ length: n }, (_, i) => i);

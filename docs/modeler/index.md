@@ -67,13 +67,18 @@ Exports have the mirror applied, so you can keep modelling half and export the w
 
 ## Moving around and selecting
 
-The keys are Blender's.
+The keys are Blender's. **Edit → Preferences…** (Ctrl + ,) says how the view moves with what you're using, and changes it:
+- **I'm using:** Mouse (scrolling zooms), Trackpad (two fingers orbit, Shift + two fingers pan, a pinch zooms) or Auto (the default), which tells them apart by itself. The note under it says what the last scroll was.
+- **Orbit with:** the middle button (as in Blender) or the right one, where the middle button pans.
+- **Speed** for orbiting, panning and zooming, and **invert** for the zoom direction and orbiting up and down.
+
+These are kept for next time, and the UV view follows them too.
 
 | | |
 |---|---|
-| Orbit | middle-drag, or Alt + left-drag |
-| Pan | Shift + middle-drag, or Alt + Shift + left-drag |
-| Zoom | the wheel, or Ctrl + middle-drag |
+| Orbit | middle-drag, Alt + left-drag, or two fingers on a trackpad |
+| Pan | Shift + middle-drag, Alt + Shift + left-drag, or Shift + two fingers |
+| Zoom | the mouse wheel, a pinch, or Ctrl + middle-drag |
 | Fly | hold the right mouse button, then WASD; Q and E go down and up, Shift goes faster |
 | Front, right, top | numpad 1, 3, 7 (with Ctrl: back, left, bottom) |
 | Perspective / orthographic | numpad 5 |
@@ -155,7 +160,7 @@ All but Project from view pack the islands into the 0–1 square, with a small m
 
 **Seams:** select edges, then UV → Mark seam (or Clear seam). Seams are drawn red, and Unwrap cuts along them: a cube needs seams around its lid and down one side to open flat. A closed part with no seam can't be flattened, so Unwrap projects it as Smart UV project does, and the status bar says so. UV → Seams from islands marks seams where the selected faces' islands meet. Seams are kept with the mesh.
 
-**The UV view** (UV → Show the UV view, or the same in View; each UV tool opens it) shows the edited mesh's UVs beside the 3D view, over the base colour texture of the selected faces' material. The wheel zooms, a middle drag (or Alt and a drag, on a touchpad) pans, and Home or Frame shows the whole square.
+**The UV view** (UV → Show the UV view, or the same in View; each UV tool opens it) shows the edited mesh's UVs beside the 3D view, over the base colour texture of the selected faces' material. The mouse wheel or a pinch zooms; a middle drag, Alt and a drag, or two fingers on a trackpad pan; Home or Frame shows the whole square.
 
 ### Editing UVs
 
